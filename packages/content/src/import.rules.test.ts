@@ -53,8 +53,8 @@ interface Site {
   start(bundle: ContentExportBundle, plan: ContentImportPlan): Promise<ContentImportSession>
   resume(bundle: ContentExportBundle, plan: ContentImportPlan, session: ContentImportSession, deps?: ContentImportDependencies): Promise<ContentImportSession>
   /** `between` runs when D1 has prepared its batch and not sent it yet. */
-  publish(plan: ContentImportPlan, session: ContentImportSession, between?: () => Promise<unknown>): Promise<ContentImportSession>
-  reverse(plan: ContentImportPlan, session: ContentImportSession, between?: () => Promise<unknown>): Promise<ContentImportSession>
+  publish(plan: ContentImportPlan, session: ContentImportSession, between?: () => Promise<unknown>, authorization?: ContentImportAuthorization): Promise<ContentImportSession>
+  reverse(plan: ContentImportPlan, session: ContentImportSession, between?: () => Promise<unknown>, authorization?: ContentImportAuthorization): Promise<ContentImportSession>
   export(type: string): Promise<ContentExportBundle>
   /** How many statements D1 has run for the import. */
   statements?(): number
@@ -83,10 +83,10 @@ async function postgres(): Promise<Site> {
     plan: (bundle, request) => db.transaction((tx) => planContentImport(tx, admin, request.authorization ?? allow, bundle, planInput(request))),
     start: (bundle, plan) => db.transaction((tx) => startContentImport(tx, admin, journal, allow, bundle, startInput(plan))),
     resume: (bundle, plan, session, deps = clean) => db.transaction((tx) => resumeContentImport(tx, admin, journal, allow, bundle, session.id, command(plan, session), deps)),
-    publish: (plan, session) => db.transaction((tx) => publishContentImport(tx, admin, journal, allow, undefined, session.id, command(plan, session))),
-    reverse: (plan, session) => db.transaction(async (tx) => {
-      const back = await planPublishedContentImportReverse(tx, admin, journal, allow, session.id, permission(plan))
-      return reversePublishedContentImport(tx, admin, journal, allow, undefined, back, reverseCommand(plan, session, back))
+    publish: (plan, session, _between, authorization = allow) => db.transaction((tx) => publishContentImport(tx, admin, journal, authorization, undefined, session.id, command(plan, session))),
+    reverse: (plan, session, _between, authorization = allow) => db.transaction(async (tx) => {
+      const back = await planPublishedContentImportReverse(tx, admin, journal, authorization, session.id, permission(plan))
+      return reversePublishedContentImport(tx, admin, journal, authorization, undefined, back, reverseCommand(plan, session, back))
     }),
     export: (type) => exported(db, type),
   }
@@ -110,14 +110,14 @@ async function d1(): Promise<Site> {
     plan: (bundle, request) => planContentImport(db, admin, request.authorization ?? allow, bundle, planInput(request)),
     start: async (bundle, plan) => commit(await prepareStartContentImportD1(db, admin, allow, bundle, startInput(plan)) as never),
     resume: async (bundle, plan, session, deps = clean) => commit(await prepareResumeContentImportD1(db, admin, allow, bundle, session.id, command(plan, session), deps) as never),
-    publish: async (plan, session, between) => {
-      const prepared = await preparePublishContentImportD1(db, admin, allow, session.id, command(plan, session))
+    publish: async (plan, session, between, authorization = allow) => {
+      const prepared = await preparePublishContentImportD1(db, admin, authorization, session.id, command(plan, session))
       await between?.()
       return commit(prepared as never)
     },
-    reverse: async (plan, session, between) => {
-      const back = await planPublishedContentImportReverseD1(db, admin, allow, session.id, permission(plan))
-      const prepared = await prepareReversePublishedContentImportD1(db, admin, allow, back, reverseCommand(plan, session, back))
+    reverse: async (plan, session, between, authorization = allow) => {
+      const back = await planPublishedContentImportReverseD1(db, admin, authorization, session.id, permission(plan))
+      const prepared = await prepareReversePublishedContentImportD1(db, admin, authorization, back, reverseCommand(plan, session, back))
       await between?.()
       return commit(prepared as never)
     },
@@ -217,6 +217,34 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
     expect(plan.mappings['type:book@1' as never]).toBe('3')
   }, 90_000)
 
+  it('asks for readProtected when it is published and taken back, also when the import does not name it', async () => {
+    const site = await open(), request = { types: ['book'] }, types = [{ key: 'book' }]
+    await importAll(site, await bundleOf({ types, entries: [{ id: id(1), type: 'book' }] }), request)
+    const { plan, session } = await stage(site, await bundleOf({ types, entries: [{ id: id(1), type: 'book', title: 'New' }] }), request)
+    await site.query(sql`INSERT INTO content_password_credentials (entry_id, credential_version, credential, created_at, updated_at) VALUES (${id(1)}, 'one', 'hash', ${fixed}, ${fixed})`)
+    expect(asked(plan, 'book')).not.toContain('readProtected')
+    const without: ContentImportAuthorization = { assert: async (_db, _actor, _action, { requiredAuthority }) => {
+      if (requiredAuthority.some(({ branches }) => branches.includes('readProtected'))) throw new Error('not allowed')
+      return { policyVersion: 'policy-1' }
+    } }
+    const title = async () => (await entryRow(site, id(1)))!.title
+    await expect(site.publish(plan, session, undefined, without)).rejects.toMatchObject({ code: 'authorization' })
+    expect(await title()).toBe('Title')
+    const published = await site.publish(plan, session)
+    await expect(site.reverse(plan, published, undefined, without)).rejects.toMatchObject({ code: 'authorization' })
+    expect(await title()).toBe('New')
+    await site.reverse(plan, published)
+    expect(await title()).toBe('Title')
+  }, 90_000)
+
+  it('says so when two entries of the file would replace the same one', async () => {
+    const site = await open(), request = { types: ['book'] }, types = [{ key: 'book' }]
+    await importAll(site, await bundleOf({ types, entries: [{ id: id(1), type: 'book', slug: 'one' }] }), request)
+    const file = await bundleOf({ types, entries: [{ id: id(1), type: 'book', slug: 'moved' }, { id: id(2), type: 'book', slug: 'one' }] })
+    expect((await site.plan(file, request)).conflicts).toMatchObject([{ code: 'entry-conflict-ambiguous' }])
+    expect((await site.plan(file, { ...request, policy: 'preserve' })).conflicts).toEqual([])
+  }, 90_000)
+
   it('checks the picture of an entry as other writes do', async () => {
     const site = await open(), featuredMedia = { id: 'photo-1', kind: 'image' }
     const bundle = await bundleOf({ types: [{ key: 'book' }], entries: [{ id: id(1), type: 'book', featuredMedia }] })
@@ -256,15 +284,15 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
     expect(await site.query(sql`SELECT entry_id FROM content_password_credentials`)).toHaveLength(1)
   }, 90_000)
 
-  it('asks for the right to read a protected entry when it gets another type', async () => {
+  it('asks for the right to read a protected entry that it replaces', async () => {
     const site = await open(), types = [{ key: 'book' }, { key: 'page' }]
     await importAll(site, await bundleOf({ types, entries: [{ id: id(1), type: 'book' }] }), { types: ['book', 'page'] })
     const same = await bundleOf({ types, entries: [{ id: id(1), type: 'book' }] }), moved = await bundleOf({ types, entries: [{ id: id(1), type: 'page' }] })
     const rightsFor = async (bundle: ContentExportBundle) => asked(await site.plan(bundle, { types: ['book', 'page'] }), 'book')
-    expect(await rightsFor(moved)).not.toContain('readProtected')
+    for (const bundle of [same, moved]) expect(await rightsFor(bundle)).not.toContain('readProtected')
     await site.query(sql`INSERT INTO content_password_credentials (entry_id, credential_version, credential, created_at, updated_at) VALUES (${id(1)}, 'v1', 'stored-hash', ${fixed}, ${fixed})`)
-    expect(await rightsFor(moved)).toContain('readProtected')
-    expect(await rightsFor(same)).not.toContain('readProtected')
+    for (const bundle of [same, moved]) expect(await rightsFor(bundle)).toContain('readProtected')
+    expect(asked(await site.plan(same, { types: ['book', 'page'], policy: 'preserve' }), 'book')).not.toContain('readProtected')
   }, 90_000)
 
   it('starts only with the plan for its bundle', async () => {
@@ -298,6 +326,24 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
       VALUES (${id(1)}, 'mine', 'page', 'Mine', '', 'live', 'public', 'writer', ${fixed}, ${fixed}, 'writer')`)
     await expect(site.publish(plan, session)).rejects.toThrow()
     expect(await entryRow(site, id(1))).toMatchObject({ type: 'page', title: 'Mine' })
+  }, 90_000)
+
+  it('publishes and takes back many rows, whatever order their ids have', async () => {
+    const site = await open(), request = { types: ['book'] }, taxonomies = ['topic', 'place'], term = (n: number, taxonomy: string, parent: number | null, depth: number) => ({ id: id(n), taxonomy, slug: `term-${n}`, name: 'Term', parentId: parent === null ? null : id(parent), depth, createdAt: fixed })
+    await importAll(site, await bundleOf({ types: [{ key: 'book', taxonomies }], taxonomies, entries: [{ id: id(20), type: 'book', slug: 'before', title: 'Before' }], revisions: [{ id: id(40), entryId: id(20), type: 'book' }] }), request)
+    const bundle = { ...await bundleOf({
+      types: [{ key: 'book', taxonomies }], taxonomies,
+      entries: [20, 21, 22].map((n) => ({ id: id(n), type: 'book', slug: `book-${n}`, termIds: [id(3), id(1)] })),
+      revisions: [[33, 21], [32, 22], [31, 20]].map(([n, entry]) => ({ id: id(n!), entryId: id(entry!), type: 'book' })),
+    }), terms: [term(3, 'topic', null, 0), term(2, 'topic', 3, 1), term(1, 'place', null, 0)] } as unknown as ContentExportBundle
+    const state = async () => [
+      await site.query(sql`SELECT id, slug, title FROM content_entries ORDER BY id`), await site.query(sql`SELECT id, parent_id AS parent FROM content_terms ORDER BY id`),
+      await site.query(sql`SELECT entry_id AS entry, term_id AS term FROM content_entry_terms ORDER BY entry_id, term_id`), await site.query(sql`SELECT id, entry_id AS entry FROM content_revisions ORDER BY id`),
+    ]
+    const before = await state(), { plan, session } = await stage(site, bundle, request), published = await site.publish(plan, session)
+    expect((await state()).map((rows) => rows.length)).toEqual([3, 3, 6, 4])
+    await site.reverse(plan, published)
+    expect(await state()).toEqual(before)
   }, 90_000)
 
   it('leaves a term of another taxonomy alone', async () => {
@@ -416,7 +462,7 @@ it('starts a large import on D1 with few statements, and says the size of one th
     entries: some(entries).map((n) => ({ id: id(20_000 + n), type: 'book', slug: `book-${n}` })),
     revisions: some(revisions).map((n) => ({ id: id(30_000 + n), entryId: id(20_000 + n), type: 'book' })),
   })
-  const large = await file(1200, 1200, 1200), size = /it takes 2\.\d+ MB of 1\.95 MB in one row/
+  const large = await bundleOf({ types: [{ key: 'book' }], entries: [{ id: id(1), type: 'book', body: 'x'.repeat(1_960_000) }] }), size = /entry .* takes 1\.97 MB of 1\.95 MB in one row/
   const tooBig = await site.tooBig!(large, request)
   expect(tooBig).toMatch(size)
   await expect(site.start(large, await site.plan(large, request))).rejects.toMatchObject({ code: 'limit', detail: tooBig })
@@ -425,6 +471,29 @@ it('starts a large import on D1 with few statements, and says the size of one th
   expect(await site.tooBig!(bundle, request)).toBeUndefined()
   const plan = await site.plan(bundle, request), before = site.statements!()
   expect(before - first).toBeLessThan(100)
-  expect(await site.start(bundle, plan)).toMatchObject({ state: 'validated' })
+  let session = await site.start(bundle, plan)
+  expect(session).toMatchObject({ state: 'validated' })
   expect(site.statements!() - before).toBeLessThan(50)
+
+  while (session.state !== 'staged') session = await site.resume(bundle, plan, session)
+  const staged = site.statements!(), published = await site.publish(plan, session)
+  expect(site.statements!() - staged).toBeLessThan(50)
+  const written = async () => (await site.query(sql`SELECT (SELECT COUNT(*) FROM content_terms) AS terms, (SELECT COUNT(*) FROM content_entries) AS entries, (SELECT COUNT(*) FROM content_revisions) AS revisions`))[0]
+  expect(await written()).toEqual({ terms: 101, entries: 110, revisions: 20 })
+  await site.reverse(plan, published)
+  expect(await written()).toEqual({ terms: 0, entries: 0, revisions: 0 })
+}, 120_000)
+
+it('takes back terms with others below them, and finishes an import on D1 whose batches are still in the journal', async () => {
+  const site = await d1(), request = { types: ['book'] }, taxonomies = ['topic'], level = (n: number, depth: number) => ({ id: id(n), taxonomy: 'topic', slug: `term-${n}`, name: 'Term', parentId: depth ? id(n - 1) : null, depth, createdAt: fixed })
+  const bundle = { ...await bundleOf({ types: [{ key: 'book', taxonomies }], taxonomies, entries: [{ id: id(10), type: 'book', termIds: [id(3)] }] }), terms: [level(1, 0), level(2, 1), level(3, 2)] } as unknown as ContentExportBundle
+  const { plan, session } = await stage(site, bundle, request)
+  const rows = await site.query<{ payload: string }>(sql`SELECT payload FROM content_lifecycle_journal WHERE kind = 'content:import:batch' ORDER BY operation_id`), batches = rows.map(({ payload }) => JSON.parse(payload) as { batch: number; staged: unknown })
+  const [journal] = await site.query<{ payload: string }>(sql`SELECT payload FROM content_import_journal WHERE import_id = ${session.id}`), stored = JSON.parse(journal!.payload) as Record<string, unknown>
+  expect([stored.batches, batches.length]).toEqual([[], 5])
+  await site.query(sql`UPDATE content_import_journal SET payload = ${JSON.stringify({ ...stored, batches: batches.map(({ batch, staged }) => ({ batch, beforeImage: staged })) })} WHERE import_id = ${session.id}`)
+  await site.query(sql`DELETE FROM content_lifecycle_journal WHERE kind = 'content:import:batch'`)
+  const published = await site.publish(plan, session), count = async () => Number((await site.query<{ count: number }>(sql`SELECT COUNT(*) AS count FROM content_terms`))[0]!.count)
+  expect([published.state, await count()]).toEqual(['published', 3])
+  expect([(await site.reverse(plan, published)).state, await count()]).toEqual(['reversed', 0])
 }, 120_000)

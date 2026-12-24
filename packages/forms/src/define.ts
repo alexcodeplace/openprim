@@ -17,7 +17,7 @@ export function defineForm(def: FormDef): FormDef {
   return result.value
 }
 
-/** A form that comes from somewhere else, such as your database: the form, or what is wrong with it. */
+/** A form that comes from somewhere else, such as your database: the form, or what is wrong with it. A field with a type that it does not know counts as text. */
 export function parseForm(def: FormDef): Result<FormDef, FormError[]> {
   const errors: FormError[] = []
   // What a database gives can have any shape.

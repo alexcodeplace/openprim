@@ -86,7 +86,8 @@ function parseMap(fields:readonly AnyFieldDefinition[], input:unknown, limits:Va
   if(depth>limits.maxDepth)fail('value',`exceeds maximum depth ${limits.maxDepth}`)
   const value=obj(input,'value'),byKey=new Map(fields.map((field)=>[field.key,field])),out:Record<string,unknown>={}
   for(const key of Object.keys(value))if(!byKey.has(key))fail(`value.${key}`,'is not defined')
-  for(const field of fields){if(PRESENTATION_TYPES.has(field.type))continue;const present=Object.prototype.hasOwnProperty.call(value,field.key);if(!present){if(field.required)fail(`value.${field.key}`,'is required');continue}out[field.key]=parseBuiltin(field.type,value[field.key],field.settings,limits,write,depth+1)}
+  // A read-only field can be empty in a row that came back from an older version. `emptyRequired` asks for it in the others.
+  for(const field of fields){if(PRESENTATION_TYPES.has(field.type))continue;const present=Object.prototype.hasOwnProperty.call(value,field.key);if(!present){if(field.required&&!field.readOnly)fail(`value.${field.key}`,'is required');continue}out[field.key]=parseBuiltin(field.type,value[field.key],field.settings,limits,write,depth+1)}
   return Object.freeze(out)
 }
 

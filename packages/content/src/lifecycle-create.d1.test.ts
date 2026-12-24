@@ -223,4 +223,14 @@ describe('prepareCreateContentEntryD1', () => {
       expect(await client.execute(sql`SELECT * FROM ${sql.identifier(table)}`)).toEqual([])
     }
   })
+
+  it('takes many statements of the app into the same batch', async () => {
+    const { client } = await fixture()
+    const creation = await prepareCreateContentEntryD1(client, input, admin, {
+      ...deps,
+      prepareEffects: (db, [event]) => Array.from({ length: 120 }, (_, n) => db.prepare(sql`INSERT INTO setup_outbox VALUES (${`${event!.id}-${n}`}, ${event!.operationId}, ${event!.kind}, ${event!.entryId})`)),
+    })
+    await client.batch(creation.items)
+    expect(await client.execute(sql`SELECT COUNT(*) AS count FROM setup_outbox`)).toEqual([{ count: 120 }])
+  })
 })

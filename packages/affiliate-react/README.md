@@ -4,8 +4,12 @@ React hooks for the page where your partners see their links and earnings and as
 
 More on the package page: [openprim.net/packages/affiliate-react](https://openprim.net/packages/affiliate-react)
 
+```sh
+npm install @openprim/affiliate-react react react-dom
+```
+
 ```tsx
-import { ProgramProvider, usePrograms } from '@openprim/affiliate-react'
+import { ProgramProvider, usePrograms, type ProgramBrowserClient, type ProgramWorkspace } from '@openprim/affiliate-react'
 
 function ProgramControls() {
   const state = usePrograms()
@@ -15,10 +19,16 @@ function ProgramControls() {
   </section>
 }
 
-<ProgramProvider client={authenticatedProgramClient} userId={session.userId}
-  scopeKey={session.revision} initialData={serverWorkspace}>
-  <ProgramControls />
-</ProgramProvider>
+/** Each method of `client` calls a route of yours, which reads the person from the session. */
+export function Partners({ client, session, workspace }: {
+  client: ProgramBrowserClient; session: { userId: string; revision: string }; workspace: ProgramWorkspace
+}) {
+  return (
+    <ProgramProvider client={client} userId={session.userId} scopeKey={session.revision} initialData={workspace}>
+      <ProgramControls />
+    </ProgramProvider>
+  )
+}
 ```
 
 Headless, owner-scoped program participation over injected authenticated server methods.

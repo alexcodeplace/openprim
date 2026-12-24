@@ -103,10 +103,14 @@
     "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
+    "@openprim/ledger": "workspace:^",
     "drizzle-orm": "catalog:",
     "stripe": "^22.1.1"
   },
   "peerDependenciesMeta": {
+    "@openprim/ledger": {
+      "optional": true
+    },
     "drizzle-orm": {
       "optional": true
     },

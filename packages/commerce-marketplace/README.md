@@ -4,6 +4,10 @@ For a shop with several sellers: they apply, you approve them, and each one gets
 
 More on the package page: [openprim.net/packages/commerce-marketplace](https://openprim.net/packages/commerce-marketplace)
 
+```sh
+npm install @openprim/commerce-marketplace @openprim/db @openprim/util drizzle-orm
+```
+
 **Who may do what.** Every call takes what your sign-in returns, `{ userId, capabilities }`. `orders.manage` is for purchases and parcels,
 `vendors.manage` for sellers, their products, money and invoices, and `affiliate.manage` for partner programs. Your webhooks and timers
 pass `system` from `@openprim/util/actor`, except where the ID of the person who decided is saved.
@@ -13,8 +17,8 @@ pass `system` from `@openprim/util/actor`, except where the ID of the person who
 `@openprim/commerce-marketplace/purchase` sells products of several sellers in one order. A shop with one seller doesn't need it:
 `@openprim/commerce-checkout` is much smaller.
 
-Install the declared optional siblings and apply their owned migrations before
-`pushPurchaseSchema`. Register the exported `purchaseDbSchema` with the database adapter.
+npm brings the packages that this needs along as optional ones, so don't install with `--omit=optional`. Apply their
+migrations before `pushPurchaseSchema`. Register the exported `purchaseDbSchema` with the database adapter.
 `preparePurchase` takes an authenticated actor, item quantities, service selections and
 optional promotion/credit request. Visitor attribution arrives separately from trusted
 middleware. SQL-only customer and vendor adapters return real locked identities and service
@@ -94,8 +98,9 @@ cancelled shipment refunds nothing. Sellers use the calls of `/fulfillment`, whi
 
 ### Purchases that nobody pays
 
-A purchase that is `ready` keeps its promotion code and the buyer's credit until somebody cancels it, also after `expiresAt`. So run a
-timer: `listPurchasesForReconciliation` returns the open ones, and for each one that is `ready` and too old, call
+A purchase that is `ready` keeps its promotion code and the buyer's credit until somebody cancels it, also after `expiresAt`. Only the
+code comes back earlier, when the same buyer starts another purchase after that time. So run a timer: `listPurchasesForReconciliation`
+returns the open ones, and for each one that is `ready` and too old, call
 `cancelReadyPurchase(tx, purchaseDeps, system, purchase.purchaseId)`.
 
 ### PayPal
@@ -209,6 +214,10 @@ that same transaction. Missing issuer/party or an unrepresentable original tax a
 back the stock/promotion/credit/order claims. Later configuration, credential selection or
 buyer profile changes do not rewrite the original promise. A paid purchase created outside
 this wrapper cannot be retroactively assigned a current invoice plan.
+
+`MARKETPLACE_DOCUMENT_UNCONFIGURED` says that something is missing. Its `field` says what, and its message has the details for your log:
+`policy` is a rule that your own settings don't have, `issuer` is a seller without a fitting invoice account, `buyerParty` is a buyer without
+a name, `purchase` was made without this wrapper, and `saleDocument` is an invoice that has to be issued before its credit note.
 
 On actual paid events call `prepareMarketplaceSaleDocuments`; on an executed finance refund
 call `prepareMarketplaceRefundDocuments` with its real purchase/refund identities. Invoice

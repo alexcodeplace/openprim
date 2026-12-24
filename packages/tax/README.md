@@ -4,6 +4,10 @@ It works out the VAT or sales tax of an order, line by line and with the deliver
 
 More on the package page: [openprim.net/packages/tax](https://openprim.net/packages/tax)
 
+```sh
+npm install @openprim/tax
+```
+
 Nothing here is tax advice. The rates you type in are yours to check.
 
 ## Tax for a checkout

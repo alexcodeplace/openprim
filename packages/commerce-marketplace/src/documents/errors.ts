@@ -17,8 +17,8 @@ export class MarketplaceDocumentError extends Error {
   get publicError() { return { code: this.code, status: this.httpStatus } }
   override readonly name = 'MarketplaceDocumentError'
   readonly httpStatus: number
-  constructor(readonly code: MarketplaceDocumentErrorCode, readonly field?: string) {
-    super(code); this.httpStatus = statuses[code]
+  constructor(readonly code: MarketplaceDocumentErrorCode, readonly field?: string, message: string = code) {
+    super(message); this.httpStatus = statuses[code]
   }
 }
 export function isMarketplaceDocumentError(error: unknown): error is MarketplaceDocumentError {
@@ -27,6 +27,9 @@ export function isMarketplaceDocumentError(error: unknown): error is Marketplace
   return value.name === 'MarketplaceDocumentError' && typeof value.code === 'string' && Object.hasOwn(statuses, value.code)
     && value.httpStatus === statuses[value.code as MarketplaceDocumentErrorCode] && typeof value.message === 'string'
 }
+/** The code is the same for everything that is missing. `field` and the message say what it is, and who has to do something. */
+export const unconfigured = (field: 'policy' | 'issuer' | 'buyerParty' | 'purchase' | 'saleDocument', message: string) =>
+  new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_UNCONFIGURED', field, message)
 export function invalid(field: string): never { throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_INVALID_INPUT', field) }
 export function integrity(condition: boolean): asserts condition { if (!condition) throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_INTEGRITY') }
 export async function safely<T>(work: () => Promise<T>): Promise<T> {

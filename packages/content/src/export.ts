@@ -31,10 +31,13 @@ export interface ContentArchive {
   fields?: FieldsExportManifest
 }
 
-export type ContentMigrateErrorCode = 'invalid' | 'forbidden' | 'changed'
+export type ContentMigrateErrorCode = 'invalid' | 'forbidden' | 'changed' | 'too-large'
 const FOR_VISITORS: Record<ContentMigrateErrorCode, { code: string; status: number }> = {
   invalid: { code: 'CONTENT_ARCHIVE_INVALID', status: 422 }, forbidden: { code: 'CONTENT_FORBIDDEN', status: 403 }, changed: { code: 'CONTENT_CHANGED', status: 409 },
+  'too-large': { code: 'CONTENT_TOO_BIG', status: 413 },
 }
+/** `exportFields` takes as many records into one file. */
+const ENTRIES_WITH_FIELDS = 10_000
 export class ContentMigrateError extends Error {
   get publicError() { return FOR_VISITORS[this.code] }
   override readonly name = 'ContentMigrateError'
@@ -78,6 +81,9 @@ export async function exportContent(db: ContentDb, actor: Actor, { types, revisi
 }
 
 async function readFields(db: ContentDb, actor: Actor, { entries }: Pick<ContentArchive, 'entries'>, revisions: boolean, { recordType = 'content', ...options }: ExportFieldsOptions): Promise<FieldsExportManifest> {
+  if (entries.length > ENTRIES_WITH_FIELDS) {
+    throw new ContentMigrateError(`one file takes the fields of at most 10,000 entries, and these are ${entries.length}. Export fewer types at once with \`types\`, or leave \`fields\` out and take them into files of their own with \`exportFields\` of @openprim/fields/migrate`, 'too-large')
+  }
   // Both packages have their tables in the same database.
   const file = await exportFields(db as unknown as FieldsDb, actor, { records: entries.map(({ id }) => ({ type: recordType, id })), revisions, blocks: true }, options)
   if (file.omissions.some(({ reason }) => reason === 'unauthorized')) throw new ContentMigrateError('needs the right to read the fields of all these entries', 'forbidden')

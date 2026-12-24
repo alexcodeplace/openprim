@@ -4,6 +4,10 @@ Small helpers for a web app in TypeScript, each with an import of its own. They 
 
 More on the package page: [openprim.net/packages/util](https://openprim.net/packages/util)
 
+```sh
+npm install @openprim/util
+```
+
 ## Errors your visitors may read
 
 `@openprim/util/errors` turns our errors into answers, in one place for all your routes:
@@ -40,8 +44,7 @@ class TableTaken extends Error {
 }
 ```
 
-Errors of `content`, `comments` and `i18n-content` are not in yet. OAuth routes need the shape of the OAuth standard, so those errors
-are not in either.
+OAuth routes need the shape of the OAuth standard, so their errors are not in.
 
 ## Who may do what
 

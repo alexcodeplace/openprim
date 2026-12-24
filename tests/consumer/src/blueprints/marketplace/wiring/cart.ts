@@ -4,7 +4,7 @@
  * `prepareMarketplacePurchase` takes the place of `startCheckout` from `@openprim/commerce-checkout`, which is for a shop with one seller. It
  * reads the prices, the stock and the shipping of each seller itself, so it needs only what is in the cart, and how many.
  */
-import { applyToCart, cartReduce, groupByVendor, type Cart } from '@openprim/commerce-cart'
+import { applyToCart, groupByVendor, type Cart } from '@openprim/commerce-cart'
 import { dbCart, type CartSchema } from '@openprim/commerce-cart/store-db'
 import { resolvePrice } from '@openprim/commerce-catalog'
 import { getPublicMarketplaceProduct, type MarketplaceCatalogMarket } from '@openprim/commerce-marketplace/catalog'
@@ -15,6 +15,7 @@ import type { TransactionalDatabase } from '@openprim/db'
 import { lock } from '@openprim/db/locking'
 import { system, type Actor } from '@openprim/util/actor'
 import { refusal } from '@openprim/util/calls'
+import { takeOut } from '../../commerce/wiring/cart.js'
 
 export type CartPurchase = Pick<PreparePurchaseInput, 'operationId' | 'market' | 'promotion' | 'credit'> & {
   address: NonNullable<PreparePurchaseInput['address']>
@@ -61,10 +62,7 @@ export function marketplaceCart<S extends MarketplaceDocumentsSchema & CartSchem
         await lock(tx, `purchase-paid:${purchaseId}`)
         const before = await getPurchase(tx, system, purchaseId)
         const purchase = await recordPurchaseOutcome(tx, documents.purchase, purchaseId, { kind: 'paid', evidence })
-        if (before?.state !== 'paid') {
-          await dbCart(tx).update({ userId: purchase.buyerUserId }, (cart) =>
-            purchase.lines.reduce((left, { variantId }) => cartReduce(left, { type: 'removeLine', variantId }), cart))
-        }
+        if (before?.state !== 'paid') await dbCart(tx).update({ userId: purchase.buyerUserId }, (cart) => takeOut(cart, purchase.lines))
         return purchase
       })
     },

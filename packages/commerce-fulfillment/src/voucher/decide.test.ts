@@ -67,6 +67,11 @@ describe('decideRedemption (pure)', () => {
     expect(decision).toEqual({ ok: false, reason: 'WRONG_VENDOR' })
   })
 
+  it.each(['REDEEMED', 'EXPIRED', 'CANCELLED', 'UNREDEEMED'] as const)('another vendor gets WRONG_VENDOR for a voucher that is %s and past its end', (state) => {
+    expect(decideRedemption(state, { at: AT, scanningVendorId: 'vendor-b', expiresAt: PAST, vendorId: 'vendor-a' }))
+      .toEqual({ ok: false, reason: 'WRONG_VENDOR' })
+  })
+
   it('CANCELLED → INVALID', () => {
     const decision = decideRedemption('CANCELLED', {
       at: AT,

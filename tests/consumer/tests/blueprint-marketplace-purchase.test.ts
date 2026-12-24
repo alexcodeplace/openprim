@@ -337,15 +337,18 @@ describe('independent complete marketplace blueprint', () => {
     const dispatch = await db.transaction(tx => claimPurchaseCharge(tx, documents.purchase, buyer, purchase.id))
     await providers.payment.charge(dispatch!.request!)
     const evidence = await providers.paymentEvidence(dispatch!.request!.chargeKey)
+    // While they pay, the buyer takes two more.
+    await add(sellerB)
+    await add(sellerB)
     const paid = await carts.recordPaid(purchase.id, evidence)
     expect([paid.state, paid.lines.length, paid.shipments.length]).toEqual(['paid', 2, 2])
-    expect((await carts.load(buyer))?.lines).toEqual([])
+    expect((await carts.load(buyer))?.lines).toMatchObject([{ vendorId: sellerB.vendorId, qty: 2 }])
     // The page sends its request again, and the buyer still gets the purchase that they paid.
     expect(await carts.prepare(buyer, chosen, visitor)).toMatchObject({ id: purchase.id, state: 'paid' })
 
     // The buyer wants one more, and the provider says again that the first one is paid.
     await add(sellerA)
     await carts.recordPaid(purchase.id, evidence)
-    expect((await carts.load(buyer))?.lines).toHaveLength(1)
+    expect((await carts.load(buyer))?.lines).toHaveLength(2)
   })
 })

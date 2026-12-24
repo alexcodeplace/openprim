@@ -434,6 +434,35 @@ describe('complete physical purchase composition', () => {
     expect((await db.select().from(promoReservation))[0]?.state).toBe('consumed')
   })
 
+  it('gives the buyer their code back once their unpaid purchase has expired, before a timer cancels it', async () => {
+    const { promotion } = await campaign(null, 1000, true)
+    const withCode = (operationId: string) => ({ ...request(operationId), promotion: { code: promotion.code, vendorId: null } })
+    const uses = async () => (await db.select().from(promo))[0]?.uses
+    const short = deps(); short.markets[0]!.holdSeconds = 1
+    const left = await prepare(short, withCode('left-open'))
+    await new Promise(resolve => setTimeout(resolve, 1100))
+    const again = await prepare(deps(), withCode('again'))
+    expect([again.totalMinor, await uses()]).toEqual([left.totalMinor, 1])
+    // This one can still be paid, so it keeps the code.
+    await expect(prepare(deps(), withCode('one-more'))).rejects.toMatchObject({ code: 'PURCHASE_UNAVAILABLE', field: 'promotion' })
+    expect((await db.transaction(tx => cancelReadyPurchase(tx, short, actor, left.id))).state).toBe('cancelled')
+    expect(await uses()).toBe(1)
+    expect((await pay(again)).result.state).toBe('paid')
+  })
+
+  it('leaves the code with a purchase that is being paid, also when the money comes after its time', async () => {
+    const { promotion } = await campaign()
+    const withCode = (operationId: string) => ({ ...request(operationId), promotion: { code: promotion.code, vendorId: null } })
+    const short = deps(); short.markets[0]!.holdSeconds = 3
+    const slow = await prepare(short, withCode('slow-payment'))
+    expect((await claim(slow, short))?.request).toBeTruthy()
+    await new Promise(resolve => setTimeout(resolve, 3100))
+    await expect(prepare(deps(), withCode('again'))).rejects.toMatchObject({ code: 'PURCHASE_UNAVAILABLE', field: 'promotion' })
+    const paid = await db.transaction(tx => recordPurchaseOutcome(tx, short, slow.id, { kind: 'paid', evidence: proof(slow) }))
+    expect(paid).toMatchObject({ state: 'paid', totalMinor: slow.totalMinor })
+    expect((await db.select().from(promo))[0]?.uses).toBe(1)
+  })
+
   it('rejects an underfunded item reward even when other items make the aggregate budget sufficient', async () => {
     const { config, proof: evidence } = await partners()
     const readVendors = config.vendors.lockVendors

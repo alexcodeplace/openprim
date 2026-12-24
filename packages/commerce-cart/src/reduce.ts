@@ -10,9 +10,14 @@ export function subtotalOf(lines: CartLine[]): bigint {
   return lines.reduce((sum, line) => sum + line.price.amount * BigInt(line.qty), 0n)
 }
 
-/** A UUID that begins with the time (version 7) and is later than those in the cart, so sorting by it gives the order in which the lines were added. */
+const UUID_7 = /^[\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i
+
+/**
+ * A UUID that begins with the time (version 7) and is later than those in the cart, so sorting by it gives the order in which the lines were
+ * added. A `CartStore` of an app can have IDs of another kind, and those say nothing about the time.
+ */
 function nextLineId(lines: CartLine[]): string {
-  const times = lines.filter(({ lineId }) => lineId[14] === '7').map(({ lineId }) => Number.parseInt(lineId.slice(0, 8) + lineId.slice(9, 13), 16))
+  const times = lines.filter(({ lineId }) => UUID_7.test(lineId)).map(({ lineId }) => Number.parseInt(lineId.slice(0, 8) + lineId.slice(9, 13), 16))
   const time = Math.max(Date.now(), ...times.map((each) => each + 1)).toString(16).padStart(12, '0')
   return `${time.slice(0, 8)}-${time.slice(8)}-7${crypto.randomUUID().slice(15)}`
 }

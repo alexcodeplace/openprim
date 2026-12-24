@@ -4,6 +4,10 @@ Discount codes for an ecommerce app in TypeScript: a percentage, a fixed amount,
 
 More on the package page: [openprim.net/packages/commerce-promotions](https://openprim.net/packages/commerce-promotions)
 
+```sh
+npm install @openprim/commerce-promotions @openprim/commerce-orders @openprim/db drizzle-orm
+```
+
 Codes can have an end, a limit for everybody, a limit for each buyer, and a list of buyers.
 
 ## Check, use, give back

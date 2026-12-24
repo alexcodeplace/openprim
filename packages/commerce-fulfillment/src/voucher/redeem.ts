@@ -74,14 +74,14 @@ function classifyRedeemFailure(
         ? expiresAtRaw
         : new Date(String(expiresAtRaw))
 
+  if (vendorId !== null && vendorId !== scanningVendorId) {
+    throw new VoucherWrongVendorError({ voucherId, scanningVendorId })
+  }
   if (state === 'REDEEMED') {
     throw new VoucherAlreadyRedeemedError(voucherId)
   }
   if (expiresAt !== null && expiresAt <= serverNow) {
     throw new VoucherExpiredError(voucherId)
-  }
-  if (vendorId !== null && vendorId !== scanningVendorId) {
-    throw new VoucherWrongVendorError({ voucherId, scanningVendorId })
   }
   throw new VoucherAlreadyRedeemedError(voucherId)
 }

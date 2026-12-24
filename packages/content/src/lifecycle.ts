@@ -1183,7 +1183,8 @@ export async function applyPermanentContentDelete(
 }
 
 const MAX_D1_CONTENT_BIND_BYTES = 1_000_000
-const MAX_D1_CONTENT_BATCH_ITEMS = 50
+/** A batch counts as one query of a request to D1, and has to end within 30 seconds. */
+const MAX_D1_CONTENT_BATCH_ITEMS = 900
 const CONTENT_DELETE_PLAN_TOKEN = /^[0-9a-f]{64}$/
 type D1ContentPreparationClient = Pick<D1Client, 'execute' | 'prepare'>
 type D1DeleteResult = D1PreparedContribution<readonly ContentPermanentDeleteResult[]>

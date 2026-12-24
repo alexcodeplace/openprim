@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import { createInTurn } from '@openprim/db/locking'
 import type { OrdersSchema } from '../schema.js'
 import { upgradeOrderFinanceMarkers } from '../migrate.js'
 import { safely } from './errors.js'
@@ -9,7 +10,7 @@ export async function pushOrderFinanceSchema<S extends OrdersSchema>(q: Querier<
   await safely(async () => {
     await upgradeOrderFinanceMarkers(q)
     await q.execute(sql`SELECT id FROM ledger_account LIMIT 0`)
-    await q.execute(sql`CREATE TABLE IF NOT EXISTS order_finance (
+    await q.execute(createInTurn(sql`CREATE TABLE IF NOT EXISTS order_finance (
       order_id uuid PRIMARY KEY REFERENCES "order"(id), request_hash text NOT NULL, charge_key text NOT NULL,
       currency text NOT NULL, provider text, total_minor bigint NOT NULL, external_minor bigint NOT NULL, credit_minor bigint NOT NULL,
       credit_account_id uuid, credit_owner_ref text, credit_reservation_id uuid,
@@ -23,11 +24,11 @@ export async function pushOrderFinanceSchema<S extends OrdersSchema>(q: Querier<
       CONSTRAINT order_finance_receipt_check CHECK (
         (status = 'unpaid' AND provider_ref IS NULL AND paid_at IS NULL) OR
         (status = 'paid' AND paid_at IS NOT NULL AND ((external_minor = 0 AND provider_ref IS NULL) OR (external_minor > 0 AND provider_ref IS NOT NULL))))
-    )`)
-    await q.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS order_finance_charge_key_uq ON order_finance(charge_key)`)
-    await q.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS order_finance_credit_reservation_uq ON order_finance(credit_reservation_id) WHERE credit_reservation_id IS NOT NULL`)
-    await q.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS order_finance_payment_ref_uq ON order_finance(provider,provider_ref) WHERE provider_ref IS NOT NULL`)
-    await q.execute(sql`CREATE TABLE IF NOT EXISTS order_finance_item (
+    )`))
+    await q.execute(createInTurn(sql`CREATE UNIQUE INDEX IF NOT EXISTS order_finance_charge_key_uq ON order_finance(charge_key)`))
+    await q.execute(createInTurn(sql`CREATE UNIQUE INDEX IF NOT EXISTS order_finance_credit_reservation_uq ON order_finance(credit_reservation_id) WHERE credit_reservation_id IS NOT NULL`))
+    await q.execute(createInTurn(sql`CREATE UNIQUE INDEX IF NOT EXISTS order_finance_payment_ref_uq ON order_finance(provider,provider_ref) WHERE provider_ref IS NOT NULL`))
+    await q.execute(createInTurn(sql`CREATE TABLE IF NOT EXISTS order_finance_item (
       order_id uuid NOT NULL REFERENCES order_finance(order_id), item_id text NOT NULL, position integer NOT NULL,
       order_line_id uuid REFERENCES order_line(id), vendor_id text,
       original_net_minor bigint NOT NULL, discount_net_minor bigint NOT NULL, tax_minor bigint NOT NULL,
@@ -51,10 +52,10 @@ export async function pushOrderFinanceSchema<S extends OrdersSchema>(q: Querier<
         AND refunded_tax_minor BETWEEN 0 AND tax_minor AND refunded_net_minor BETWEEN 0 AND original_net_minor - discount_net_minor
         AND refunded_tax_minor + refunded_net_minor = refunded_minor AND refunded_external_minor BETWEEN 0 AND external_minor
         AND refunded_credit_minor BETWEEN 0 AND credit_minor AND refunded_external_minor + refunded_credit_minor = refunded_minor)
-    )`)
-    await q.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS order_finance_item_position_uq ON order_finance_item(order_id,position)`)
-    await q.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS order_finance_item_line_uq ON order_finance_item(order_line_id) WHERE order_line_id IS NOT NULL`)
-    await q.execute(sql`CREATE TABLE IF NOT EXISTS order_finance_refund (
+    )`))
+    await q.execute(createInTurn(sql`CREATE UNIQUE INDEX IF NOT EXISTS order_finance_item_position_uq ON order_finance_item(order_id,position)`))
+    await q.execute(createInTurn(sql`CREATE UNIQUE INDEX IF NOT EXISTS order_finance_item_line_uq ON order_finance_item(order_line_id) WHERE order_line_id IS NOT NULL`))
+    await q.execute(createInTurn(sql`CREATE TABLE IF NOT EXISTS order_finance_refund (
       id uuid PRIMARY KEY REFERENCES refund_intent(id), order_id uuid NOT NULL REFERENCES order_finance(order_id),
       operation_id text NOT NULL, request_hash text NOT NULL, actor_user_id uuid, actor_vendor_id text, actor_is_admin boolean NOT NULL,
       currency text NOT NULL, provider text, amount_minor bigint NOT NULL, external_minor bigint NOT NULL, credit_minor bigint NOT NULL,
@@ -70,12 +71,12 @@ export async function pushOrderFinanceSchema<S extends OrdersSchema>(q: Querier<
       CONSTRAINT order_finance_refund_receipt_check CHECK (
         ((state = 'failed' AND error_code IS NOT NULL) OR (state <> 'failed' AND error_code IS NULL)) AND
         ((state = 'executed' AND external_minor > 0 AND provider_ref IS NOT NULL) OR ((state <> 'executed' OR external_minor = 0) AND provider_ref IS NULL)))
-    )`)
-    await q.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS order_finance_refund_operation_uq ON order_finance_refund(order_id,operation_id)`)
-    await q.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS order_finance_refund_active_uq ON order_finance_refund(order_id) WHERE state IN ('ready','submitting','pending','unknown')`)
-    await q.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS order_finance_refund_provider_ref_uq ON order_finance_refund(provider,provider_ref) WHERE provider_ref IS NOT NULL`)
-    await q.execute(sql`CREATE INDEX IF NOT EXISTS order_finance_refund_pending_idx ON order_finance_refund(created_at,id) WHERE state IN ('ready','submitting','pending','unknown')`)
-    await q.execute(sql`CREATE TABLE IF NOT EXISTS order_finance_refund_item (
+    )`))
+    await q.execute(createInTurn(sql`CREATE UNIQUE INDEX IF NOT EXISTS order_finance_refund_operation_uq ON order_finance_refund(order_id,operation_id)`))
+    await q.execute(createInTurn(sql`CREATE UNIQUE INDEX IF NOT EXISTS order_finance_refund_active_uq ON order_finance_refund(order_id) WHERE state IN ('ready','submitting','pending','unknown')`))
+    await q.execute(createInTurn(sql`CREATE UNIQUE INDEX IF NOT EXISTS order_finance_refund_provider_ref_uq ON order_finance_refund(provider,provider_ref) WHERE provider_ref IS NOT NULL`))
+    await q.execute(createInTurn(sql`CREATE INDEX IF NOT EXISTS order_finance_refund_pending_idx ON order_finance_refund(created_at,id) WHERE state IN ('ready','submitting','pending','unknown')`))
+    await q.execute(createInTurn(sql`CREATE TABLE IF NOT EXISTS order_finance_refund_item (
       refund_id uuid NOT NULL REFERENCES order_finance_refund(id), item_id text NOT NULL, position integer NOT NULL,
       amount_minor bigint NOT NULL, vendor_minor bigint NOT NULL, net_minor bigint NOT NULL, tax_minor bigint NOT NULL,
       external_minor bigint NOT NULL, credit_minor bigint NOT NULL, PRIMARY KEY(refund_id,item_id),
@@ -83,7 +84,7 @@ export async function pushOrderFinanceSchema<S extends OrdersSchema>(q: Querier<
         amount_minor > 0 AND vendor_minor BETWEEN 0 AND amount_minor AND net_minor >= 0 AND tax_minor >= 0
         AND net_minor + tax_minor = amount_minor AND external_minor >= 0 AND credit_minor >= 0
         AND external_minor + credit_minor = amount_minor AND position BETWEEN 0 AND 255)
-    )`)
-    await q.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS order_finance_refund_item_position_uq ON order_finance_refund_item(refund_id,position)`)
+    )`))
+    await q.execute(createInTurn(sql`CREATE UNIQUE INDEX IF NOT EXISTS order_finance_refund_item_position_uq ON order_finance_refund_item(refund_id,position)`))
   })
 }

@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import { createInTurn } from '@openprim/db/locking'
 import type { CatalogSchema } from './schema.js'
 
 export class CatalogMigrateError extends Error {
@@ -52,11 +53,9 @@ const MIGRATION_STATEMENTS = [
     )
   `,
   sql`ALTER TABLE variant ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'active'`,
-  sql`DO $$ BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'variant_status_chk' AND conrelid = 'variant'::regclass) THEN
+  sql`IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'variant_status_chk' AND conrelid = 'variant'::regclass) THEN
       ALTER TABLE variant ADD CONSTRAINT variant_status_chk CHECK (status IN ('active', 'archived'));
-    END IF;
-  END $$`,
+    END IF`,
   sql`CREATE UNIQUE INDEX IF NOT EXISTS variant_product_sku_uq ON variant (product_id, sku)`,
   sql`
     CREATE TABLE IF NOT EXISTS variant_price (
@@ -107,7 +106,7 @@ const MIGRATION_STATEMENTS = [
 export async function pushSchema(db: Querier<CatalogSchema>): Promise<void> {
   try {
     for (const statement of MIGRATION_STATEMENTS) {
-      await db.execute(statement)
+      await db.execute(createInTurn(statement))
     }
   } catch (e) {
     // carry the root cause (no info-disclosure floor here — migrate runs over the caller's own DB,

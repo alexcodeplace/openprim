@@ -3,10 +3,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { assertCan, type Actor } from '@openprim/util/actor'
 import { DEFAULT_BLOCK_POLICY, defineFieldBlock, EMPTY_BLOCK_DOCUMENT_VERSION, getBlockDocument, type BlockDocument, type BlockNode } from './blocks.js'
 import { bothDatabases } from './d1-harness.js'
-import { createFieldBlock } from './definition-calls.js'
+import { createFieldBlock, createFieldGroup } from './definition-calls.js'
 import { registerFieldGroups } from './groups.js'
 import type { FieldsExportManifest } from './import.js'
 import { pushSchema } from './migrate.js'
+import { rowsOf } from './one-write.js'
 import { recordOptions, saveBlocks } from './record-options.js'
 import { getValues, setValues } from './record-values.js'
 import { captureFieldsRevision, listFieldsRevisions } from './revisions.js'
@@ -101,8 +102,8 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
 
     const [document] = file.blockDocuments!, shared: BlockNode = { kind: 'reusable', id: 'shared', reusableId: crypto.randomUUID() }
     const withShared = { ...file, blockDocuments: [{ ...document!, document: { version: 1 as const, roots: [...document!.document.roots, shared] } }] }
-    expect((await previewFieldsImport(to.db, admin, { file: withShared }, options)).conflicts).toEqual([{ section: 'blockDocuments', sourceKey: 'content:entry-1', kind: 'missingDependency' }])
-    await expect(startFieldsImport(to.db, admin, { file: withShared }, options)).rejects.toMatchObject({ code: 'validation' })
+    expect((await previewFieldsImport(to.db, admin, { file: withShared }, options)).conflicts).toEqual([{ section: 'blockDocuments', sourceKey: `reusableBlock:${shared.reusableId}`, kind: 'missingDependency' }])
+    await expect(startFieldsImport(to.db, admin, { file: withShared }, options)).rejects.toMatchObject({ code: 'validation', message: expect.stringContaining(shared.reusableId) })
   }, 90_000)
 
   it('refuses another file, a step too early, and a person who may not do it', async () => {
@@ -118,28 +119,46 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
     expect(await getFieldsImport(to.db, admin, { id: crypto.randomUUID() }, options)).toBeNull()
   }, 90_000)
 
-  it('says at once when a file is too big for D1, and PostgreSQL takes it', async () => {
-    const file = await read(), [record] = file.entities!, [version] = file.revisions!
-    const long = { ...file, entities: ['entry-1', 'entry-2'].map((entityId) => ({ ...record!, sourceRef: { entityType: 'content', entityId }, values: { about: { headline: 'x'.repeat(600_000) } } })) }
-    const many = { ...file, revisions: Array.from({ length: 460 }, (_, index) => ({ ...version!, sourceRevisionKey: `version-${index}`, createdAt: new Date(index).toISOString() })) }
-    for (const [large, why] of [[long, /all its parts together take 1\.2\d? MB of 1 MB/], [many, /undoing it takes 9\d\d of 900 statements/]] as const) {
-      const { tooBig } = await previewFieldsImport(to.db, admin, { file: large }, options)
-      if (name === 'PostgreSQL') {
-        expect(tooBig).toBeUndefined()
-        continue
-      }
-      expect(tooBig).toMatch(why)
-      const id = crypto.randomUUID()
-      await expect(startFieldsImport(to.db, admin, { file: large, id }, options)).rejects.toMatchObject({ code: 'limit', message: tooBig, publicError: { status: 413 } })
-      expect(await getFieldsImport(to.db, admin, { id }, options)).toBeNull()
+  it('says at once when one record is too long for D1, and PostgreSQL takes it', async () => {
+    const file = await read(), [document] = file.blockDocuments!, heading = 'x'.repeat(600_000)
+    const roots = [1, 2, 3, 4].map((n): BlockNode => ({ kind: 'inline', id: `card-${n}`, type: 'card', blockDefinitionRevision: 1, fieldGroups: [{ groupKey: 'teaser', definitionRevision: 1, values: { heading } }] }))
+    const large = { ...file, blockDocuments: [{ ...document!, document: { version: 1 as const, roots } }] }, { tooBig } = await previewFieldsImport(to.db, admin, { file: large }, options)
+    if (name === 'PostgreSQL') {
+      expect(tooBig).toBeUndefined()
+      return
     }
+    expect(tooBig).toMatch(/blockDocuments content:entry-1 takes 2\.41 MB of 1\.95 MB in one row/)
+    const id = crypto.randomUUID()
+    await expect(startFieldsImport(to.db, admin, { file: large, id }, options)).rejects.toMatchObject({ code: 'limit', message: tooBig, publicError: { status: 413 } })
+    expect(await getFieldsImport(to.db, admin, { id }, options)).toBeNull()
   }, 90_000)
 
-  it('says before it starts that a group is different here, when it should be kept', async () => {
-    const file = await read(), input = { file, onConflict: 'keep' } as const
+  it('brings a file that is longer than one row of D1, with many versions, and takes it back', async () => {
+    const file = await read(), [record] = file.entities!, [version] = file.revisions!, text = 'x'.repeat(600_000), ids = [1, 2, 3, 4].map((n) => `long-${n}`)
+    const large: FieldsExportManifest = {
+      ...file, blockDocuments: [], entities: ids.map((entityId) => ({ ...record!, sourceRef: { entityType: 'content', entityId }, values: { about: { headline: `${text}${entityId}` } } })),
+      revisions: Array.from({ length: 460 }, (_, index) => ({ ...version!, sourceRevisionKey: `version-${index}`, createdAt: new Date(index).toISOString() })),
+    }
+    const seen = async () => Promise.all(ids.map(async (id) => (await getValues(to.db, { type: 'content', id })).values))
+    expect((await previewFieldsImport(to.db, admin, { file: large }, options)).tooBig).toBeUndefined()
+    const { id } = await stage(large)
+    expect(await seen()).toEqual(ids.map(() => ({})))
+    await publishFieldsImport(to.db, admin, { id }, options)
+    expect((await seen()).map((values) => String(values.about?.headline).slice(600_000))).toEqual(ids)
+    expect(await undoFieldsImport(to.db, admin, { id }, options)).toEqual({ id, state: 'undone' })
+    expect(await seen()).toEqual(ids.map(() => ({})))
+  }, 180_000)
+
+  it('keeps a group that is different here, and brings the values with their version of it', async () => {
+    const file = await read(), current = () => to.db.execute(sql`SELECT current_revision AS revision, canonical_hash AS hash FROM field_group_definitions WHERE key = 'about'`)
     await registerFieldGroups(to.db, [{ ...about, title: 'Another one' }])
-    expect((await previewFieldsImport(to.db, admin, input, options)).conflicts).toContainEqual({ section: 'definitions', sourceKey: 'about@1', kind: 'incompatibleVersion' })
-    await expect(startFieldsImport(to.db, admin, input, options)).rejects.toMatchObject({ code: 'validation', field: 'file' })
+    const before = await current(), { conflicts } = await previewFieldsImport(to.db, admin, { file, onConflict: 'keep' }, options)
+    expect(conflicts.filter(({ kind }) => kind !== 'exists')).toEqual([])
+    const { id } = await stage(file, crypto.randomUUID(), 'keep')
+    await publishFieldsImport(to.db, admin, { id }, options)
+    expect([await headline(), await blocksThere(), await current()]).toEqual([{ about: { headline: 'Hello' } }, pageBlocks.roots, before])
+    await undoFieldsImport(to.db, admin, { id }, options)
+    expect([await headline(), await blocksThere(), await current()]).toEqual([{}, null, before])
   }, 90_000)
 
   it('takes a file to a site with the same definitions, and then keeps the whole record', async () => {
@@ -187,5 +206,127 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
     await registerFieldGroups(to.db, [{ ...about, title: 'A newer one' }])
     await setValues(to.db, admin, entry, { about: { headline: 'Newer' } })
     expect(await headline()).toEqual({ about: { headline: 'Newer' } })
+  }, 90_000)
+
+  it('gives a new definition the number after the versions that an import left', async () => {
+    await to.db.execute(sql`INSERT INTO field_definition_versions (group_key, revision, canonical_hash, definition, origin, created_at)
+      SELECT 'later', 1, canonical_hash, definition, 'import', created_at FROM field_definition_versions WHERE group_key = 'about' AND revision = 1`)
+    await to.db.execute(sql`INSERT INTO field_block_definition_versions (block_key, revision, canonical_hash, definition, origin, created_at)
+      SELECT 'badge', 1, canonical_hash, definition, 'import', created_at FROM field_block_definition_versions WHERE block_key = 'card' AND revision = 1`)
+    expect(await createFieldGroup(to.db, admin, { definition: { ...about, key: 'later' }, operationId: 'later' }, { authorization })).toMatchObject({ key: 'later', revision: 2 })
+    await createFieldBlock(to.db, admin, { definition: { ...card, key: 'badge' }, operationId: 'badge' }, { authorization })
+    expect(rowsOf(await to.db.execute(sql`SELECT current_revision AS revision FROM field_block_definitions WHERE key = 'badge'`))).toEqual([{ revision: 2 }])
+  }, 90_000)
+
+  it('empties a record that is replaced where the file has nothing for it, also a required field', async () => {
+    const other = { type: 'content', id: 'whole' }, must: FieldGroup = { ...about, key: 'must', fields: [{ ...about.fields[0]!, required: true }] }
+    for (const { db } of [from, to]) await registerFieldGroups(db, [must])
+    await setValues(to.db, admin, other, { must: { headline: 'Here' } })
+    await saveBlocks(to.db, admin, { ref: other, document: pageBlocks, version: EMPTY_BLOCK_DOCUMENT_VERSION, parentRevisionId: 'v1' }, { codeBlocks: [hero] })
+    const seen = async () => [(await getValues(to.db, other)).values, (await getBlockDocument(to.db, admin, { ref: other }, options))?.document.roots]
+    const file = await exportFields(from.db, admin, { records: [other], blocks: true }, options), id = crypto.randomUUID()
+    const { conflicts } = await previewFieldsImport(to.db, admin, { file, onConflict: 'replace', replaceRecords: [other] }, options)
+    for (const section of ['entities', 'blockDocuments']) expect(conflicts).toContainEqual({ section, sourceKey: 'content:whole', kind: 'exists' })
+    let job = await startFieldsImport(to.db, admin, { file, id, onConflict: 'replace', replaceRecords: [other] }, options)
+    while (job.state === 'applying') job = await continueFieldsImport(to.db, admin, { id }, options)
+    expect(await seen()).toEqual([{ must: { headline: 'Here' } }, pageBlocks.roots])
+    await publishFieldsImport(to.db, admin, { id }, options)
+    expect(await seen()).toEqual([{}, []])
+    await undoFieldsImport(to.db, admin, { id }, options)
+    expect(await seen()).toEqual([{ must: { headline: 'Here' } }, pageBlocks.roots])
+  }, 90_000)
+
+  it('leaves a record as it is when the file says that its fields could not be exported', async () => {
+    const other = { type: 'content', id: 'left-out' }
+    await registerFieldGroups(to.db, [about])
+    await setValues(to.db, admin, other, { about: { headline: 'Mine' } })
+    const file = await exportFields(from.db, admin, { records: [entry], blocks: true }, options)
+    const partly = { ...file, entities: [], blockDocuments: [], omissions: [{ sourceRef: { entityType: 'content', entityId: other.id }, fieldPath: ['*'], reason: 'unauthorized' as const }] }
+    const input = { file: partly, types: ['content'], onConflict: 'replace', replaceRecords: [other] } as const
+    expect((await previewFieldsImport(to.db, admin, input, options)).counts).toMatchObject({ entities: 0, blockDocuments: 0 })
+    expect((await previewFieldsImport(to.db, admin, { ...input, file: { ...partly, omissions: [] } }, options)).counts).toMatchObject({ entities: 1 })
+  }, 90_000)
+
+  it('changes a read-only field of a record that is here only for somebody with that right, and says so before', async () => {
+    const chief: Actor = { ...admin, capabilities: [...admin.capabilities, 'fields.editReadOnly'] }, ref = { type: 'content', id: 'ranked' }
+    const [headline] = about.fields, locked = (key: string) => ({ ...headline!, key, name: key, readOnly: true })
+    const ranked: FieldGroup = { ...about, key: 'ranked', fields: [headline!, locked('rank')] }, rating: FieldGroup = { ...teaser, key: 'rating', fields: [locked('stars')] }
+    const review = defineFieldBlock({ key: 'review', title: 'Review', fieldGroupKeys: ['rating'] }), codeBlocks = [hero, review], mine = { ...options, codeBlocks }
+    for (const { db } of [from, to]) await registerFieldGroups(db, [about, ranked, rating])
+    const document = (stars: string): BlockDocument => ({ version: 1, roots: [{ kind: 'inline', id: 'review-1', type: 'review', blockDefinitionRevision: 1, fieldGroups: [{ groupKey: 'rating', definitionRevision: 1, values: { stars } }] }] })
+    await setValues(from.db, chief, ref, { ranked: { headline: 'One', rank: '1' } })
+    await saveBlocks(from.db, chief, { ref, document: document('1'), version: EMPTY_BLOCK_DOCUMENT_VERSION, parentRevisionId: 'v1' }, { codeBlocks })
+
+    const file = await exportFields(from.db, admin, { records: [ref], blocks: true }, mine), [record] = file.entities!, [blocks] = file.blockDocuments!
+    const given = (values: Record<string, string>, stars = '1') => ({ ...file, entities: [{ ...record!, values: { ranked: values } }], blockDocuments: [{ ...blocks!, document: document(stars) }] })
+    const staged = async (actor: Actor, changed: FieldsExportManifest, onConflict: 'keep' | 'replace') => {
+      let job = await startFieldsImport(to.db, actor, { file: changed, onConflict }, mine)
+      while (job.state === 'applying') job = await continueFieldsImport(to.db, actor, { id: job.id }, mine)
+      return job
+    }
+    const seen = async () => {
+      const [block] = (await getBlockDocument(to.db, admin, { ref }, mine))!.document.roots
+      return [(await getValues(to.db, ref)).values.ranked, block?.kind === 'inline' && block.fieldGroups[0]?.values]
+    }
+
+    // A new record comes with all its values, and what stays the same needs no right.
+    await publishFieldsImport(to.db, admin, await staged(admin, file, 'keep'), mine)
+    await publishFieldsImport(to.db, admin, await staged(admin, given({ headline: 'Two', rank: '1' }), 'replace'), mine)
+    const before = await seen()
+    expect(before).toEqual([{ headline: 'Two', rank: '1' }, { stars: '1' }])
+
+    for (const [changed, section, at] of [
+      [given({ headline: 'Two', rank: '2' }), 'entities', 'ranked.rank'], [given({ headline: 'Two' }), 'entities', 'ranked.rank'],
+      [given({ headline: 'Two', rank: '1' }, '2'), 'blockDocuments', 'roots.0.fieldGroups.rating.stars'],
+    ] as const) {
+      const { conflicts } = await previewFieldsImport(to.db, admin, { file: changed, onConflict: 'replace' }, mine)
+      expect(conflicts.filter(({ kind }) => kind !== 'exists')).toEqual([{ section, sourceKey: `content:ranked ${at}`, kind: 'unauthorized' }])
+      await expect(startFieldsImport(to.db, admin, { file: changed, onConflict: 'replace' }, mine)).rejects.toMatchObject({ code: 'access-denied', message: expect.stringContaining('fields.editReadOnly'), publicError: { status: 403 } })
+      expect((await previewFieldsImport(to.db, chief, { file: changed, onConflict: 'replace' }, mine)).conflicts.filter(({ kind }) => kind !== 'exists')).toEqual([])
+    }
+
+    // Somebody else publishes it, or takes it back.
+    const { id } = await staged(chief, given({ headline: 'Three', rank: '3' }, '3'), 'replace')
+    await expect(publishFieldsImport(to.db, admin, { id }, mine)).rejects.toMatchObject({ code: 'access-denied' })
+    expect(await seen()).toEqual(before)
+    await publishFieldsImport(to.db, chief, { id }, mine)
+    await expect(undoFieldsImport(to.db, admin, { id }, mine)).rejects.toMatchObject({ code: 'access-denied' })
+    expect(await seen()).toEqual([{ headline: 'Three', rank: '3' }, { stars: '3' }])
+    await undoFieldsImport(to.db, chief, { id }, mine)
+    expect(await seen()).toEqual(before)
+  }, 180_000)
+
+  it('says how many records one file takes', async () => {
+    const records = Array.from({ length: 10_001 }, (_, index) => ({ type: 'content', id: `entry-${index}` }))
+    await expect(exportFields(from.db, admin, { records }, options)).rejects.toMatchObject({ code: 'too-large', message: expect.stringContaining('10,000'), publicError: { status: 413 } })
+  }, 90_000)
+
+  it('takes back rows of a field when the name of another one begins alike', async () => {
+    const [headline] = about.fields, mixed: FieldGroup = { ...about, key: 'mixed', fields: [
+      { key: 'rows', name: 'rows', label: 'Rows', type: 'repeater', settings: { fields: [headline!] } }, { ...headline!, key: 'rows_two', name: 'rows_two' },
+    ] }
+    await registerFieldGroups(from.db, [mixed])
+    const file = await exportFields(from.db, admin, { records: [entry] }, options), ref = { type: 'content', id: 'alike' }
+    const values = { mixed: { rows: [{ rowId: 'one', values: { headline: 'Row' } }], rows_two: 'Text' } }
+    const { id } = await stage({ ...file, entities: [{ sourceRef: { entityType: 'content', entityId: ref.id }, values, definitionVersions: { mixed: 1 } }] }, crypto.randomUUID(), 'keep')
+    await publishFieldsImport(to.db, admin, { id }, options)
+    expect((await getValues(to.db, ref)).values).toMatchObject({ mixed: { rows_two: 'Text' } })
+    expect(await undoFieldsImport(to.db, admin, { id }, options)).toEqual({ id, state: 'undone' })
+    expect((await getValues(to.db, ref)).values).toEqual({})
+  }, 90_000)
+
+  it('takes back a definition that is longer than a statement of D1 can be', async () => {
+    const [headline] = about.fields, long: FieldGroup = { ...about, key: 'long', title: 'Before', fields: Array.from({ length: 30 }, (_, n) => ({ ...headline!, key: `text_${n}`, name: `text_${n}`, label: 'x'.repeat(4_000) })) }
+    await registerFieldGroups(to.db, [long])
+    await registerFieldGroups(from.db, [{ ...long, title: 'After' }])
+    const title = async () => {
+      const [row] = rowsOf<{ definition: unknown }>(await to.db.execute(sql`SELECT definition FROM field_group_definitions WHERE key = 'long'`)), { definition } = row!
+      return ((typeof definition === 'string' ? JSON.parse(definition) : definition) as FieldGroup).title
+    }
+    const { id } = await stage(await exportFields(from.db, admin, { groups: ['long'], records: [entry] }, options), crypto.randomUUID(), 'replace')
+    await publishFieldsImport(to.db, admin, { id }, options)
+    expect(await title()).toBe('After')
+    await undoFieldsImport(to.db, admin, { id }, options)
+    expect(await title()).toBe('Before')
   }, 90_000)
 })

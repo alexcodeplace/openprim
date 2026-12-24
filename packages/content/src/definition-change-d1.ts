@@ -69,7 +69,7 @@ export function definitionD1Reads(db: D1DefinitionDb, { authorization }: Definit
       if (rows.length > maxEvidenceRows) {
         throw new ContentDefinitionError('unsupported-capability', 'definition evidence exceeds the D1 row limit')
       }
-      // The same answer to the same question needs one check, because a batch takes fifty statements.
+      // The same answer to the same question needs one check.
       const { sql: text, params } = dialect.sqlToQuery(statement.getSQL())
       const evidence = JSON.stringify([text, params, rows])
       if (!guarded.has(evidence)) guards.push(prepared.prepare(definitionEvidenceGuard(statement, rows)))
@@ -82,7 +82,7 @@ export function definitionD1Reads(db: D1DefinitionDb, { authorization }: Definit
 
 export function definitionD1Contribution<Result>(items: D1BatchItem[], result: Result): D1PreparedContribution<Result> {
   const [first, ...rest] = items
-  if (!first || items.length > 50) throw new ContentDefinitionError('unsupported-capability', 'definition change exceeds the D1 batch limit')
+  if (!first || items.length > 900) throw new ContentDefinitionError('unsupported-capability', 'definition change exceeds the D1 batch limit')
   return Object.freeze({ items: Object.freeze([first, ...rest] as const), result })
 }
 

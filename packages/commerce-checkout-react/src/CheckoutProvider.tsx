@@ -126,6 +126,8 @@ export function CheckoutProvider(props: {
       // Also when the cart changed: a second order could be paid while the first payment is on its way.
       const paidOrder = onItsWay()
       if (paidOrder) {
+        // From every phase, also when the cart changed: the buyer reads that a payment is on its way, and not nothing.
+        dispatch({ type: 'SUBMIT_START' })
         dispatch({ type: 'SETTLING', ...paidOrder })
         return
       }

@@ -21,6 +21,15 @@ export function decideRedemption(
 ): RedeemDecision {
   const current = event.currentState ?? state
 
+  // First, because the state of a voucher is nothing for another shop.
+  if (
+    event.vendorId !== null &&
+    event.scanningVendorId !== undefined &&
+    event.scanningVendorId !== event.vendorId
+  ) {
+    return { ok: false, reason: 'WRONG_VENDOR' }
+  }
+
   if (current === 'REDEEMED') {
     return { ok: false, reason: 'ALREADY_REDEEMED' }
   }
@@ -36,14 +45,6 @@ export function decideRedemption(
 
   if (event.expiresAt !== null && event.expiresAt <= event.at) {
     return { ok: false, reason: 'EXPIRED' }
-  }
-
-  if (
-    event.vendorId !== null &&
-    event.scanningVendorId !== undefined &&
-    event.scanningVendorId !== event.vendorId
-  ) {
-    return { ok: false, reason: 'WRONG_VENDOR' }
   }
 
   return { ok: true }

@@ -4,6 +4,12 @@ It turns a cart into a paid order, with [Stripe](#stripe), [PayPal](#paypal) or 
 
 More on the package page: [openprim.net/packages/commerce-checkout](https://openprim.net/packages/commerce-checkout)
 
+```sh
+npm install @openprim/commerce-checkout @openprim/billing @openprim/commerce-fulfillment @openprim/util @openprim/db drizzle-orm
+```
+
+For Stripe, install `stripe`, too.
+
 A shop with several sellers uses the purchases of `@openprim/commerce-marketplace` instead.
 
 ## PayPal
@@ -12,6 +18,7 @@ A shop with several sellers uses the purchases of `@openprim/commerce-marketplac
 
 ```ts
 import { paypal } from '@openprim/billing/paypal'
+import type { CheckoutInput } from '@openprim/commerce-checkout'
 import { paypalCheckout } from '@openprim/commerce-checkout/paypal'
 import { fulfillOrder } from '@openprim/commerce-fulfillment'
 import type { Actor } from '@openprim/util/actor'
@@ -87,8 +94,10 @@ code and no retries of your own:
 
 ```ts
 import { stripe } from '@openprim/billing/stripe'
+import type { CheckoutInput } from '@openprim/commerce-checkout'
 import { stripeCheckout } from '@openprim/commerce-checkout/stripe'
 import { fulfillOrder } from '@openprim/commerce-fulfillment'
+import type { Actor } from '@openprim/util/actor'
 
 const checkout = stripeCheckout({
   db,
@@ -196,7 +205,8 @@ A row can have an empty one: that request had to wait for the first order. If th
 A buyer who presses "pay" in two tabs pays once: before a cart gets a second order, the payment of the first one is ended, or the
 first order counts. `cart.id` has to be the ID of the buyer's cart. If your carts have none, set `onePerCart: false`.
 
-A paid order doesn't stop the next one, so take what was bought out of the cart. What the buyer added while they paid stays:
+A paid order doesn't stop the next one, so take what was bought out of the cart. What the buyer added while they paid stays, also more of the
+same product:
 
 ```ts
 import { cartReduce } from '@openprim/commerce-cart'
@@ -204,7 +214,10 @@ import { dbCart } from '@openprim/commerce-cart/store-db'
 
 const onSettle: CheckoutDeps<typeof schema>['onSettle'] = async (tx, { buyerRef, lines }) => {
   if (!('userId' in buyerRef)) return
-  await dbCart(tx).update(buyerRef, (cart) => lines.reduce((left, { variantId }) => cartReduce(left, { type: 'removeLine', variantId }), cart))
+  await dbCart(tx).update(buyerRef, (cart) => lines.reduce((left, { variantId, qty }) => {
+    const rest = (left.lines.find((line) => line.variantId === variantId)?.qty ?? 0) - qty
+    return cartReduce(left, rest > 0 ? { type: 'setQty', variantId, qty: rest } : { type: 'removeLine', variantId })
+  }, cart))
 }
 ```
 

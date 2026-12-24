@@ -11,10 +11,12 @@ it.each(['anthropic', 'google', 'openaiCompat'] as const)('%s refuses its option
   }
 })
 
-it('takes an empty key only for a server of your own', async () => {
+it('takes an empty key only for a server or a client of your own', async () => {
   for (const key of ['', ' ']) {
     expect(() => anthropic(key)).toThrow('anthropic needs your API key as text')
+    expect(() => google(key)).toThrow('google needs your API key as text')
     expect(() => openaiCompat(key)).toThrow('openaiCompat needs your API key as text')
+    expect(() => google(key, { createClient: () => { throw new Error('not asked yet') } })).not.toThrow()
   }
   const answer = { model: 'local', choices: [{ message: { content: 'Hello' }, finish_reason: 'stop' }] }
   const fetcher = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(answer), { headers: { 'content-type': 'application/json' } }))

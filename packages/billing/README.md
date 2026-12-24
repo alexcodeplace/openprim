@@ -4,10 +4,12 @@ Take payments through Stripe or PayPal with the same calls, refund all or part o
 
 More on the package page: [openprim.net/packages/billing](https://openprim.net/packages/billing)
 
-## What to install
+```sh
+npm install @openprim/billing @openprim/ledger @openprim/db drizzle-orm stripe
+```
 
-`npm install @openprim/billing` is enough to run it, and `/stripe` also needs `npm install stripe`. The examples below import
-`@openprim/ledger`, `@openprim/db` and `drizzle-orm` too, so install the ones you use, and update `ledger` together with `billing`.
+`stripe` is only for `@openprim/billing/stripe`. Update `ledger` together with `billing`: your package manager
+tells you when yours is too old, but doesn't install it for you. `db` below is a client of `@openprim/db`.
 
 ## The ledger
 
@@ -340,6 +342,7 @@ dispatch: async (event) => {
 - `subscriptionId` says which subscription was paid. `chargeKey` is PayPal's ID for the payment, like `providerRef`. A refund has the
   same ID in `providerChargeId`, so save it with the payment.
 - Do you compare payments in `settlementPreflight`? Find the subscription by `event.subscriptionId` there.
+- `refundSale` takes every currency that PayPal takes for a subscription. A wrong amount or currency is a `definite_failure`, and nothing is sent.
 - `refundSale` returns the `refundKey` that the webhook has for the same refund. Book it there, in the webhook, or in both. It
   counts once when you pass all of this:
 

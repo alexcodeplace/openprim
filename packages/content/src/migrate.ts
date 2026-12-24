@@ -342,13 +342,14 @@ async function runImport(
     }
   }
   const termPlan = planTerms(wanted, wanted.size === 0 ? [] : await db.select(TERM_COLS).from(contentTerms), mode)
-  // The versions of an entry move with it to another type, and the rights of that type count for them from then on.
-  const changesType = ({ entry, stored }: Write) => stored?.passwordProtected === true && stored.type !== entry.type
-  const readable = new Set(plan.writes.some(changesType) ? (await resolveContentTypes(db)).filter((type) => can(actor, type.capabilities.readProtected)).map(({ key }) => key) : [])
+  // Nobody replaces a text that they may not see, as when they save the entry. Its versions move with it when it gets another type.
+  const hasPassword = ({ stored }: Write) => stored?.passwordProtected === true
+  const types = new Map(plan.writes.some(hasPassword) ? (await resolveContentTypes(db)).map((type) => [type.key, type.capabilities.readProtected]) : [])
+  const mayRead = (type: string) => can(actor, types.get(type) ?? `${type}.readProtected`)
   const writes = plan.writes.filter((write) => {
     const { entry, stored } = write
-    if (changesType(write) && !readable.has(stored!.type)) {
-      conflicts.push(`${entry.ref}: type — the entry has a password here, and needs \`readProtected\` of ${stored!.type} to get another type`)
+    if (hasPassword(write) && !mayRead(stored!.type)) {
+      conflicts.push(`${entry.ref}: the entry has a password here, and needs \`readProtected\` of ${stored!.type} to be replaced`)
       return false
     }
     const problem = entry.termIds.find((id) => termPlan.problems.has(id))

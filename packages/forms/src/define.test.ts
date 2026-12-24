@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { FormDefinitionError, defineForm, parseForm } from './define.js'
 import type { FormDef } from './types.js'
+import { validateSubmission } from './validate.js'
 
 const base: FormDef = {
   id: 'contact',
@@ -56,6 +57,16 @@ describe('parseForm', () => {
     })
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.error.some((e) => e.code === 'no-options' && e.field === 'plan')).toBe(true)
+  })
+
+  it('takes a field with a type that it does not know as text', () => {
+    for (const type of ['txt', undefined]) {
+      const def = { id: 'contact', fields: [{ name: 'code', type, label: 'Code', required: true, max: 3 }] } as unknown as FormDef
+      expect(parseForm(def)).toEqual({ ok: true, value: def })
+      expect(defineForm(def)).toBe(def)
+      expect(validateSubmission(def, { code: 'A1' })).toEqual({ ok: true, value: { code: 'A1' } })
+      expect(validateSubmission(def, { code: 'A123' })).toMatchObject({ ok: false, error: [{ field: 'code', code: 'max' }] })
+    }
   })
 
   it('rejects an invalid pattern source', () => {

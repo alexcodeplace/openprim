@@ -198,10 +198,12 @@
         "@openprim/util"
       ],
       "peer": [
+        "@openprim/ledger",
         "drizzle-orm",
         "stripe"
       ],
       "optional_peers": [
+        "@openprim/ledger",
         "drizzle-orm",
         "stripe"
       ],
@@ -1277,7 +1279,8 @@
       "directory": "packages/marketing",
       "description": "Contact lists and campaigns that check consent and unsubscribes before anything is sent.",
       "deps": [
-        "@openprim/mail"
+        "@openprim/mail",
+        "@openprim/util"
       ],
       "subpaths": [
         {
