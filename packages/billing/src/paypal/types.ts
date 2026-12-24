@@ -16,6 +16,7 @@ export type PaypalCreds = {
   merchantId?: string
   /** PayPal's test site, with the keys of a sandbox app. No money moves there. */
   sandbox?: boolean
+  /** Another address than PayPal's own, such as a stand-in for tests. When it is one of PayPal's, `sandbox` has to say the same or be left out. */
   apiBaseUrl?: string
   fetch?: typeof fetch
 }
@@ -145,8 +146,16 @@ export function getPaypalFetch(creds: PaypalCreds): typeof fetch {
   return custom ? (input, init) => custom(input, init) : (input, init) => fetch(input, init)
 }
 
-export function getPaypalApiBaseUrl(creds: PaypalCreds): string {
-  return creds.apiBaseUrl ?? (creds.sandbox ? 'https://api-m.sandbox.paypal.com' : 'https://api-m.paypal.com')
+const PAYPAL_HOST = /^api(?:-m)?\.(sandbox\.)?paypal\.com$/
+
+/** Refuses two settings of which one says test site and the other one live. */
+export function getPaypalApiBaseUrl({ apiBaseUrl, sandbox }: PaypalCreds): string {
+  const base = apiBaseUrl ?? (sandbox ? 'https://api-m.sandbox.paypal.com' : 'https://api-m.paypal.com')
+  const own = PAYPAL_HOST.exec(URL.canParse(base) ? new URL(base).hostname : '')
+  if (own && typeof sandbox === 'boolean' && sandbox !== (own[1] !== undefined)) {
+    throw new InvalidRequestError(`PayPal got sandbox: ${sandbox} and the apiBaseUrl of its ${own[1] ? 'test' : 'live'} site. Leave one of them out`, { field: 'apiBaseUrl' })
+  }
+  return base
 }
 
 export function assertPositiveMinorUnits(amount: unknown, field: string): asserts amount is bigint {

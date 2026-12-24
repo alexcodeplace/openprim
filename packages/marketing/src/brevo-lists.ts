@@ -1,6 +1,6 @@
+import { sha256 } from '@openprim/util/crypto'
 import { askBrevo, invalidAnswer, type BrevoApiCreds } from './brevo-api.js'
 import { MarketingProviderError } from './index.js'
-import { sha256 } from './sha256.js'
 
 /**
  * The name of the list that a campaign gets, with the lists that its people come from. The mark at its end is made from the ID of

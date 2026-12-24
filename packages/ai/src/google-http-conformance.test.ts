@@ -235,7 +235,7 @@ describe('Google REST transport conformance', () => {
     await vi.advanceTimersByTimeAsync(1)
     expect(fetch).toHaveBeenCalledTimes(1)
   })
-  it.each(['', 'invalid\nkey'])('rejects invalid credentials without dispatch', async apiKey => {
+  it.each(['invalid key', 'invalid\nkey'])('rejects invalid credentials without dispatch', async apiKey => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
     await expect(google(apiKey).callWithMetadata(request))

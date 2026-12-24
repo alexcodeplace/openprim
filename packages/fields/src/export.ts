@@ -469,7 +469,7 @@ async function readFields(
     await assertFieldsAuthorized(context, 'manageDefinitions', { entityType: 'fields-group-definition', entityId: key })
   }
   const entities = (selection.entities ?? []).map(normalizedRef)
-  if (entities.length > 10_000) throw new Error('too many export entities')
+  if (entities.length > 10_000) throw new FieldsLifecycleError('too-large', `one file takes at most 10,000 records, and these are ${entities.length}. Export them in parts`, 'records')
   const readable: EntityRef[] = []
   for (const entity of entities) {
     try {

@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import { createInTurn } from '@openprim/db/locking'
 import type { AccountsDbSchema } from './schema.js'
 import { AccountError } from './errors.js'
 
@@ -85,7 +86,7 @@ const statements = [
 /** Explicit, idempotent setup. Existing journal and legacy wallet values are never reclassified. */
 export async function pushAccountsSchema<S extends AccountsDbSchema>(db: Querier<S>): Promise<void> {
   for (let i = 0; i < statements.length; i++) {
-    try { await db.execute(statements[i]!) }
+    try { await db.execute(createInTurn(statements[i]!)) }
     catch { throw new AccountError('ACCOUNT_MIGRATION_FAILED', `statement_${i + 1}`) }
   }
 }

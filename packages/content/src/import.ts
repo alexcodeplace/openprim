@@ -442,19 +442,19 @@ async function derivePlan(tx:ContentImportReadDb,actor:Actor,authorization:Conte
   const entryById=new Map(existingEntries.map((row)=>[row.id,row])),entryByPath=new Map(existingEntries.map((row)=>[`${row.type}:${row.slug}`,row]))
   const statusPublished=new Map<string,boolean>()
   for(const row of currentStatuses){try{statusPublished.set(row.key,normalizeContentStatusDefinition((typeof row.definition==='string'?JSON.parse(row.definition):row.definition) as ContentStatusDefinition).published)}catch{fail('integrity','destination status definition is malformed')}}
-  const entryConflictSources=new Set<string>(),moving:EntryConflictRow[]=[]
+  const entryConflictSources=new Set<string>(),replacing:EntryConflictRow[]=[]
   for(const item of parsed.entries){
     const mappedType=mappings[`type:${item.type}`]??item.type,byId=entryById.get(item.id),byPath=entryByPath.get(`${mappedType}:${item.slug}`),existing=byId??byPath
     if(byId&&!scope.typeKeys.includes(byId.type)){conflicts.push(conflict('entry-conflict',`entry ${item.id} belongs to a content type outside this import`,`entry:${item.id}`));continue}
     if(byId&&byPath&&byId.id!==byPath.id){conflicts.push(conflict('entry-conflict-ambiguous',`entry ${item.id} collides by both id and type/slug`,`entry:${item.id}`));continue}
     const importedStatus=parsed.statuses.find((status)=>status.key===item.status)!
-    if(existing){entryConflictSources.add(item.id);if(input.conflictPolicy==='reject')conflicts.push(conflict('entry-conflict',`entry ${item.id} conflicts with destination entry ${existing.id}`,`entry:${item.id}`));else mappings[`entry:${item.id}`]=existing.id;if(input.conflictPolicy==='mappedReplacement'){if(existing.type!==mappedType)moving.push(existing);addBranch(branches,existing.type,...authorityForExistingEntry(existing,statusPublished.get(existing.status)===true,actor));addBranch(branches,item.type,...authorityForImportedEntry(item,importedStatus,actor,'replace'))}}
+    if(existing){entryConflictSources.add(item.id);if(input.conflictPolicy==='reject')conflicts.push(conflict('entry-conflict',`entry ${item.id} conflicts with destination entry ${existing.id}`,`entry:${item.id}`));else mappings[`entry:${item.id}`]=existing.id;if(input.conflictPolicy==='mappedReplacement'){replacing.push(existing);addBranch(branches,existing.type,...authorityForExistingEntry(existing,statusPublished.get(existing.status)===true,actor));addBranch(branches,item.type,...authorityForImportedEntry(item,importedStatus,actor,'replace'))}}
     else addBranch(branches,item.type,...authorityForImportedEntry(item,importedStatus,actor,'create'))
   }
 
-  // The versions of an entry move with it to its new type, and the rights of that type count for them from then on.
-  const withPassword=moving.length?new Set((await execRowsForList<{id:string}>(tx,moving.map((row)=>row.id),(list)=>sql`SELECT entry_id AS id FROM content_password_credentials WHERE entry_id IN (${list})`)).map((row)=>row.id)):new Set<string>()
-  for(const row of moving)if(withPassword.has(row.id))addBranch(branches,row.type,'readProtected')
+  // Nobody replaces a text that they may not see, as when they save the entry. Its versions move with it when it gets another type.
+  const withPassword=replacing.length?new Set((await execRowsForList<{id:string}>(tx,replacing.map((row)=>row.id),(list)=>sql`SELECT entry_id AS id FROM content_password_credentials WHERE entry_id IN (${list})`)).map((row)=>row.id)):new Set<string>()
+  for(const row of replacing)if(withPassword.has(row.id))addBranch(branches,row.type,'readProtected')
 
   // Entries are bound to one version of their type and status. A new version leaves every entry behind that the import does not write.
   const rewritten=new Set(parsed.entries.map((item)=>mappings[`entry:${item.id}`]??item.id)),leftBehind=(entries:readonly {id:string}[])=>new Set(entries.filter((entry)=>!rewritten.has(entry.id)).map((entry)=>entry.id)).size

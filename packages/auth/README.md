@@ -45,6 +45,8 @@ export async function publishPost(request: Request) {
 }
 ```
 
+`db` is a client of `@openprim/db`, for Postgres or D1: see [The database](#the-database). `env` holds your secrets, and `publish` is your own.
+
 In React, `httpAuth('/api/auth')` of [`@openprim/auth-react`](https://www.npmjs.com/package/@openprim/auth-react) speaks to `authRoute`.
 
 `user` is `{ userId, capabilities, tenantId?, sessionId, roles }`. Every other package takes it as the one who does something, and

@@ -11,6 +11,6 @@ export default defineConfig(
       'src/scheduling.ts',
       'src/automation.ts',
     ],
-    neverBundle: ['@openprim/mail'],
+    neverBundle: ['@openprim/mail', '@openprim/util'],
   }),
 )

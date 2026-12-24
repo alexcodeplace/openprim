@@ -43,6 +43,8 @@ export interface FieldsImportInput {
   types?: readonly string[]
   /** With `keep`, more records of this site that stay as they are, also when they have no fields yet. */
   keepRecords?: readonly RecordRef[]
+  /** With `replace`, records of this site of which the file has everything. The values and blocks that it does not have for them go away. */
+  replaceRecords?: readonly RecordRef[]
   /** Finds what the file refers to here: another record, person, file, term or shared block. `null` when there is none. */
   remap?: Partial<FieldsImportRemappers>
 }
@@ -236,7 +238,7 @@ async function bindings(actor: Actor, { sanitize, ...options }: FieldsImportOpti
 
 const parse = (file: FieldsExportManifest, registry: FieldTypeRegistry) => engine.parseFieldsImport(new TextEncoder().encode(JSON.stringify(file)), LIMITS, registry)
 
-async function open(actor: Actor, { file, types, remap, keepRecords }: FieldsImportInput, options: FieldsImportOptions) {
+async function open(actor: Actor, { file, types, remap, keepRecords, replaceRecords }: FieldsImportInput, options: FieldsImportOptions) {
   const { registry, code, context } = await bindings(actor, options)
   const parsed = await parse(file, registry)
   const { entities = [], revisions = [], blockDocuments = [] } = parsed.manifest
@@ -247,7 +249,7 @@ async function open(actor: Actor, { file, types, remap, keepRecords }: FieldsImp
     // The text of a shared block is not in the file, so it has to be here.
     const shared = createReusableBlockResolver(reader), reusableBlock = async (id: string) => await shared.resolve(id, context) ? id : null
     const remappers: FieldsImportRemappers = { entity: same, user: same, media: same, term: same, reusableBlock, ...remap }
-    return (isD1Client(reader as FieldsDb) ? engine.planFieldsImportD1 : engine.planFieldsImport)(reader, { tenantKey: 'site', entityTypes }, parsed, policy, remappers, registry, code, context, keepRecords)
+    return (isD1Client(reader as FieldsDb) ? engine.planFieldsImportD1 : engine.planFieldsImport)(reader, { tenantKey: 'site', entityTypes }, parsed, policy, remappers, registry, code, context, { keep: keepRecords, replace: replaceRecords })
   }
   const tooBig = (client: Client, plan: FieldsImportPlan) => engine.tooBigForD1(client, plan, registry, code, context)
   return { registry, code, context, manifestHash: parsed.manifestHash, plan, tooBig }

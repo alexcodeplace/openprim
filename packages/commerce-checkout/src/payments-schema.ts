@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { boolean, index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import type { Querier } from '@openprim/db'
+import { createInTurn } from '@openprim/db/locking'
 import { ledgerSchema } from '@openprim/ledger'
 import { CheckoutMigrateError } from './migrate.js'
 import { checkoutDbSchema } from './schema.js'
@@ -40,7 +41,7 @@ export async function pushPaymentsSchema<S extends typeof paymentsSchema>(db: Qu
     await db.execute(sql`SELECT idempotency_key FROM ledger_entries LIMIT 0`)
     await db.execute(sql`SELECT operation_id FROM refund_intent LIMIT 0`)
     await db.execute(sql`SELECT provider_ref FROM checkout_cart LIMIT 0`)
-    await db.execute(sql`CREATE TABLE IF NOT EXISTS checkout_payment (
+    await db.execute(createInTurn(sql`CREATE TABLE IF NOT EXISTS checkout_payment (
       order_id uuid PRIMARY KEY,
       provider text NOT NULL,
       payment_id text,
@@ -52,10 +53,10 @@ export async function pushPaymentsSchema<S extends typeof paymentsSchema>(db: Qu
       note text,
       created_at timestamptz NOT NULL DEFAULT now(),
       checked_at timestamptz NOT NULL DEFAULT now()
-    )`)
-    await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS checkout_payment_payment_uq ON checkout_payment (provider, payment_id)`)
-    await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS checkout_payment_capture_uq ON checkout_payment (provider, capture_id)`)
-    await db.execute(sql`CREATE INDEX IF NOT EXISTS checkout_payment_open_idx ON checkout_payment (checked_at) WHERE NOT done`)
+    )`))
+    await db.execute(createInTurn(sql`CREATE UNIQUE INDEX IF NOT EXISTS checkout_payment_payment_uq ON checkout_payment (provider, payment_id)`))
+    await db.execute(createInTurn(sql`CREATE UNIQUE INDEX IF NOT EXISTS checkout_payment_capture_uq ON checkout_payment (provider, capture_id)`))
+    await db.execute(createInTurn(sql`CREATE INDEX IF NOT EXISTS checkout_payment_open_idx ON checkout_payment (checked_at) WHERE NOT done`))
   } catch (error) {
     throw new CheckoutMigrateError(error instanceof Error ? error.message : String(error))
   }
