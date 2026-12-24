@@ -1,5 +1,36 @@
 # @openprim/query-react
 
+## 0.3.0
+
+### Minor Changes
+
+- 3a099c1: Load what the next page needs when somebody points at its link, in one call: `<a href="/orders" {...usePrefetchOnIntent(ordersQuery)}>Orders</a>`. It takes the queries that the page uses, and loads nothing without a connection, on a very slow one, or for people who save data. `useOptimisticMutation` shows a change at once and takes it back when the server refuses.
+  
+  | Before | After |
+  |---|---|
+  | `const task = createQueryPreloadTask(client, ordersQuery)` and `usePrefetchOnIntent(task.key, (_client, { signal }) => task.run(signal))` | `usePrefetchOnIntent(ordersQuery)`, or a list of queries |
+  | `usePrefetchOnIntent('orders', (client) => client.prefetchQuery(ordersQuery))` | `usePrefetchOnIntent(ordersQuery)` |
+  | `usePrefetchOnIntent(key, () => import('./OrdersPage'))` | `usePreloadIntent(preloader, [{ key, run: () => import('./OrdersPage') }])` |
+  | `useMutation(createOptimisticMutation({ queryClient, queryKey, mutationFn, apply }))` | `useOptimisticMutation({ queryKey, mutationFn, apply })` |
+  | the types `PrefetchContext` and `PrefetchCallback` | gone |
+  | the type `CreateOptimisticMutationOptions` | `OptimisticMutationOptions`, without `queryClient` |
+  | the type `OptimisticMutationOptions` for what `createOptimisticMutation` gave back | it is what `useOptimisticMutation` takes |
+
+### Patch Changes
+
+- Updated dependencies [2cbe0b6]
+- Updated dependencies [fa8c2af]
+- Updated dependencies [516809f]
+- Updated dependencies [0ceb76b]
+- Updated dependencies [d46a863]
+- Updated dependencies [6ec604a]
+- Updated dependencies [05b6517]
+- Updated dependencies [8141f96]
+- Updated dependencies [5036e4d]
+- Updated dependencies [382e670]
+- Updated dependencies [8c5ba5a]
+  - @openprim/util@0.6.0
+
 ## 0.2.4
 
 ### Patch Changes

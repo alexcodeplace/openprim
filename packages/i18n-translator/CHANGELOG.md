@@ -1,5 +1,69 @@
 # @openprim/i18n-translator
 
+## 0.3.0
+
+### Minor Changes
+
+- 5f82b27: These packages export only what an app calls. What the packages use inside is no longer among it.
+  
+  | Before | After |
+  |---|---|
+  | `assertCanManageMenus`, `MAX_ITEMS_PER_MENU`, `MAX_MENU_DEPTH`, `MENU_KEY_RE` from `@openprim/menus` | gone. Every call checks the right and the limits itself, and says so with an error |
+  | `isMenuConflictError(error)` | `error.name === 'MenuConflictError'`, or `error.publicError.code === 'MENU_CHANGED'` |
+  | `normalizeCommentInput`, `assertCanModify`, `assertCanModerate`, `encodeCursor`, `decodeCursor`, `clampLimit` and the types `Keyset`, `ClampLimitOptions` from `@openprim/comments` | gone. Pass the `nextCursor` of a list back as you got it |
+  | `MAX_BODY_LEN` from `@openprim/comments` | gone. A comment can have 10,000 characters |
+  | `CLASSIFY_TIMEOUT_MS` from `@openprim/comments/moderation` | gone. A moderator has 10 seconds |
+  | `CommentNotFoundError`, `CommentSanitizationError`, `CommentModerationConflictError` and the other error classes, and `isCommentError`, from `@openprim/comments/moderation` and `@openprim/comments/moderation/decision` | from `@openprim/comments`, which has `CommentModerationError` now too |
+  | `STATUS_VALUES`, `assertFieldKey`, `assertEntityType`, `assertEntityId` from `@openprim/i18n-content` | gone |
+  | `pushSchema`, `i18nContentMigrationSql`, `i18nContentD1Sql` from `@openprim/i18n-content/migrate` | from `@openprim/i18n-content` |
+  | `isI18nTranslatorError`, `isUnknownLocaleError`, `isSourceUnavailableError`, `isNoAdaptersConfiguredError` from `@openprim/i18n-translator` | look at `error.code`: `UNKNOWN_LOCALE`, `SOURCE_UNAVAILABLE`, `NO_ADAPTERS_CONFIGURED` |
+  | `LOCALE_BCP47` from `@openprim/seo/hreflang`, `MAX_IMAGES_PER_URL` from `@openprim/seo/sitemap` | gone. `buildHrefLangs` and `renderUrlSet` use them inside |
+- e8044df: The translator uses the AI providers you pass, and it finds by itself what is out of date.
+  
+  `translateOutdated(db, { source, fallbackChain })` translates again what is out of date, on Postgres and on D1. Call it from a timer. It needs no list from you, no store for what it did, and not the package `@openprim/jobs`. It works on translations that are there already, so use `translateEntity` for a new record. A field that somebody translated by hand is no longer sent to the model.
+  
+  | Before | After |
+  |---|---|
+  | `setAdapterFactories({ google: … })`, then `translateEntity(db, { …, modelId })` | `translateEntity(db, { …, fallbackChain: [{ adapter: google(apiKey), model }] })` |
+  | `translateTexts({ fallbackChain, modelId })` | the model is in the first entry of `fallbackChain` |
+  | `createTranslationWorker({ q, registry, source, idempotencyStore, selectStale })` and `worker.runSweep({ limitPerLocale })`, also from `@openprim/i18n-translator/worker` | `translateOutdated(db, { source, fallbackChain, limit })`, called by your timer or by a handler of `createJobs` |
+  | the job `TRANSLATION_SWEEP_JOB` (`i18n.translation.sweep`), `idempotencyKey`, and the types `StaleUnit`, `TranslationWorker`, `TranslationWorkerEnv`, `CreateTranslationWorkerDeps` | gone |
+  | `hashSource`, `getEntityTranslationStatus`, `getEntityTranslationStatusFor`, and the types `EntityTranslationStatus`, `GetEntityTranslationStatusArgs`, `GetEntityTranslationStatusForArgs` from `@openprim/i18n-translator` | from `@openprim/i18n-content` |
+  
+  Saved translations and their hashes stay as they are.
+  
+  When a provider fails, the older translation stays: `markFailed` no longer empties it, and `getTranslations` and `getTranslationsFor` give it like any outdated one. `inLocale` shows the original in its place, as for every outdated text. A failed row without a text counts as no translation.
+  
+  `translateOutdated` tries a failed translation again after five minutes and then with growing gaps, at least once a day. It ends early when all providers are down or three records in a row fail. An answer that can't be read, such as HTML or broken JSON, counts as a failure of that provider, and the next one in `fallbackChain` is asked.
+  
+  The column `translated_at` of a failed row says since when it fails. Update `@openprim/i18n-content` and `@openprim/i18n-translator` together.
+
+### Patch Changes
+
+- 8c5ba5a: The npm page of each package now says what it is for in the words that people search for, and its README starts with that.
+- Updated dependencies [2cbe0b6]
+- Updated dependencies [d0dd3ec]
+- Updated dependencies [8695031]
+- Updated dependencies [5f82b27]
+- Updated dependencies [d306041]
+- Updated dependencies [85297d9]
+- Updated dependencies [d46a863]
+- Updated dependencies [ec20322]
+- Updated dependencies [ed8b69f]
+- Updated dependencies [064afb1]
+- Updated dependencies [e09e69c]
+- Updated dependencies [8d5772a]
+- Updated dependencies [3d6782b]
+- Updated dependencies [7d1405f]
+- Updated dependencies [468f53e]
+- Updated dependencies [e8044df]
+- Updated dependencies [d59394c]
+- Updated dependencies [382e670]
+- Updated dependencies [8c5ba5a]
+  - @openprim/db@0.5.0
+  - @openprim/ai@0.3.0
+  - @openprim/i18n-content@0.3.0
+
 ## 0.2.5
 
 ### Patch Changes

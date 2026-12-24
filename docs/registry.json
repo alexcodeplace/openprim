@@ -5,7 +5,7 @@
   },
   "modules": {
     "@openprim/affiliate": {
-      "version": "0.3.0",
+      "version": "0.4.0",
       "directory": "packages/affiliate",
       "description": "Affiliate and referral program for TypeScript apps: links, commissions and payouts with Stripe or PayPal. Drizzle and Postgres.",
       "deps": [
@@ -36,7 +36,7 @@
       ]
     },
     "@openprim/affiliate-react": {
-      "version": "0.1.7",
+      "version": "0.2.0",
       "directory": "packages/affiliate-react",
       "description": "React hooks for an affiliate or referral dashboard: links, earnings and payout requests.",
       "deps": [
@@ -60,7 +60,7 @@
       ]
     },
     "@openprim/ai": {
-      "version": "0.2.4",
+      "version": "0.3.0",
       "directory": "packages/ai",
       "description": "One API for generating text with different AI providers, plus structured evaluation.",
       "deps": [],
@@ -98,7 +98,7 @@
       ]
     },
     "@openprim/audit": {
-      "version": "0.2.0",
+      "version": "0.3.0",
       "directory": "packages/audit",
       "description": "Audit log for TypeScript apps: who changed what, and when. Drizzle on Postgres or Cloudflare D1.",
       "deps": [
@@ -114,7 +114,7 @@
       ]
     },
     "@openprim/auth": {
-      "version": "0.5.0",
+      "version": "0.6.0",
       "directory": "packages/auth",
       "description": "Authentication for TypeScript apps in your own database: sign-in, sessions, password reset and API keys. Drizzle on Postgres or Cloudflare D1.",
       "deps": [
@@ -173,7 +173,7 @@
       ]
     },
     "@openprim/auth-react": {
-      "version": "0.2.0",
+      "version": "0.3.0",
       "directory": "packages/auth-react",
       "description": "React hooks and components for login, sign-up, password reset and permission checks.",
       "deps": [
@@ -191,7 +191,7 @@
       ]
     },
     "@openprim/billing": {
-      "version": "0.5.0",
+      "version": "0.6.0",
       "directory": "packages/billing",
       "description": "One TypeScript API for Stripe and PayPal payments: charges, refunds, saved cards and webhooks. Takes payments through Morning, too.",
       "deps": [
@@ -245,7 +245,7 @@
       ]
     },
     "@openprim/billing-react": {
-      "version": "0.2.0",
+      "version": "0.2.1",
       "directory": "packages/billing-react",
       "description": "Stripe's payment form for React, with hooks to confirm the payment.",
       "deps": [
@@ -264,7 +264,7 @@
       ]
     },
     "@openprim/cache": {
-      "version": "0.3.3",
+      "version": "0.4.0",
       "directory": "packages/cache",
       "description": "A typed cache for memory, Redis or Cloudflare KV.",
       "deps": [
@@ -321,7 +321,7 @@
       ]
     },
     "@openprim/comments": {
-      "version": "0.3.0",
+      "version": "0.4.0",
       "directory": "packages/comments",
       "description": "Comment system for any page or record: threaded comments with moderation. Drizzle on Postgres or Cloudflare D1.",
       "deps": [
@@ -348,7 +348,7 @@
       ]
     },
     "@openprim/commerce-cart": {
-      "version": "0.2.0",
+      "version": "0.3.0",
       "directory": "packages/commerce-cart",
       "description": "Shopping cart in TypeScript for guests and signed-in users, saved in your own Postgres with Drizzle.",
       "deps": [
@@ -370,7 +370,7 @@
       ]
     },
     "@openprim/commerce-cart-react": {
-      "version": "0.1.4",
+      "version": "0.2.0",
       "directory": "packages/commerce-cart-react",
       "description": "A cart provider and hooks for React.",
       "deps": [
@@ -387,7 +387,7 @@
       ]
     },
     "@openprim/commerce-catalog": {
-      "version": "0.1.6",
+      "version": "0.2.0",
       "directory": "packages/commerce-catalog",
       "description": "Product catalog for ecommerce apps in TypeScript: products, variants, categories and prices, with Drizzle and Postgres.",
       "deps": [
@@ -412,7 +412,7 @@
       ]
     },
     "@openprim/commerce-catalog-react": {
-      "version": "0.1.3",
+      "version": "0.2.0",
       "directory": "packages/commerce-catalog-react",
       "description": "React hooks for product pages and lists.",
       "deps": [
@@ -430,7 +430,7 @@
       ]
     },
     "@openprim/commerce-checkout": {
-      "version": "0.3.0",
+      "version": "0.4.0",
       "directory": "packages/commerce-checkout",
       "description": "Checkout for ecommerce apps in TypeScript: from cart to paid order with Stripe or PayPal, on Drizzle and Postgres.",
       "deps": [
@@ -468,7 +468,7 @@
       ]
     },
     "@openprim/commerce-checkout-react": {
-      "version": "0.2.0",
+      "version": "0.3.0",
       "directory": "packages/commerce-checkout-react",
       "description": "React hooks for starting and confirming checkout.",
       "deps": [
@@ -491,7 +491,7 @@
       ]
     },
     "@openprim/commerce-fulfillment": {
-      "version": "0.4.0",
+      "version": "0.5.0",
       "directory": "packages/commerce-fulfillment",
       "description": "Order fulfillment in TypeScript: parcels with tracking numbers, digital downloads and vouchers, on Drizzle and Postgres.",
       "deps": [
@@ -515,7 +515,7 @@
       ]
     },
     "@openprim/commerce-inventory": {
-      "version": "0.3.0",
+      "version": "0.4.0",
       "directory": "packages/commerce-inventory",
       "description": "Inventory for ecommerce apps in TypeScript: hold stock during checkout so two buyers never get the same item. Drizzle and Postgres.",
       "deps": [
@@ -537,7 +537,7 @@
       ]
     },
     "@openprim/commerce-marketplace": {
-      "version": "0.2.0",
+      "version": "0.3.0",
       "directory": "packages/commerce-marketplace",
       "description": "Multi-vendor marketplace in TypeScript: sellers, split orders, commission and payouts with Stripe Connect. Drizzle and Postgres.",
       "deps": [
@@ -604,7 +604,7 @@
       ]
     },
     "@openprim/commerce-marketplace-react": {
-      "version": "0.1.6",
+      "version": "0.2.0",
       "directory": "packages/commerce-marketplace-react",
       "description": "React hooks for a multi-vendor marketplace: a seller dashboard with products, orders and earnings.",
       "deps": [
@@ -637,7 +637,7 @@
       ]
     },
     "@openprim/commerce-orders": {
-      "version": "0.4.0",
+      "version": "0.5.0",
       "directory": "packages/commerce-orders",
       "description": "Orders, payments, returns and partial refunds for ecommerce apps in TypeScript, with Drizzle and Postgres.",
       "deps": [
@@ -668,7 +668,7 @@
       ]
     },
     "@openprim/commerce-orders-react": {
-      "version": "0.2.1",
+      "version": "0.3.0",
       "directory": "packages/commerce-orders-react",
       "description": "React hooks for order lists and order pages.",
       "deps": [
@@ -690,7 +690,7 @@
       ]
     },
     "@openprim/commerce-promotions": {
-      "version": "0.2.0",
+      "version": "0.3.0",
       "directory": "packages/commerce-promotions",
       "description": "Discount and coupon codes for ecommerce apps in TypeScript, with usage limits. Drizzle and Postgres.",
       "deps": [
@@ -706,7 +706,7 @@
       ]
     },
     "@openprim/commerce-reviews": {
-      "version": "0.1.6",
+      "version": "0.1.7",
       "directory": "packages/commerce-reviews",
       "description": "Ratings and reviews from people who bought the product, with moderation and seller replies.",
       "deps": [
@@ -726,7 +726,7 @@
       ]
     },
     "@openprim/commerce-reviews-react": {
-      "version": "0.2.0",
+      "version": "0.3.0",
       "directory": "packages/commerce-reviews-react",
       "description": "React hooks to show and collect reviews.",
       "deps": [
@@ -748,7 +748,7 @@
       ]
     },
     "@openprim/content": {
-      "version": "0.4.0",
+      "version": "0.5.0",
       "directory": "packages/content",
       "description": "An embedded headless CMS for Astro, Hono and Cloudflare Workers apps: drafts, scheduling and versions on D1 or Postgres.",
       "deps": [
@@ -791,7 +791,7 @@
       ]
     },
     "@openprim/content-react": {
-      "version": "0.2.0",
+      "version": "0.3.0",
       "directory": "packages/content-react",
       "description": "React editor and hooks for an embedded CMS: write, autosave, schedule and publish posts from your own admin page.",
       "deps": [
@@ -813,7 +813,7 @@
       ]
     },
     "@openprim/db": {
-      "version": "0.4.0",
+      "version": "0.5.0",
       "directory": "packages/db",
       "description": "Typed Drizzle client for Postgres, Neon and Cloudflare D1, with transactions, locks and a rate limiter.",
       "deps": [
@@ -875,7 +875,7 @@
       ]
     },
     "@openprim/entitlements": {
-      "version": "0.2.0",
+      "version": "0.3.0",
       "directory": "packages/entitlements",
       "description": "Subscription plans and feature gating for TypeScript apps: who has which plan, and what it includes. Drizzle and Postgres.",
       "deps": [
@@ -894,7 +894,7 @@
       ]
     },
     "@openprim/fields": {
-      "version": "0.4.0",
+      "version": "0.5.0",
       "directory": "packages/fields",
       "description": "Custom fields and content blocks for any record, with filters. Drizzle on Postgres or Cloudflare D1.",
       "deps": [
@@ -920,7 +920,7 @@
       ]
     },
     "@openprim/fields-react": {
-      "version": "0.1.6",
+      "version": "0.2.0",
       "directory": "packages/fields-react",
       "description": "React editors for custom fields and content blocks, for the admin page of your own CMS.",
       "deps": [
@@ -938,7 +938,7 @@
       ]
     },
     "@openprim/forms": {
-      "version": "0.4.0",
+      "version": "0.5.0",
       "directory": "packages/forms",
       "description": "Contact forms for TypeScript apps: validation, spam protection, and submissions saved in your Postgres or Cloudflare D1.",
       "deps": [
@@ -969,7 +969,7 @@
       ]
     },
     "@openprim/forms-react": {
-      "version": "0.1.6",
+      "version": "0.2.0",
       "directory": "packages/forms-react",
       "description": "React components for contact forms and their submissions, with server errors at the right field.",
       "deps": [
@@ -988,7 +988,7 @@
       ]
     },
     "@openprim/helpdesk": {
-      "version": "0.2.0",
+      "version": "0.2.1",
       "directory": "packages/helpdesk",
       "description": "Helpdesk conversations with status history, attachments and response deadlines.",
       "deps": [
@@ -1004,7 +1004,7 @@
       ]
     },
     "@openprim/i18n": {
-      "version": "0.2.5",
+      "version": "0.2.6",
       "directory": "packages/i18n",
       "description": "Translations, plurals, number formats, right-to-left text and locale URLs.",
       "deps": [
@@ -1044,7 +1044,7 @@
       ]
     },
     "@openprim/i18n-content": {
-      "version": "0.2.0",
+      "version": "0.3.0",
       "directory": "packages/i18n-content",
       "description": "Translations for database records: product and post texts in several languages. Drizzle on Postgres or Cloudflare D1.",
       "deps": [
@@ -1064,7 +1064,7 @@
       ]
     },
     "@openprim/i18n-react": {
-      "version": "0.1.4",
+      "version": "0.2.0",
       "directory": "packages/i18n-react",
       "description": "Translations and text direction in your React components.",
       "deps": [
@@ -1087,7 +1087,7 @@
       ]
     },
     "@openprim/i18n-translator": {
-      "version": "0.2.5",
+      "version": "0.3.0",
       "directory": "packages/i18n-translator",
       "description": "Translate database content with AI in TypeScript, and keep translations up to date when the original changes.",
       "deps": [
@@ -1105,7 +1105,7 @@
       ]
     },
     "@openprim/inventory": {
-      "version": "0.1.6",
+      "version": "0.1.7",
       "directory": "packages/inventory",
       "description": "Stock across several locations: receipts, transfers, counts and cost of goods.",
       "deps": [
@@ -1122,7 +1122,7 @@
       ]
     },
     "@openprim/invoicing": {
-      "version": "0.2.0",
+      "version": "0.3.0",
       "directory": "packages/invoicing",
       "description": "Send invoices through Morning or your own provider, without issuing the same one twice.",
       "deps": [
@@ -1155,7 +1155,7 @@
       ]
     },
     "@openprim/jobs": {
-      "version": "0.5.0",
+      "version": "0.6.0",
       "directory": "packages/jobs",
       "description": "Job queue and scheduler for TypeScript on your own Postgres or Cloudflare D1, with retries. Works with Drizzle.",
       "deps": [
@@ -1189,7 +1189,7 @@
       ]
     },
     "@openprim/ledger": {
-      "version": "0.2.0",
+      "version": "0.3.0",
       "directory": "packages/ledger",
       "description": "Balances, credits and wallets in TypeScript, with a full history and checks against overspending. Drizzle and Postgres.",
       "deps": [
@@ -1217,7 +1217,7 @@
       ]
     },
     "@openprim/mail": {
-      "version": "0.4.0",
+      "version": "0.5.0",
       "directory": "packages/mail",
       "description": "A unified email API for TypeScript: send with Resend, Postmark, Amazon SES, Brevo or SendGrid, and switch providers in one file.",
       "deps": [
@@ -1273,7 +1273,7 @@
       ]
     },
     "@openprim/marketing": {
-      "version": "0.2.0",
+      "version": "0.3.0",
       "directory": "packages/marketing",
       "description": "Contact lists and campaigns that check consent and unsubscribes before anything is sent.",
       "deps": [
@@ -1301,7 +1301,7 @@
       ]
     },
     "@openprim/menus": {
-      "version": "0.2.0",
+      "version": "0.3.0",
       "directory": "packages/menus",
       "description": "Nested navigation menus for a CMS or a shop. Drizzle on Postgres or Cloudflare D1.",
       "deps": [
@@ -1321,7 +1321,7 @@
       ]
     },
     "@openprim/menus-react": {
-      "version": "0.1.5",
+      "version": "0.2.0",
       "directory": "packages/menus-react",
       "description": "React editor for nested navigation menus, for the admin page of your own CMS.",
       "deps": [
@@ -1339,7 +1339,7 @@
       ]
     },
     "@openprim/metering": {
-      "version": "0.2.0",
+      "version": "0.2.1",
       "directory": "packages/metering",
       "description": "Usage metering and limits for SaaS plans in TypeScript: count what each customer uses and stop at the limit. Drizzle and Postgres.",
       "deps": [
@@ -1359,7 +1359,7 @@
       ]
     },
     "@openprim/notifications": {
-      "version": "0.4.0",
+      "version": "0.5.0",
       "directory": "packages/notifications",
       "description": "In-app notifications, email and web push for TypeScript apps, with the inbox in your own Postgres or Cloudflare D1.",
       "deps": [
@@ -1391,7 +1391,7 @@
       ]
     },
     "@openprim/notifications-react": {
-      "version": "0.2.0",
+      "version": "0.3.0",
       "directory": "packages/notifications-react",
       "description": "Notification bell and list for React, for in-app notifications from your own database.",
       "deps": [
@@ -1410,7 +1410,7 @@
       ]
     },
     "@openprim/perf-react": {
-      "version": "0.1.3",
+      "version": "0.2.0",
       "directory": "packages/perf-react",
       "description": "Measures Core Web Vitals in your React app.",
       "deps": [
@@ -1427,7 +1427,7 @@
       ]
     },
     "@openprim/query-react": {
-      "version": "0.2.4",
+      "version": "0.3.0",
       "directory": "packages/query-react",
       "description": "TanStack Query helpers for prefetching, optimistic updates and saved caches.",
       "deps": [
@@ -1457,7 +1457,7 @@
       ]
     },
     "@openprim/realtime": {
-      "version": "0.1.4",
+      "version": "0.2.0",
       "directory": "packages/realtime",
       "description": "WebSocket client that reconnects on its own, with typed events, plus helpers for Cloudflare Workers.",
       "deps": [],
@@ -1480,7 +1480,7 @@
       ]
     },
     "@openprim/realtime-react": {
-      "version": "0.2.0",
+      "version": "0.2.1",
       "directory": "packages/realtime-react",
       "description": "React hooks for WebSockets: live events, connection status and who is online.",
       "deps": [
@@ -1496,7 +1496,7 @@
       ]
     },
     "@openprim/record-store": {
-      "version": "0.3.0",
+      "version": "0.4.0",
       "directory": "packages/record-store",
       "description": "Append-only records you can page through, in memory, Postgres or D1.",
       "deps": [],
@@ -1521,7 +1521,7 @@
       ]
     },
     "@openprim/search": {
-      "version": "0.1.5",
+      "version": "0.1.6",
       "directory": "packages/search",
       "description": "One search across everything in your app, with results grouped by type.",
       "deps": [
@@ -1534,7 +1534,7 @@
       ]
     },
     "@openprim/seo": {
-      "version": "0.3.0",
+      "version": "0.4.0",
       "directory": "packages/seo",
       "description": "Sitemaps, robots.txt, canonical URLs, hreflang and structured data.",
       "deps": [],
@@ -1566,7 +1566,7 @@
       ]
     },
     "@openprim/tax": {
-      "version": "0.2.1",
+      "version": "0.3.0",
       "directory": "packages/tax",
       "description": "Sales tax and VAT in TypeScript: your own rates by country, state and category, or Stripe Tax.",
       "deps": [],
@@ -1589,7 +1589,7 @@
       ]
     },
     "@openprim/tenancy": {
-      "version": "0.3.0",
+      "version": "0.4.0",
       "directory": "packages/tenancy",
       "description": "Teams, roles and permissions (RBAC) for multi-tenant TypeScript apps. Drizzle on Postgres or Cloudflare D1.",
       "deps": [],
@@ -1618,7 +1618,7 @@
       ]
     },
     "@openprim/ui-astryx": {
-      "version": "0.0.0",
+      "version": "0.1.0",
       "directory": "packages/ui-astryx",
       "description": "The Astryx component library for OpenPrim apps, with its layers in place in older browsers.",
       "deps": [],
@@ -1634,7 +1634,7 @@
       ]
     },
     "@openprim/ui-editor": {
-      "version": "0.1.4",
+      "version": "0.2.0",
       "directory": "packages/ui-editor",
       "description": "Rich text (WYSIWYG) editor component for React, built on Tiptap.",
       "deps": [],
@@ -1665,7 +1665,7 @@
       ]
     },
     "@openprim/ui-primitives": {
-      "version": "0.3.0",
+      "version": "0.4.0",
       "directory": "packages/ui-primitives",
       "description": "Accessible React components you can theme, from buttons to data tables.",
       "deps": [
@@ -1702,7 +1702,7 @@
       ]
     },
     "@openprim/ui-tokens": {
-      "version": "0.2.0",
+      "version": "0.3.0",
       "directory": "packages/ui-tokens",
       "description": "Colors, corners, shadows and type for your whole app, as CSS variables.",
       "deps": [],
@@ -1728,7 +1728,7 @@
       ]
     },
     "@openprim/uploads": {
-      "version": "0.3.0",
+      "version": "0.4.0",
       "directory": "packages/uploads",
       "description": "Image uploads in TypeScript: from the browser straight to S3 or Cloudflare R2, with a size limit and a check of the real file type.",
       "deps": [],
@@ -1797,7 +1797,7 @@
       ]
     },
     "@openprim/uploads-react": {
-      "version": "0.1.3",
+      "version": "0.2.0",
       "directory": "packages/uploads-react",
       "description": "React upload hook with progress, and a media library for your admin page.",
       "deps": [
@@ -1814,7 +1814,7 @@
       ]
     },
     "@openprim/util": {
-      "version": "0.5.0",
+      "version": "0.6.0",
       "directory": "packages/util",
       "description": "Small TypeScript helpers for web apps: encryption, CSRF, rate limits per visitor, health checks and config.",
       "deps": [],

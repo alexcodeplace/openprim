@@ -1,5 +1,81 @@
 # @openprim/notifications-react
 
+## 0.3.0
+
+### Minor Changes
+
+- d8b6d6a: `loadMore` of `useNotifications` throws when it fails, like `markRead`, and `error` says why. `loadingMore` is true while it runs. An error shows up once: in `error` when your screen uses it, and nobody has to catch it then. Otherwise the call throws it to your `Button` or `Form`, and to the browser when nobody waits.
+  
+  | Before | After |
+  |---|---|
+  | `await loadMore()` ends well when it fails, and `error` is set | it throws, and `error` is set |
+  | `useNotifications({ list, unreadCount, markRead })` with a client that is made in the component | make it once, outside the component |
+  | `list` of your own `NotificationClient` may leave out `nextCursor` at the end | `nextCursor: null`. `httpInbox` does that already |
+- A failed request of the inbox throws an `HttpError`, as in all our clients, with `code`, `status`, `message` and `fields`.
+  
+  | Before | After |
+  |---|---|
+  | `NotificationClientError` from `@openprim/notifications-react` | `HttpError` from `@openprim/util/calls/browser`, or an error of your own in a client of your own |
+  | `isNotificationClientError(error)` from `@openprim/notifications-react` | `isHttpError(error)` from `@openprim/util/calls/browser` |
+
+### Patch Changes
+
+- a30a64d: One package to install, one place to import from, and one line of styles.
+  
+  `npm install @openprim/ui-primitives` brings Radix, the calendar and the list library along. Everything comes from the main path, and your bundler takes only what you use. The text editors live together in `@openprim/ui-editor`, and the Astryx components have a package of their own, `@openprim/ui-astryx`.
+  
+  | Before | After |
+  |---|---|
+  | `import { Button } from '@openprim/ui-primitives/radix'` | `import { Button } from '@openprim/ui-primitives'` |
+  | `import { Button } from '@openprim/ui-primitives/Button'`, and the same for every other component | `import { Button } from '@openprim/ui-primitives'` |
+  | `import { cn, surface } from '@openprim/ui-primitives/cva'` | `import { cn, surface } from '@openprim/ui-primitives'` |
+  | `import { DirectionProvider, useDirection } from '@openprim/ui-primitives/direction'` | `import { DirectionProvider, useDirection } from '@openprim/ui-primitives'` |
+  | `import { VirtualList } from '@openprim/ui-primitives/virtual'` | `import { VirtualList } from '@openprim/ui-primitives'` |
+  | `import { EditorWidget, isEditorWidgetError } from '@openprim/ui-primitives/editor-widget'`, and its types | the same names from `@openprim/ui-editor` |
+  | `<EditorWidget onChange={setHtml} ariaLabel="Body" ariaDescribedBy="hint" />` | `<EditorWidget onValueChange={setHtml} aria-label="Body" aria-describedby="hint" />` |
+  | `<RichTextEditor onChange={setHtml} aria-label="Body" />` | `<RichTextEditor onValueChange={setHtml} aria-label="Body" />` |
+  | `import { Selector } from '@openprim/ui-primitives/astryx'` | `import { Selector } from '@openprim/ui-astryx'`, after `npm install @openprim/ui-astryx` |
+  | `import { installAnchorPositioningFallback } from '@openprim/ui-primitives/astryx/positioning'` | `import { installAnchorPositioningFallback } from '@openprim/ui-astryx'` |
+  | `anchorPositioningSupport` and its types from `@openprim/ui-primitives/astryx/positioning` | the same names from `@openprim/ui-astryx` |
+  | `labelIdOf(id)` from `/Field` | `useFieldControl()?.labelId` |
+  | `FieldContext` and the type `FieldControlState` from `/Field` | `Field` gives the values and `useFieldControl()` reads them. The type is `NonNullable<ReturnType<typeof useFieldControl>>` |
+  | the types `ToastTone` and `ToastVariantProps` from `/Toast` | `NonNullable<ToastOptions['tone']>` from `@openprim/ui-primitives` |
+  | the type `TabsTriggerWithBadgeProps` from `/Tabs` | `ComponentProps<typeof TabsTriggerWithBadge>`, with `ComponentProps` from `react` |
+  | `npm install @openprim/ui-primitives react-day-picker @radix-ui/react-select …` | `npm install @openprim/ui-primitives`. Remove the `@radix-ui/*` packages, `react-day-picker` and `@tanstack/react-virtual` unless you import them yourself |
+  | `@source '…/@openprim/ui-primitives/dist/**/*.js'`, `@import '@openprim/ui-tokens/base.css'` and `@import '@openprim/ui-tokens/theme.css'` | `@import '@openprim/ui-primitives/styles.css'`, after `@import 'tailwindcss'` |
+  
+  In Astro, give `client:load` and the like a file of your own, for example `src/components/ColorMode.ts` with `export { ColorModeToggle as default } from '@openprim/ui-primitives'`. Straight from the package, the page loads all components with it, the calendar too.
+  
+  The text editors now have a border, spacing and buttons in your colors. They need `@import '@openprim/ui-editor/styles.css'` for it, also when you use the form of `@openprim/content-react`.
+- 8c5ba5a: The npm page of each package now says what it is for in the words that people search for, and its README starts with that.
+- Updated dependencies [2cbe0b6]
+- Updated dependencies [fa8c2af]
+- Updated dependencies [c8d2142]
+- Updated dependencies [4dd6837]
+- Updated dependencies [a7b0cd5]
+- Updated dependencies [ff03075]
+- Updated dependencies [516809f]
+- Updated dependencies [0ceb76b]
+- Updated dependencies [d46a863]
+- Updated dependencies [ed8b69f]
+- Updated dependencies [6ec604a]
+- Updated dependencies [a30a64d]
+- Updated dependencies [35e76e5]
+- Updated dependencies [8d5772a]
+- Updated dependencies [05b6517]
+- Updated dependencies [468f53e]
+- Updated dependencies [c8d2142]
+- Updated dependencies [c8d2142]
+- Updated dependencies [8141f96]
+- Updated dependencies [5036e4d]
+- Updated dependencies [382e670]
+- Updated dependencies [8c5ba5a]
+- Updated dependencies [48154ff]
+- Updated dependencies [77662a5]
+  - @openprim/util@0.6.0
+  - @openprim/ui-primitives@0.4.0
+  - @openprim/notifications@0.5.0
+
 ## 0.2.0
 
 ### Minor Changes

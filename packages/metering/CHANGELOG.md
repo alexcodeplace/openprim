@@ -1,5 +1,47 @@
 # @openprim/metering
 
+## 0.2.1
+
+### Patch Changes
+
+- 8d5772a: `db.execute(…)` gives a plain list of rows with every client of this package, in a transaction and outside of one. Before, it was a list in a transaction and with postgres-js, and an object with `rows` everywhere else.
+  
+  | Before | After |
+  | --- | --- |
+  | `const { rows } = await db.execute(query)` | `const rows = await db.execute(query)` |
+  | `(await db.execute(query)).rows[0]` | `(await db.execute(query))[0]` |
+  | `Array.isArray(result) ? result : result.rows` | `result`. A helper like this still runs until you delete it, but TypeScript no longer knows `result.rows` |
+  | `(await db.execute(query)).rowCount`, also `rowsAffected`, `affectedRows` or `count` | `(await db.execute(query)).length`, with `RETURNING id` at the end of the query |
+  | `await db.batch([db.execute(query)])` of the Neon client gives an object with `rows` for it | gives the rows |
+  | `(await fromDrizzle(db).execute(query)).rows` | `await fromDrizzle(db).execute(query)` |
+  | `(await withTransactionIdentity(db).execute(query)).rows` | `await withTransactionIdentity(db).execute(query)`. It changes the client that you give it |
+  | `{ execute(query): PromiseLike<unknown> }` as the `db` of `createFirstAdmin` | `Executes` from `@openprim/db`. Every client of `@openprim/db` fits it |
+  
+  TypeScript shows the code that has to change, except where a cast hides it. So also search for `as { rows` and `as any` beside `execute`.
+  
+  - **Update all `@openprim` packages together with this one,** because they now count on it.
+  - **Give the packages a client of `@openprim/db`, or your own through `fromDrizzle(db)`.** A plain Drizzle client no longer fits, because its `execute` gives what its driver gives.
+  - Your own Drizzle client stays as it is.
+  - New types: `Executes` for a function that only runs SQL, `PgliteClient` for what `pglite` gives, and `PostgresJsClient` for what `postgresJs` gives. So you can export a function that returns one of these clients.
+  - A query of Drizzle, such as `db.update(…)` without `returning()`, still gives what the driver gives.
+  - `db.$client.query(…)` belongs to the driver and still gives `rows`.
+- 8c5ba5a: The npm page of each package now says what it is for in the words that people search for, and its README starts with that.
+- Updated dependencies [2cbe0b6]
+- Updated dependencies [8695031]
+- Updated dependencies [d306041]
+- Updated dependencies [85297d9]
+- Updated dependencies [d46a863]
+- Updated dependencies [ec20322]
+- Updated dependencies [ed8b69f]
+- Updated dependencies [064afb1]
+- Updated dependencies [e09e69c]
+- Updated dependencies [8d5772a]
+- Updated dependencies [3d6782b]
+- Updated dependencies [7d1405f]
+- Updated dependencies [468f53e]
+- Updated dependencies [8c5ba5a]
+  - @openprim/db@0.5.0
+
 ## 0.2.0
 
 ### Minor Changes

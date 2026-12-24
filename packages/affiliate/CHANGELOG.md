@@ -1,5 +1,243 @@
 # @openprim/affiliate
 
+## 0.4.0
+
+### Minor Changes
+
+- b37a060: The fraud checks ask your app for the partner and the buyer once, in one call. A check that is switched off no longer needs its function, and the settings are a value that you pass.
+  
+  **`FraudHostStore` from `@openprim/affiliate/fraud`**
+  
+  | Before | After |
+  | --- | --- |
+  | `getUserPhoneIndex(id)`, `getUserIdentityRingFields(id)`, `getPhoneBlindIndexes(ids)`, `getUserCardFingerprint(id)`, `listReferrerCardFingerprints(id)` | `users(ids)`, which gives `[{ id, phoneIndex, emailIndex, cardFingerprints }]`. Say null for what you don't know, and leave out users who don't exist |
+  | `emailCanonicalIndex` | `emailIndex`, with the same value |
+  | `findExistingUserIdByEmailCanonical(email)`, one ID or undefined | `userIdsWithEmail(email)`, all IDs with this address |
+  | `countDistinctReferrersForRefereeCardFingerprint(fingerprint, exceptUserId)` | `userIdsWithCard(fingerprint)`, all IDs with this card. Who referred them is in our own tables |
+  | `countSignupsByEmailDomainInWindow(domain, hours)` | `signupsByDomain(domain, hours)` |
+  | `getPurchaseCreatedAt(purchaseId)` | `purchasedAt(purchaseId)` |
+  | `getLinkConversionStats(userId, days)` | `linkStats(userId, days)` |
+  | `getFraudConfig()` | gone. Pass `fraudConfig`, see below |
+  | types `UserIdentityRingFields`, `PhoneBlindIndexRow`, `LinkConversionStats` | `FraudUser`, `FraudUser`, `LinkStats` |
+  
+  All of them but `users` are optional now, so TypeScript doesn't tell you when one is missing: `userIdsWithEmail` belongs to the check `email-canonical`, `signupsByDomain` to `email-catchall-domain`, `userIdsWithCard` to `payment-instrument`, `purchasedAt` and `linkStats` to `velocity-conversion`. When a check is on and its function is missing, you get an error that names both.
+  
+  **Calls**
+  
+  | Before | After |
+  | --- | --- |
+  | `bindReferralOnSignup(db, { …, host })` | `bindReferralOnSignup(db, { …, host, fraudConfig })` |
+  | `ReferralSettingsNotFoundError`, `isReferralSettingsNotFoundError` | gone. Without `fraudConfig` you get a `FraudContextError` with `field: 'fraudConfig'` |
+  | `await isSelfReferral(host, { referrerUserId, refereeUserId })` | `isSelfReferral(await fraudParties(host, { referrerUserId, refereeUserId }))`, with `fraudParties` from `@openprim/affiliate/fraud` |
+  | `reconcileProgramConversion(tx, { source, fraudHost }, …)` from `@openprim/affiliate/conversions` | `reconcileProgramConversion(tx, { source, fraudHost, fraudConfig }, …)` from `@openprim/commerce-marketplace/conversions` |
+  | `issueReferralWelcome` and `reviewReferralWelcome` with `{ source, fraudHost }` from `@openprim/affiliate/welcome` | with `{ source, fraudHost, fraudConfig }` from `@openprim/commerce-marketplace/welcome` |
+  | `fraudHost` in the `PurchaseComposition` of `@openprim/commerce-checkout/purchase` | `fraudHost` and `fraudConfig` in the one of `@openprim/commerce-marketplace/purchase`. Leave out both when `programs` is empty and no purchase with a program is left that can still be refunded |
+  | `getUserVisitorReference(id)` in `ProgramFraudHostStore` | `visitorRef` in what `users(ids)` gives |
+  
+  **Checks of your own, with `registerAdapter`**
+  
+  | Before | After |
+  | --- | --- |
+  | `ctx.referrerUserId`, `ctx.refereeUserId` at `EARN` | `ctx.referrer.id`, `ctx.referee.id` |
+  | `ctx.cardFingerprintReferrer`, `ctx.cardFingerprintReferee` | `ctx.referrer.cardFingerprints`, `ctx.referee.cardFingerprints` |
+  | `ctx.referrerEmailCanonical`, `ctx.refereeEmailCanonical` | `ctx.referrer.emailIndex`, `ctx.referee.emailIndex` |
+  | `ctx.refereeEmail`, `ctx.refereePhone` at `EARN` | gone, nothing filled them. At `SIGNUP` they stay |
+  | `ProgramEarnCtx` with `evidence` and `countBuyersWithIp`, when you run the checks for a program yourself | also `countReferrersOf(userIds)` |
+  | a check that calls `ctx.host.getPurchaseCreatedAt(…)`, for example | `needs: ['purchasedAt']` next to `key` and `points`, and `ctx.host.purchasedAt!(…)`. Then an app without that function gets an error that names it |
+  
+  What the checks find differently:
+  
+  - `payment-instrument` looks at all cards of the buyer, not only at the first one.
+  - `hashIp` from `@openprim/affiliate/security` counts an IPv6 address by its /64 network, because one visitor can take a new address in it for every request. Hashes of IPv6 addresses that are saved already don't match new ones. The checks look back only a short time, so you have nothing to do.
+  - `email-canonical` finds an earlier account with the same address also when your app names the new account first.
+  - When `users` fails while a commission is booked, `processReferralEarn` throws and nothing is saved, so the next try can book it. Before, some of these errors put the referral on hold.
+  - A reward that waits with the reason `FRAUD_CONFIG_MISSING` is checked again when you reconcile it. New rewards don't get this reason.
+  
+  The tables stay as they are.
+- de0c75b: **The table `referral_links` has a new column, `disabled_by_admin_at`.** Add it before the new version runs: `pushSchema` of `@openprim/affiliate` does it, and so does `pushProgramsSchema` of `@openprim/commerce-marketplace/programs`. With Drizzle Kit, generate a migration.
+  
+  | Before | After |
+  | --- | --- |
+  | `setProgramLinkActive` switches a link on for its owner in every case | a link that somebody with `affiliate.manage` switched off is switched on again only by somebody with that permission. The owner gets `PROGRAM_FORBIDDEN` |
+  | `getProgramConversion`, `getPurchaseProgramResults` and `freezeSignupReferralConversion` give everybody the same fields | the buyer gets a `BuyerProgramConversion`, without `beneficiaryUserId`, `nominalMinor`, `creditedMinor`, `reversedMinor`, `accountId` and `creditId`. The partner and `affiliate.manage` get all of them, and with `getPurchaseProgramResults` also `orders.manage` |
+  | type `ProgramConversion` from these three calls | `ProgramConversionView`, where these six fields are optional |
+  | `getReferralWelcome` and `issueReferralWelcome` tell the customer `FRAUD_HOLD` or `FRAUD_BLOCK` | the customer gets `bindingState: 'held'`, `incentiveState: 'pending'` and `FRAUD_HOLD` for both, and `referralId: null`. `affiliate.manage` sees which one it is |
+  
+  - Links that are off now stay off, and count as switched off by their owner. If you switched one off for a partner, call `setProgramLinkActive` with `active: false` once more.
+  - With `@openprim/affiliate` alone, you set `active` of a link yourself. Set `disabledByAdminAt` too when it wasn't the owner, and look at it before you let the owner switch the link on.
+  - `@openprim/affiliate-react` takes a held welcome without a `referralId`.
+- 3286b35: One way to pay partners, and it works with Stripe: `requestReviewedPayout`, `sendReviewedPayout` and `reconcileReviewedPayout` from `@openprim/affiliate/payouts`. A person approves each payout, and nothing is sent twice when an answer gets lost. `stripe(…)` and `paypal` both know how to send.
+  
+  **Before you send payouts with this version, stop the servers of the earlier one and run `adoptOldPayouts(db, { currency })` once.** It gives the payouts that are still open their place here. The README says what to do with each group that it returns. Payouts that have ended stay as they are, and no table changes.
+  
+  | Before | After |
+  |---|---|
+  | `settlePayout(db, executor, { payoutId })` | `sendReviewedPayout(db, stripe({ … }), { payoutId, approval: { kind: 'manual', actorId } })` from `@openprim/affiliate/payouts` |
+  | your own `PayoutExecutor` with `transfers.create` | `stripe({ secretKey, webhookSecret })` from `@openprim/billing/stripe` |
+  | a row in `affiliatePayoutsTable` that you insert, and `debitPayoutInTx(tx, userId, payoutId, amountMinor)` | `requestReviewedPayout(db, { payoutId, provider, currency, amountMinor, minimumMinor, recipient, funding })`, or `requestReviewedPayoutInTransaction(tx, …)` |
+  | status `approved`, set by your app | gone. Sending is what approves a payout |
+  | `sweepStuckPayouts(db, minutes, executor)` | `reconcileReviewedPayout(db, provider, { payoutId })` for each payout that has not ended |
+  | `resolveStuckPayout(db, { payoutId, outcome: { status: 'paid', externalRefs } })` | `reconcileReviewedPayout(db, provider, { payoutId, providerRef })` |
+  | `resolveStuckPayout(db, { payoutId, outcome: { status: 'not_sent', reason } })` | `releaseUnsentPayout(db, { payoutId })` |
+  | `cancelPayout(db, { payoutId })` returns true or false | `cancelReviewedPayout(db, { payoutId, funding })` returns the payout, and throws `PAYOUT_ALREADY_SENT` when it is under way |
+  | `debitPayoutInTx`, `restorePayoutDebitInTx`, `verifyPayoutReadyForSettlement`, `ensurePayoutLedgerDebit` from `@openprim/affiliate` | gone. The calls above do it |
+  | types `PayoutExecutor`, `PayoutDestination`, `SettlePayoutInput`, `SettlePayoutResult`, `StuckPayoutSweep` | gone. `PayoutProvider` from `@openprim/billing/payouts` |
+  | the columns `stripe_transfer_id` and `stripe_payout_id` of `affiliate_payouts` | `provider_ref` of `affiliate_payout_transfers`. The old ones stay for old payouts |
+  
+  - **Stripe pays out to the partner's bank by the schedule of their account.** If your executor called `payouts.create`, and you set the accounts to manual payouts, set them back to daily.
+  - **New for your own providers:** `PayoutProvider` can have `findPayout(request)`, which looks up a payout whose answer was lost.
+- cb58200: Who does something is what your sign-in returns, `{ userId, capabilities }`, and comes right after the database. A permission with a name takes the place of `isAdmin`. Your own webhooks and timers pass `system`.
+  
+  ```ts
+  import { system, type Actor } from '@openprim/util/actor'
+  ```
+  
+  | Before | After |
+  |---|---|
+  | `{ userId, isAdmin: true }` | `{ userId, capabilities: ['orders.manage'] }`, or `system` where nobody is signed in |
+  | `{ userId }` | `{ userId, capabilities: [] }` |
+  | `{ vendorId }`, `{ userId, vendorId }` | `{ userId, capabilities, vendorId }`. `userId` is always there |
+  | `getOrderById(db, orderId, actor)` | `getOrderById(db, actor, orderId)` |
+  | `executeRefund(db, orderId, lines, refund, actor, options)` | `executeRefund(db, actor, orderId, lines, refund, options)` |
+  | `issueDownloadToken(db, grantId, requester, storage, options)` | `issueDownloadToken(db, requester, grantId, storage, options)` |
+  | `getCheckoutStatus(deps, orderId, buyer)` | `getCheckoutStatus(deps, buyer, orderId)` |
+  | `approveVendor(tx, vendorId, admin)`, `suspendVendor(tx, vendorId, admin)` | `approveVendor(tx, actor, vendorId)`, `suspendVendor(tx, actor, vendorId)` |
+  | `setVendorCommissionRate(tx, vendorId, admin, bps)` | `setVendorCommissionRate(tx, actor, vendorId, bps)` |
+  | `type Actor` from `@openprim/commerce-orders` (also `/contract`), `@openprim/commerce-orders-react` and `@openprim/commerce-fulfillment` | `type Actor` from `@openprim/util/actor`, and `type OrderActor` from `@openprim/commerce-orders`, which can have a `vendorId` |
+  | `type CheckoutUser` from `@openprim/commerce-checkout/paypal` and `/stripe`, `type AffiliateUser` from `@openprim/affiliate` | `type Actor` from `@openprim/util/actor`. `capabilities` is a list or a set |
+  | `type PurchaseActor` from `@openprim/commerce-checkout/purchase`, `type ProgramActor` from `@openprim/affiliate/programs` and `/welcome` | `type Actor` from `@openprim/util/actor` |
+  | `AdjustmentNotAllowedError`, `isAdjustmentNotAllowedError` from `@openprim/affiliate` | `PermissionDeniedError`, `isPermissionDeniedError` from `@openprim/util/actor` |
+  
+  **Give these permissions to the people who had `isAdmin`.** Nobody has one by default:
+  
+  | Permission | For |
+  |---|---|
+  | `orders.manage` | every order, refunds, parcels, and the purchases of a marketplace |
+  | `vendors.manage` | the sellers of a marketplace: their products, commission, terms, payouts and invoices |
+  | `affiliate.manage` | the balances of partners, and the partner programs of a marketplace |
+  
+  - `cancelReadyPurchase` takes `system`, so your timer doesn't need the ID of the buyer.
+  - `configureVendorTerms`, `reviewVendor`, `sendVendorPayout` and `reviewReferralWelcome` save who decided. They need a person with a UUID, and refuse `system`.
+  - What is saved stays the same, and a call that was made before the update can be repeated after it.
+- 6451e34: Purchases from several sellers, and the partner programs that belong to them, move to the marketplace packages. `@openprim/commerce-checkout` is for a shop with one seller, and needs four packages less.
+  
+  | Before | After |
+  |---|---|
+  | `@openprim/commerce-checkout/purchase` | `@openprim/commerce-marketplace/purchase` |
+  | `@openprim/commerce-checkout/paypal/purchase` | `@openprim/commerce-marketplace/paypal` |
+  | `@openprim/commerce-checkout-react/purchase` | `@openprim/commerce-marketplace-react/purchase` |
+  | `@openprim/commerce-inventory/commitments` | `@openprim/commerce-marketplace/commitments` |
+  | `@openprim/commerce-fulfillment/manual` | `@openprim/commerce-marketplace/manual` |
+  | `@openprim/affiliate/programs` | `@openprim/commerce-marketplace/programs` |
+  | `@openprim/affiliate/conversions` | `@openprim/commerce-marketplace/conversions` |
+  | `@openprim/affiliate/welcome` | `@openprim/commerce-marketplace/welcome` |
+  
+  - **The calls, the tables and what is saved stay the same.**
+  - **`@openprim/affiliate` stays the package for partners of a shop:** commissions, balances, fraud checks and payouts. `@openprim/affiliate-react` shows the programs, so it takes its types from the marketplace package now.
+  - **Do you run the fraud checks yourself for a program?** `ProgramEarnCtx` needs `evidence()` and `countBuyersWithIp(ipHash, windowHours)`. `@openprim/commerce-marketplace` passes both.
+  - **New:** `@openprim/affiliate` exports `evaluateReferralSignup`, and `@openprim/commerce-inventory/holds` has the steps that `consume` and `release` are made of, for packages that need rules of their own. `@openprim/commerce-fulfillment` exports `fulfillmentLineStepId`.
+  - **Is your shop the only seller?** Then `startCheckout`, `paypalCheckout` or `stripeCheckout` from `@openprim/commerce-checkout` do the job without vendors, partners and their settings.
+
+### Patch Changes
+
+- 9bed67d: One system for promotion codes: `checkPromo`, `redeemPromo` and `releasePromo`. They read the promotion, count its uses, and give a use back when the order fails. Everything comes from `@openprim/commerce-promotions`, and the path `/lifecycle` is gone.
+  
+  | Before | After |
+  |---|---|
+  | `getPromoByCode(db, code, vendorId)`, then `validatePromo(promo, context)` and `applyPromo(promo, cart)` | `checkPromo(db, { code, vendorId, userId, cart, isFirstPurchase, isMember })` returns `{ ok: true, promoId, discount }` or `{ ok: false, reason }` |
+  | nothing | `checkPromo(db, { …the same, checkoutId })` when the buyer comes back from a checkout that a new one replaces: its use of the code doesn't count |
+  | `recordRedemption(tx, promoId, userId)` | `redeemPromo(tx, { …the same, checkoutId })` returns `{ ok: true, promoId, redemptionId, discount }` or `{ ok: false, reason }` |
+  | nothing | `releasePromo(tx, checkoutId)` when an order fails: `if (await failOrder(tx, orderId, reason)) await releasePromo(tx, checkoutId)` |
+  | `PromoQuotaExhaustedError`, `isPromoQuotaExhaustedError` | `{ ok: false, reason: 'quota_exhausted' }` or `'per_user_cap_reached'` |
+  | `validatePromo(promo, { now, userId, cartSubtotal, cartCurrency, lines, globalUses, userRedemptionCount, … })` | `validatePromo(promo, cart, { userId, uses, usesByBuyer, isFirstPurchase, isMember, isAllowlisted, now })`, for promotions that are not in our tables |
+  | type `PromoContext` | types `PromoBuyer` and `PromoUsage` |
+  | `Promo.uses` | `getPromotion(…)` returns `uses` next to `promotion` |
+  | `createPromotion`, `replacePromotion`, `setPromotionActive`, `sealPromotionPolicy`, `getPromotion`, `listPromotions` from `@openprim/commerce-promotions/lifecycle` | the same calls from `@openprim/commerce-promotions` |
+  | `promoRecipient`, `promoReservation`, `promoReservationLine` from `/lifecycle` | the same tables from `@openprim/commerce-promotions` |
+  | `reservePromotion(tx, reader, { checkoutId, userId, vendorId, code, holdSeconds })` | `redeemPromo(tx, { checkoutId, userId, vendorId, code, cart, isFirstPurchase, isMember })`, without a reader and without an end |
+  | `commitPromotion(tx, reader, target)` | gone. The use counts from `redeemPromo` on |
+  | `reconcilePromotion(tx, reader, target)`, `releasePromotion(tx, reader, target)` | `releasePromo(tx, checkoutId)` when the order failed, and nothing when it is paid |
+  | `getPromotionReservation` | `redeemPromo` with the same `checkoutId` and cart returns the first answer |
+  | `listExpiredPromotionReservations` | gone. Give the code back where your order fails |
+  | `promotionLifecycleSchema`, `pushPromotionLifecycleSchema(db)` | `promotionsSchema`, `pushSchema(db)` |
+  | `PromotionLifecycleError`, `isPromotionLifecycleError`, `error.httpStatus` | `PromotionError`, `isPromotionError`, `error.publicError.status` |
+  | codes `PROMOTION_REJECTED` with `error.reason`, and `PROMOTION_EXPIRED` | `{ ok: false, reason }` |
+  | code `PROMOTION_INVALID_STATE` | gone |
+  | `listPromotions` with an old `nextCursor` | the cursor is a text of another form. Start at the first page |
+  | types `PromotionCheckoutReader`, `PromotionCheckoutState`, `PromotionCheckoutFacts`, `PromotionCheckoutIdentity`, `PromotionReservation`, `PromotionReservationTarget`, `PromotionReservationState`, `PromotionReservationCursor`, `ReservePromotionInput`, `ListExpiredPromotionReservationsInput`, `ExpiredPromotionReservationsPage`, `PromotionLifecycleSchema` | gone |
+  | types `PromotionCursor`, `PromotionPage`, `ListPromotionsInput` | gone. The cursor is a text, and `listPromotions` returns `{ items, nextCursor }` |
+  | types `PromotionRejectionReason`, `PromotionLifecycleErrorCode` | `PromoRejectReason`, `PromotionErrorCode` |
+  | types `PromotionOwner`, `PromotionTarget`, `PromotionDefinition`, `CreatePromotionInput`, `ReplacePromotionInput`, `ManagedPromotion` from `/lifecycle` | the same types from `@openprim/commerce-promotions` |
+  
+  - **What is saved stays,** with its counters. Run `pushSchema` or your migrations: `promo_recipient`, `promo_reservation` and `promo_reservation_line` are now made for everybody, and `promo_reservation` has one check less for the code and one less for who pays.
+  - **A promotion with `allowlistOnly` reads its buyers from `promo_recipient`.** If your app kept that list itself, save it there before you update.
+  - **`recordRedemption` throws no more for a use that is too late: look at `ok`.** Do it in the transaction that saves the order.
+  - **Did you use `/lifecycle`?** Uses that waited for their payment keep counting. Call `releasePromo(tx, checkoutId)` for each one with the state `reserved` or `committed` whose order has failed.
+  - **A promotion ends at `endsAt`,** not a moment after it.
+  - **A buyer uses one promotion with `firstPurchaseOnly`, once,** also when it has no `perUserCap` and nobody has paid the order yet. The next `redeemPromo` with this code or another one for a first purchase gives `not_first_purchase`, until `releasePromo` gives the use back.
+  - **Purchases of `@openprim/commerce-marketplace`:** a code that doesn't fit is a `PurchaseError` with `PURCHASE_UNAVAILABLE`, the field
+    `promotion` and the reason as its message. Before, it was a `PromotionLifecycleError`. **A purchase that nobody pays keeps its code until
+    you cancel it,** so run the timer that the README describes.
+- 8d5772a: `db.execute(…)` gives a plain list of rows with every client of this package, in a transaction and outside of one. Before, it was a list in a transaction and with postgres-js, and an object with `rows` everywhere else.
+  
+  | Before | After |
+  | --- | --- |
+  | `const { rows } = await db.execute(query)` | `const rows = await db.execute(query)` |
+  | `(await db.execute(query)).rows[0]` | `(await db.execute(query))[0]` |
+  | `Array.isArray(result) ? result : result.rows` | `result`. A helper like this still runs until you delete it, but TypeScript no longer knows `result.rows` |
+  | `(await db.execute(query)).rowCount`, also `rowsAffected`, `affectedRows` or `count` | `(await db.execute(query)).length`, with `RETURNING id` at the end of the query |
+  | `await db.batch([db.execute(query)])` of the Neon client gives an object with `rows` for it | gives the rows |
+  | `(await fromDrizzle(db).execute(query)).rows` | `await fromDrizzle(db).execute(query)` |
+  | `(await withTransactionIdentity(db).execute(query)).rows` | `await withTransactionIdentity(db).execute(query)`. It changes the client that you give it |
+  | `{ execute(query): PromiseLike<unknown> }` as the `db` of `createFirstAdmin` | `Executes` from `@openprim/db`. Every client of `@openprim/db` fits it |
+  
+  TypeScript shows the code that has to change, except where a cast hides it. So also search for `as { rows` and `as any` beside `execute`.
+  
+  - **Update all `@openprim` packages together with this one,** because they now count on it.
+  - **Give the packages a client of `@openprim/db`, or your own through `fromDrizzle(db)`.** A plain Drizzle client no longer fits, because its `execute` gives what its driver gives.
+  - Your own Drizzle client stays as it is.
+  - New types: `Executes` for a function that only runs SQL, `PgliteClient` for what `pglite` gives, and `PostgresJsClient` for what `postgresJs` gives. So you can export a function that returns one of these clients.
+  - A query of Drizzle, such as `db.update(…)` without `returning()`, still gives what the driver gives.
+  - `db.$client.query(…)` belongs to the driver and still gives `rows`.
+- 8c5ba5a: The npm page of each package now says what it is for in the words that people search for, and its README starts with that.
+- Updated dependencies [2cbe0b6]
+- Updated dependencies [fa8c2af]
+- Updated dependencies [8695031]
+- Updated dependencies [d306041]
+- Updated dependencies [516809f]
+- Updated dependencies [0ceb76b]
+- Updated dependencies [6728ee3]
+- Updated dependencies [48fe670]
+- Updated dependencies [85297d9]
+- Updated dependencies [9c83f9d]
+- Updated dependencies [30b9117]
+- Updated dependencies [0ba6d58]
+- Updated dependencies [20fa67f]
+- Updated dependencies [3286b35]
+- Updated dependencies [7e1abe8]
+- Updated dependencies [a738d00]
+- Updated dependencies [c1b2ec1]
+- Updated dependencies [d46a863]
+- Updated dependencies [6728ee3]
+- Updated dependencies [ec20322]
+- Updated dependencies [ed8b69f]
+- Updated dependencies [6ec604a]
+- Updated dependencies [064afb1]
+- Updated dependencies [e09e69c]
+- Updated dependencies [8d5772a]
+- Updated dependencies [3d6782b]
+- Updated dependencies [05b6517]
+- Updated dependencies [7d1405f]
+- Updated dependencies [468f53e]
+- Updated dependencies [8141f96]
+- Updated dependencies [5036e4d]
+- Updated dependencies [382e670]
+- Updated dependencies [8c5ba5a]
+  - @openprim/util@0.6.0
+  - @openprim/db@0.5.0
+  - @openprim/billing@0.6.0
+  - @openprim/ledger@0.3.0
+
 ## 0.3.0
 
 ### Minor Changes

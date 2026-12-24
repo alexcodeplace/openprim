@@ -1,5 +1,87 @@
 # @openprim/commerce-checkout-react
 
+## 0.3.0
+
+### Minor Changes
+
+- f8b2c99: The ready-made checkouts take promo codes and shipping. Your server works both out, and the page of the cart can ask for the same sums without making an order.
+  
+  **Before you deploy, run `pushSchema(db)` of `@openprim/commerce-checkout` or your Drizzle migration.** `checkout_request` has a new column, `promo_code`, and without it no checkout starts. It is empty for the orders that you have.
+  
+  ```ts
+  const checkout = stripeCheckout({ db, payments, deliver, shipping: async (tx, { delivery }) => (delivery.service === 'post' ? 490n : null) })
+  
+  const quote = await checkout.quote({ cart, buyerRef, currency, buyerCountry, promoCode, delivery: { service: 'post' } })
+  await checkout.start({ cart, buyerRef, currency, buyerCountry, promoCode, delivery: { service: 'post' }, total: quote.total, idempotencyKey })
+  ```
+  
+  - **New in the input** of `startCheckout`, `stripeCheckout` and `paypalCheckout`: `promoCode`, `delivery`, `isMember` and `total`. All of them are optional, and a request without them works as before.
+  - **New in the settings:** `shipping`. Without it, shipping costs nothing, as before.
+  - **`TOTAL_CHANGED`** says the new total in `error.total`.
+  - **New calls:** `quoteCheckout(deps, input)`, and `quote(input)` of the checkouts for Stripe and PayPal.
+  - **The same `idempotencyKey` with another `total`** is a `CheckoutRequestConflictError` while its order waits for the money. Take a new key. In React, throw `OrderIdempotencyConflictError` for the code `CHECKOUT_REQUEST_CONFLICT` in your client, and the next `submit` does that.
+  - **A code is used up together with the order,** and comes back when the order fails or when its cart gets a new one. You don't call `releasePromo` for it.
+  - **A total of 0 needs no payment.** The order is paid and delivered at once, and `start` returns no `clientSecret`. Before, the provider refused it.
+  - **In React,** `submit` takes `promoCode`, `delivery` and `total`. When the total is another one by now, `useCheckout` has the new phase `total_changed` and the new `total`, so the page can show it and ask again. For that, throw `new CheckoutWireError(message, { total })` in your client. Without a `total`, everything is as before.
+  
+  | Before | After |
+  | --- | --- |
+  | `validateCheckout({ cart, catalog, currency, priceMode, vatRate })` returns `{ ok: true, lines }` with prices | `validateCheckout({ cart, catalog, currency })` returns `{ ok: true }`. `quoteCheckout(deps, input)` has the sums |
+  | `CheckoutPhase` of `@openprim/commerce-checkout-react` has eleven values | also `total_changed` |
+  | type `PricedLine` from `@openprim/commerce-checkout` | gone |
+  | `CheckoutValidationReason` has seven reasons | also `PROMO_REJECTED`, `DELIVERY_REQUIRED` and `TOTAL_CHANGED` |
+  | lines of an order from the checkout have `null` in `paidMinor` and `taxMinor` | what the buyer paid for the line, and the tax in it. So a refund of a line can't be more than that |
+  | a percentage of 5.250 KWD is 0.525 KWD, which Stripe refuses | 0.530 KWD. Percentages are rounded to 10 of the smallest unit in BHD, JOD, KWD, OMR and TND, and to 100 in HUF and TWD |
+- 527a73d: The checkout reads from the cart whether its prices include tax.
+  
+  | Before | After |
+  | --- | --- |
+  | `startCheckout(deps, { cart, priceMode, buyerRef, currency, buyerCountry, idempotencyKey })` | the same without `priceMode`, also in `paypalCheckout(…).start` and `stripeCheckout(…).start` |
+  | `cartId` in the same input, which was never read | removed. Load the cart on your server and pass it as `cart` |
+  | `submit({ cartId, priceMode, currency, buyerCountry })` of `useCheckout` | `submit({ cartId, currency, buyerCountry })` |
+  | `CheckoutStartInput.priceMode` in `client.start(input)` | removed. The route on your server doesn't need it |
+  
+  A cart with prices of both kinds is refused with `INVALID_INPUT`, as before. A missing `cart` is `INVALID_INPUT` too, and no longer `EMPTY_CART`. A checkout that was started before the update can be repeated with the same `idempotencyKey` and finds its order.
+- 6451e34: Purchases from several sellers, and the partner programs that belong to them, move to the marketplace packages. `@openprim/commerce-checkout` is for a shop with one seller, and needs four packages less.
+  
+  | Before | After |
+  |---|---|
+  | `@openprim/commerce-checkout/purchase` | `@openprim/commerce-marketplace/purchase` |
+  | `@openprim/commerce-checkout/paypal/purchase` | `@openprim/commerce-marketplace/paypal` |
+  | `@openprim/commerce-checkout-react/purchase` | `@openprim/commerce-marketplace-react/purchase` |
+  | `@openprim/commerce-inventory/commitments` | `@openprim/commerce-marketplace/commitments` |
+  | `@openprim/commerce-fulfillment/manual` | `@openprim/commerce-marketplace/manual` |
+  | `@openprim/affiliate/programs` | `@openprim/commerce-marketplace/programs` |
+  | `@openprim/affiliate/conversions` | `@openprim/commerce-marketplace/conversions` |
+  | `@openprim/affiliate/welcome` | `@openprim/commerce-marketplace/welcome` |
+  
+  - **The calls, the tables and what is saved stay the same.**
+  - **`@openprim/affiliate` stays the package for partners of a shop:** commissions, balances, fraud checks and payouts. `@openprim/affiliate-react` shows the programs, so it takes its types from the marketplace package now.
+  - **Do you run the fraud checks yourself for a program?** `ProgramEarnCtx` needs `evidence()` and `countBuyersWithIp(ipHash, windowHours)`. `@openprim/commerce-marketplace` passes both.
+  - **New:** `@openprim/affiliate` exports `evaluateReferralSignup`, and `@openprim/commerce-inventory/holds` has the steps that `consume` and `release` are made of, for packages that need rules of their own. `@openprim/commerce-fulfillment` exports `fulfillmentLineStepId`.
+  - **Is your shop the only seller?** Then `startCheckout`, `paypalCheckout` or `stripeCheckout` from `@openprim/commerce-checkout` do the job without vendors, partners and their settings.
+
+### Patch Changes
+
+- Updated dependencies [6728ee3]
+- Updated dependencies [f8b2c99]
+- Updated dependencies [527a73d]
+- Updated dependencies [4d1fbec]
+- Updated dependencies
+- Updated dependencies [9c83f9d]
+- Updated dependencies [c6587c9]
+- Updated dependencies [cb58200]
+- Updated dependencies [c19650e]
+- Updated dependencies [6451e34]
+- Updated dependencies [6728ee3]
+- Updated dependencies [b3a30c8]
+- Updated dependencies [ad80ac7]
+- Updated dependencies [468f53e]
+- Updated dependencies [8c5ba5a]
+  - @openprim/commerce-checkout@0.4.0
+  - @openprim/commerce-orders-react@0.3.0
+  - @openprim/billing-react@0.2.1
+
 ## 0.2.0
 
 ### Minor Changes
