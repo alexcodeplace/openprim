@@ -4,6 +4,27 @@ Products, variants, categories and prices in any currency for an ecommerce app i
 
 More on the package page: [openprim.net/packages/commerce-catalog](https://openprim.net/packages/commerce-catalog)
 
+```sh
+npm install @openprim/commerce-catalog @openprim/db drizzle-orm
+```
+
+```ts
+import { listProducts, pushSchema, upsertProduct } from '@openprim/commerce-catalog'
+import { replaceProductVariants } from '@openprim/commerce-catalog/variants'
+
+await pushSchema(db) // makes the tables, once. Or use your Drizzle migrations.
+
+const mug = await upsertProduct(db, { kind: 'physical', slug: 'blue-mug', title: 'Blue mug', status: 'active' })
+await db.transaction((tx) => replaceProductVariants(tx, {
+  productId: mug.id,
+  variants: [{ sku: 'blue-mug', status: 'active', attributes: {}, prices: [{ currency: 'EUR', amount: 1500n, priceMode: 'inclusive' }] }],
+}))
+
+const { items } = await listProducts(db, { audience: 'public' })
+```
+
+`db` is a client of `@openprim/db`. Amounts are in the smallest unit: `1500n` is 15.00 EUR.
+
 ## Lists
 
 ```ts

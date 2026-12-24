@@ -1,13 +1,12 @@
-import { assertCan, type Actor } from '@openprim/util/actor'
+import { assertCan, can, type Actor } from '@openprim/util/actor'
 import {
   createReusableBlockResolver, DEFAULT_BLOCK_POLICY, EMPTY_BLOCK_DOCUMENT_VERSION, getBlockDocument, resolveFieldBlocks, setBlockDocument, validateBlockDocument,
   type BlockDocument, type BlockPolicy, type CodeFieldBlock, type CurrentBlockDocument, type InlineBlockNode,
 } from './blocks.js'
 import { FieldsLifecycleError, fieldsRequestHash } from './definition-lifecycle.js'
-import { resolveFieldDefinitionVersion } from './definitions.js'
 import type { RecordRef } from './model.js'
 import type { FieldsDb } from './one-write.js'
-import { emptyRequired, inlineBlocks, withoutEmpty } from './read-only.js'
+import { asOfToday, emptyRequired, groupsOf, inlineBlocks, withoutEmpty } from './read-only.js'
 import type { FieldsRecordOptions } from './record-change.js'
 import type { SetValuesOptions } from './record-values.js'
 
@@ -43,7 +42,8 @@ export interface SaveBlocksOptions extends RecordSettings {
  * `version` is what `getBlockDocument` gave, or `EMPTY_BLOCK_DOCUMENT_VERSION`, and `parentRevisionId` your own version of the record.
  *
  * A required field needs something in it, as in `setValues`. That counts for blocks that are new or changed, so a stored one that nobody
- * touched can stay as it is. A read-only field changes only with the right `fields.editReadOnly`.
+ * touched can stay as it is. A read-only field changes only with the right `fields.editReadOnly`. When it was empty already,
+ * somebody without that right is not asked for it.
  */
 export async function saveBlocks(
   db: FieldsDb, actor: Actor, input: { ref: RecordRef; document: BlockDocument; version: string; parentRevisionId: string; operationId?: string },
@@ -55,19 +55,22 @@ export async function saveBlocks(
   const document = await validateBlockDocument(input.document, registry, createReusableBlockResolver(db), { ...options, actor }, blockPolicy)
   const stored = await getBlockDocument(db, actor, { ref }, options)
   // With another version, `setBlockDocument` says that somebody else saved, or that this was saved already.
-  if ((stored?.version ?? EMPTY_BLOCK_DOCUMENT_VERSION) === version) await assertFilled(db, document, stored?.document, options)
+  if ((stored?.version ?? EMPTY_BLOCK_DOCUMENT_VERSION) === version) await assertFilled(db, actor, document, stored?.document, options)
   return setBlockDocument(db, actor, { ref, document, registry, expectedVersion: version, operationId, parentRevisionId }, options)
 }
 
-async function assertFilled(db: FieldsDb, next: BlockDocument, stored: BlockDocument | undefined, { cloneResolver }: FieldsRecordOptions): Promise<void> {
+async function assertFilled(db: FieldsDb, actor: Actor, next: BlockDocument, stored: BlockDocument | undefined, { cloneResolver }: FieldsRecordOptions): Promise<void> {
   const own = ({ children: _children, ...block }: InlineBlockNode) => fieldsRequestHash(JSON.parse(JSON.stringify(block)))
   const before = new Map(inlineBlocks(stored?.roots ?? []).map(({ block }) => [block.id, block]))
-  for (const { block, at } of inlineBlocks(next.roots)) {
+  const blocks = inlineBlocks(next.roots), { today, fieldsOf } = await groupsOf(db, blocks), mayFillAll = can(actor, 'fields.editReadOnly')
+  for (const { block, at } of blocks) {
     const same = before.get(block.id)
     if (same && await own(same) === await own(block)) continue
     for (const { groupKey, definitionRevision, values } of block.fieldGroups) {
-      const { definition } = await resolveFieldDefinitionVersion(db, groupKey, definitionRevision)
-      const empty = emptyRequired(definition.fields, withoutEmpty(definition.fields, values, cloneResolver))
+      const fields = asOfToday(await fieldsOf(groupKey, definitionRevision), today(groupKey), false)
+      const was = same?.type === block.type ? same.fieldGroups.find((group) => group.groupKey === groupKey) : undefined
+      const had = was ? withoutEmpty(await fieldsOf(groupKey, was.definitionRevision), was.values, cloneResolver) : null
+      const empty = emptyRequired(fields, had, values, mayFillAll, cloneResolver)
       if (empty !== undefined) throw new FieldsLifecycleError('validation', `the field ${empty} of the block ${block.type} is required`, `${at}.fieldGroups.${groupKey}.${empty}`)
     }
   }

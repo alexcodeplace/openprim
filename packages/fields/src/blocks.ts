@@ -34,10 +34,12 @@ import {
   type FieldsDestructiveEvent,
 } from './definition-lifecycle.js'
 import { toEntity, type EntityRef, type RecordRef } from './model.js'
+import { D1_ROW_BYTES, D1_STATEMENTS } from './d1-size.js'
+import { nextRevision } from './next-revision.js'
 import type { FieldsDb } from './one-write.js'
-import { assertReadOnlyBlocks } from './read-only.js'
+import { asOfToday, assertReadOnlyBlocks, currentGroups } from './read-only.js'
 import { changeRecord, type FieldsRecordOptions } from './record-change.js'
-import { parseFieldDefinitionVersion, type FieldBlockDefinitionSnapshot, type FieldDefinitionVersion, type FieldStorageValue, type FieldsTransaction } from './schema.js'
+import { parseFieldDefinitionVersion, type FieldBlockDefinitionSnapshot, type FieldDefinitionVersion, type FieldGroup, type FieldStorageValue, type FieldsTransaction } from './schema.js'
 import { contextOf, createFieldTypeRegistry, type AuthorizedFieldsContext, type FieldsCallOptions, type FieldsContext } from './types.js'
 import { validateFieldValue, type FieldValueMap } from './values.js'
 import type { FieldsReader, FieldsValueVersion } from './options.js'
@@ -393,9 +395,9 @@ async function assertGroupDependencies(db: FieldsReader, definition: FieldBlockD
 }
 function definitionRef(blockKey: string): EntityRef { return Object.freeze({ entityType: 'fields-block-definition', entityId: blockKey }) }
 
-function insertBlockDefinition(definition: FieldBlockDefinition, canonicalHash: string, now: string) {
+function insertBlockDefinition(definition: FieldBlockDefinition, revision: number, canonicalHash: string, now: string) {
   return sql`INSERT INTO field_block_definitions (key, origin, version, active, current_revision, canonical_hash, definition, created_at, updated_at)
-    VALUES (${definition.key}, 'db', 1, true, 1, ${canonicalHash}, ${JSON.stringify(definition)}, ${now}, ${now})`
+    VALUES (${definition.key}, 'db', 1, true, ${revision}, ${canonicalHash}, ${JSON.stringify(definition)}, ${now}, ${now})`
 }
 
 function insertBlockVersion(definition: FieldBlockDefinition, revision: number, canonicalHash: string, now: string) {
@@ -420,12 +422,13 @@ export async function createFieldBlock(tx: FieldsTransaction, definition: FieldB
   }
   const currentRows = await readCurrentRows(tx)
   if (currentRows.some((row) => row.key === normalized.key)) throw new FieldsLifecycleError('validation', 'block key already exists', normalized.key)
-  const candidateRow: CurrentBlockRow = { key: normalized.key, origin: 'db', version: 1, active: true, currentRevision: 1, canonicalHash, definition: normalized, shadowedDbVersion: null }
+  const revision = await nextRevision(tx, 'block', normalized.key)
+  const candidateRow: CurrentBlockRow = { key: normalized.key, origin: 'db', version: 1, active: true, currentRevision: revision, canonicalHash, definition: normalized, shadowedDbVersion: null }
   const merged = mergeCurrent([...currentRows, candidateRow], input.codeBlocks ?? [])
   validateDefinitionGraph(merged.blocks)
   const now = new Date().toISOString()
-  await tx.execute(insertBlockDefinition(normalized, canonicalHash, now))
-  await tx.execute(insertBlockVersion(normalized, 1, canonicalHash, now))
+  await tx.execute(insertBlockDefinition(normalized, revision, canonicalHash, now))
+  await tx.execute(insertBlockVersion(normalized, revision, canonicalHash, now))
   if (normalized.template) {
     const registry = await resolveFieldBlocks(tx, { codeBlocks: input.codeBlocks })
     await validateDefinitionTemplate(normalized, registry, context)
@@ -591,7 +594,7 @@ interface D1BlockDefinitionCommand {
 async function blockAuthorityD1(db: D1BlockDb, blockKey: string, input: Pick<D1FieldBlockCreateInput, 'prepareAuthority'>,
   evidence: D1FieldBlockDefinitionAuthority): Promise<readonly D1BatchItem[]> {
   const items = await input.prepareAuthority?.(Object.freeze({ prepare: db.prepare.bind(db) }), blockKey, Object.freeze(evidence))
-  if (!Array.isArray(items) || items.length < 1 || items.length > 42) {
+  if (!Array.isArray(items) || items.length < 1 || items.length > D1_STATEMENTS - 8) {
     throw new FieldsLifecycleError('capability-unavailable', 'D1 block definitions require bounded prepared authority')
   }
   return Object.freeze([...items])
@@ -675,7 +678,8 @@ export async function prepareCreateFieldBlockD1(db: D1BlockDb, definition: Field
 
   const registry = await readBlockRegistryEvidenceD1(db)
   if (registry.rows.some(row => row.key === blockKey)) throw new FieldsLifecycleError('validation', 'block key already exists', blockKey)
-  const candidate: CurrentBlockRow = { key: blockKey, origin: 'db', version: 1, active: 1, currentRevision: 1,
+  const revision = await nextRevision(db, 'block', blockKey)
+  const candidate: CurrentBlockRow = { key: blockKey, origin: 'db', version: 1, active: 1, currentRevision: revision,
     canonicalHash, definition: JSON.stringify(normalized), shadowedDbVersion: null, hostSessionId: null }
   const dependencies = await blockCandidateEvidenceD1(db, registry.rows, candidate, context, code)
   const guard = prepareBlockEvidenceD1(db, sql`${registry.matches} AND ${noBlockDefinitionReceipt(operationId)}
@@ -683,11 +687,11 @@ export async function prepareCreateFieldBlockD1(db: D1BlockDb, definition: Field
   const evidence = dependencies.map(({ matches }) => prepareBlockEvidenceD1(db, matches))
   const now = new Date().toISOString()
   const result = resolvedCurrent(candidate)
-  const write = db.prepare(insertBlockDefinition(normalized, canonicalHash, now))
-  const immutable = db.prepare(insertBlockVersion(normalized, 1, canonicalHash, now))
-  const record = blockDefinitionReceiptWriteD1(db, command, result, 1, canonicalHash)
+  const write = db.prepare(insertBlockDefinition(normalized, revision, canonicalHash, now))
+  const immutable = db.prepare(insertBlockVersion(normalized, revision, canonicalHash, now))
+  const record = blockDefinitionReceiptWriteD1(db, command, result, revision, canonicalHash)
   const items = Object.freeze([guard, ...evidence, ...authority, write, immutable, record] as const)
-  if (items.length > 900) throw new FieldsLifecycleError('too-large', 'block creation exceeds D1 batch capacity')
+  if (items.length > D1_STATEMENTS) throw new FieldsLifecycleError('too-large', 'block creation exceeds D1 batch capacity')
   return Object.freeze({ items, result })
 }
 
@@ -715,6 +719,7 @@ function hasPassword(fields: readonly import('./schema.js').AnyFieldDefinition[]
   }
   return false
 }
+const LACKS_FIELD = 'required block field is missing'
 async function validateBlockFieldMap(fields: readonly import('./schema.js').AnyFieldDefinition[], input: unknown, context: FieldsContext, field: string, mode: 'block' | 'stored-values' = 'block'): Promise<FieldValueMap> {
   const source = plainRecord(input, field), definitions = new Map(fields.map((definition) => [definition.key, definition])), output: Record<string, unknown> = {}
   for (const name of Object.keys(source)) if (!definitions.has(name)) throw new FieldsLifecycleError('validation', 'block value names an unknown field', `${field}.${name}`)
@@ -734,7 +739,8 @@ async function validateBlockFieldMap(fields: readonly import('./schema.js').AnyF
   for (const definition of fields) {
     if (definition.type === 'message' || definition.type === 'accordion' || definition.type === 'tab') continue
     const present = Object.prototype.hasOwnProperty.call(source, definition.key)
-    if (!present) { if (definition.required) throw new FieldsLifecycleError('validation', 'required block field is missing', `${field}.${definition.key}`); continue }
+    // A read-only field can be empty in a block that came back from an older version. `saveBlocks` asks for it in the others.
+    if (!present) { if (definition.required && !definition.readOnly) throw new FieldsLifecycleError('validation', LACKS_FIELD, `${field}.${definition.key}`); continue }
     const value = source[definition.key]
     if (definition.type === 'password') {
       const password = plainRecord(value, `${field}.${definition.key}`)
@@ -781,7 +787,7 @@ async function validateBlockFieldMap(fields: readonly import('./schema.js').AnyF
       output[definition.key] = await validateBlockFieldMap(context.cloneResolver.resolve(definition), value, context, `${field}.${definition.key}`, mode)
       continue
     }
-    output[definition.key] = mode === 'stored-values' && value === null && !definition.required
+    output[definition.key] = mode === 'stored-values' && value === null && (!definition.required || definition.readOnly)
       ? null
       : await validateFieldValue(definition, value, registry, valueContext)
   }
@@ -870,7 +876,12 @@ export async function validateBlockDocument(document: BlockDocument, registry: R
       if (hasPassword(groupVersion.definition.fields)) {
         // Passwords are accepted only as redacted read markers by validateBlockFieldMap; raw writes are impossible here.
       }
-      const values = await validateBlockFieldMap(groupVersion.definition.fields, groupValue.values, context, `${field}.fieldGroups.${groupValue.groupKey}`)
+      const { fields } = groupVersion.definition, check = (these: typeof fields) => validateBlockFieldMap(these, groupValue.values, context, `${field}.fieldGroups.${groupValue.groupKey}`)
+      const values = await check(fields).catch(async (error: unknown) => {
+        if (!(error instanceof FieldsLifecycleError) || error.detail !== LACKS_FIELD) throw error
+        // The field may be read-only since this version.
+        return check(asOfToday(fields, await registryFieldsOfToday.get(registry)?.(groupValue.groupKey), false))
+      })
       fieldGroups.push(Object.freeze({ groupKey: groupValue.groupKey, definitionRevision: groupValue.definitionRevision, values }))
     }
     const allowedAttributes = allowedAttributeKeys(version.definition)
@@ -890,6 +901,7 @@ export async function validateBlockDocument(document: BlockDocument, registry: R
 
 type BlockRegistryFieldResolver = (groupKey: string, revision: number) => Promise<FieldDefinitionVersion>
 const registryFieldResolvers = new WeakMap<ResolvedFieldBlockRegistry, BlockRegistryFieldResolver>()
+const registryFieldsOfToday = new WeakMap<ResolvedFieldBlockRegistry, (groupKey: string) => Promise<FieldGroup['fields'] | undefined>>()
 function registryFieldResolver(registry: ResolvedFieldBlockRegistry): BlockRegistryFieldResolver {
   const resolve = registryFieldResolvers.get(registry)
   if (!resolve) throw new FieldsLifecycleError('capability-unavailable', 'block registry has no immutable field-definition reader')
@@ -897,6 +909,7 @@ function registryFieldResolver(registry: ResolvedFieldBlockRegistry): BlockRegis
 }
 function attachRegistryReader(registry: ResolvedFieldBlockRegistry, reader: FieldsReader): ResolvedFieldBlockRegistry {
   registryFieldResolvers.set(registry, (groupKey, revision) => resolveFieldDefinitionVersion(reader, groupKey, revision))
+  registryFieldsOfToday.set(registry, async (groupKey) => (await currentGroups(reader, [groupKey])).get(groupKey)?.definition.fields)
   return registry
 }
 
@@ -915,6 +928,10 @@ export function withImportedVersions(stored: ResolvedFieldBlockRegistry, blocks:
   const block = versionsFirst<FieldBlockDefinitionVersion | null>(blocks.map((version) => [`${version.blockKey}@${version.revision}`, version]), (key, revision) => stored.definitions.resolve(key, revision))
   const registry: ResolvedFieldBlockRegistry = Object.freeze({ ...stored, definitions: Object.freeze({ resolve: block }) })
   registryFieldResolvers.set(registry, versionsFirst(groups.map((version) => [`${version.groupKey}@${version.revision}`, version]), registryFieldResolver(stored)))
+  registryFieldsOfToday.set(registry, async (groupKey) => {
+    const newest = groups.filter((version) => version.groupKey === groupKey).sort((a, b) => b.revision - a.revision)[0]
+    return newest?.definition.fields ?? registryFieldsOfToday.get(stored)?.(groupKey)
+  })
   return registry
 }
 
@@ -1014,9 +1031,9 @@ function writeBlockDocument(row: DocumentRow) {
       updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`
 }
 
-/** D1 takes 1 MB for one value here. PostgreSQL has no such limit. */
+/** A document is one row, which D1 limits. PostgreSQL has no such limit. */
 function d1Value(value: string): string {
-  if (new TextEncoder().encode(value).byteLength > 1_000_000) {
+  if (new TextEncoder().encode(value).byteLength > D1_ROW_BYTES) {
     throw new FieldsLifecycleError('too-large', 'block document exceeds the D1 bound-value limit', 'd1BoundValueBytes')
   }
   return value
@@ -1027,7 +1044,7 @@ function documentStillIs(ref: EntityRef, current: DocumentRow | null) {
   const identity = sql`entity_type = ${ref.entityType} AND entity_id = ${ref.entityId}`
   return current
     ? sql`EXISTS (SELECT 1 FROM field_block_documents WHERE ${identity} AND version = ${Number(current.version)}
-        AND document = ${d1Value(String(current.document))} AND definition_versions = ${d1Value(String(current.definitionVersions))}
+        AND document = ${String(current.document)} AND definition_versions = ${String(current.definitionVersions)}
         AND parent_revision_id = ${current.parentRevisionId} AND updated_by = ${current.updatedBy} AND updated_at = ${current.updatedAt})`
     : sql`NOT EXISTS (SELECT 1 FROM field_block_documents WHERE ${identity})`
 }
@@ -1289,7 +1306,7 @@ async function authorizeBlockPurgeTargets(context: FieldsContext, corpus: BlockC
 }
 
 async function blockBackupPayload(db: FieldsReader, row: CurrentBlockRow, corpus: BlockCorpus,
-  versions: readonly Record<string, unknown>[], context: FieldsContext): Promise<FieldsBackupPayload> {
+  versions: readonly Record<string, unknown>[], context: FieldsContext, codeBlocks: readonly CodeFieldBlock[] | undefined): Promise<FieldsBackupPayload> {
   const blockKey = row.key
   const current = resolvedCurrent(row)
   const definition = parseDefinition(row.definition)
@@ -1309,7 +1326,7 @@ async function blockBackupPayload(db: FieldsReader, row: CurrentBlockRow, corpus
     else documents.push({ ...data, section: entry.section, identity: entry.identity, entityType: entry.entityType })
   }
   const { projectBlockBackupData } = await import('./export.js')
-  const data = await projectBlockBackupData(db, history, documents, context)
+  const data = await projectBlockBackupData(db, history, documents, context, codeBlocks)
   return Object.freeze({ version: 1, blockDefinitions: [{ key: blockKey, definition, active: current.active,
     native: { version: current.version, currentRevision, revisions } }], ...data })
 }
@@ -1341,7 +1358,7 @@ async function parseNativeBlockBackup(value: unknown, blockKey: string): Promise
 }
 
 /** Export complete Block recovery data within the adopter's PostgreSQL snapshot. */
-export async function exportFieldBlockBackup(db: FieldsReader, requestedKey: string, context: FieldsContext): Promise<FieldsBackupPayload> {
+export async function exportFieldBlockBackup(db: FieldsReader, requestedKey: string, context: FieldsContext, sources: { readonly codeBlocks?: readonly CodeFieldBlock[] } = {}): Promise<FieldsBackupPayload> {
   const blockKey = key(requestedKey, 'blockKey')
   await assertFieldsAuthorized(context, 'manageDefinitions', definitionRef(blockKey))
   const current = await readCurrentBlock(db, blockKey)
@@ -1350,11 +1367,11 @@ export async function exportFieldBlockBackup(db: FieldsReader, requestedKey: str
   await assertDefinitionMigration(context, corpus.entityTypes.length ? corpus.entityTypes : ['fields-definition'])
   const versions = await executeRows<Record<string, unknown>>(db, sql`SELECT revision, canonical_hash AS "canonicalHash", definition,
     origin, created_at AS "createdAt" FROM field_block_definition_versions WHERE block_key = ${blockKey} ORDER BY revision`)
-  return blockBackupPayload(db, current.row, corpus, versions, context)
+  return blockBackupPayload(db, current.row, corpus, versions, context, sources.codeBlocks)
 }
 
 /** Export complete Block recovery data for a host-verified native D1 snapshot. */
-export async function exportFieldBlockBackupD1(db: D1BlockReader, requestedKey: string, context: FieldsContext): Promise<FieldsBackupPayload> {
+export async function exportFieldBlockBackupD1(db: D1BlockReader, requestedKey: string, context: FieldsContext, sources: { readonly codeBlocks?: readonly CodeFieldBlock[] } = {}): Promise<FieldsBackupPayload> {
   const blockKey = key(requestedKey, 'blockKey')
   await assertFieldsAuthorized(context, 'manageDefinitions', definitionRef(blockKey))
   const registry = await readBlockRegistryEvidenceD1(db)
@@ -1362,7 +1379,7 @@ export async function exportFieldBlockBackupD1(db: D1BlockReader, requestedKey: 
   if (!row) throw new FieldsLifecycleError('not-found', 'block backup is unavailable')
   const corpus = await blockCorpusD1(db, blockKey, registry.rows)
   await assertDefinitionMigration(context, corpus.entityTypes.length ? corpus.entityTypes : ['fields-definition'])
-  const payload = await blockBackupPayload(db, row, corpus, corpus.versions, context)
+  const payload = await blockBackupPayload(db, row, corpus, corpus.versions, context, sources.codeBlocks)
   if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > blockEvidenceLimit) throw new FieldsLifecycleError('too-large', 'block backup exceeds D1 capacity')
   return payload
 }
@@ -1504,7 +1521,7 @@ async function describeBlockEditD1(db: D1BlockReader, current: NonNullable<Await
   if (intent.deleting) validateDefinitionGraph(mergeCurrent(registry.rows.filter(row => row.key !== blockKey), code).blocks)
   const changed = canonicalHash !== current.row.canonicalHash
   const version = positiveInt(current.block.version + 1, 'nextVersion')
-  const revision = positiveInt(immutable.revision + (changed ? 1 : 0), 'nextRevision')
+  const revision = positiveInt(changed ? await nextRevision(db, 'block', blockKey) : immutable.revision, 'nextRevision')
   const candidate: CurrentBlockRow = { ...current.row, version, active: intent.deactivate ? 0 : current.row.active,
     currentRevision: revision, canonicalHash, definition: JSON.stringify(proposed) }
   const { strategy } = intent
@@ -1637,13 +1654,13 @@ export async function prepareApplyFieldBlockChangeD1(db: D1BlockDb, context: Fie
   const evidence = [immutable, ...dependencies, ...corpus.evidence, ...(replacementRevision ? [replacementRevision] : [])]
     .map(({ matches }) => prepareBlockEvidenceD1(db, matches))
   const purgeItems = strategy.kind === 'purgeWithBackup'
-    ? await prepareBlockPurgeD1(db, current.row, corpus, deleting, input.impactToken, strategy, policyVersion, command, context, options.purgeEffects) : []
+    ? await prepareBlockPurgeD1(db, current.row, corpus, deleting, input.impactToken, strategy, policyVersion, command, context, options) : []
   if (deleting) {
     const remove = db.prepare(sql`DELETE FROM field_block_definitions WHERE key=${blockKey} AND version=${current.block.version}`)
     const record = db.prepare(fieldsReceiptWrite({ operationId, kind: command.kind, context: authorized, requestHash,
       result: { deleted: true, key: blockKey } }))
     const items = Object.freeze([guard, ...evidence, ...authority, ...purgeItems, remove, db.prepare(d1AssertPreviousChanges(1)), record] as const)
-    if (items.length > 50) throw new FieldsLifecycleError('too-large', 'block purge exceeds D1 batch capacity')
+    if (items.length > D1_STATEMENTS) throw new FieldsLifecycleError('too-large', 'block purge exceeds D1 batch capacity')
     return Object.freeze({ items, result: null })
   }
   const now = new Date().toISOString()
@@ -1656,7 +1673,7 @@ export async function prepareApplyFieldBlockChangeD1(db: D1BlockDb, context: Fie
   const receiptWrite = blockDefinitionReceiptWriteD1(db, command, result, revision, candidate.canonicalHash)
   const items = Object.freeze([guard, ...evidence, ...authority, ...purgeItems, ...mappingWrites.map(statement => db.prepare(statement)),
     update, wrote, ...retain, receiptWrite] as const)
-  if (items.length > 900) throw new FieldsLifecycleError('too-large', 'block change exceeds D1 batch capacity')
+  if (items.length > D1_STATEMENTS) throw new FieldsLifecycleError('too-large', 'block change exceeds D1 batch capacity')
   return Object.freeze({ items, result })
 }
 
@@ -1689,14 +1706,14 @@ async function applyBlockMap(tx: FieldsTransaction, corpus: BlockCorpus, from: s
 }
 async function prepareBlockPurgeD1(db: D1BlockDb, current: CurrentBlockRow, corpus: Awaited<ReturnType<typeof blockCorpusD1>>,
   deleting: boolean, impactToken: string, strategy: Extract<FieldBlockChangeStrategy, { kind: 'purgeWithBackup' }>,
-  policyVersion: string, command: D1BlockDefinitionCommand, context: FieldsContext, effects: D1FieldBlockChangeInput['purgeEffects']) {
+  policyVersion: string, command: D1BlockDefinitionCommand, context: FieldsContext, { purgeEffects: effects, codeBlocks }: Pick<D1FieldBlockChangeInput, 'purgeEffects' | 'codeBlocks'>) {
   if (!effects) throw new FieldsLifecycleError('backup-invalid', 'block purge requires prepared immutable backup evidence')
   const blockKey = current.key
   await authorizeBlockPurgeTargets(context, corpus)
   const safety = await blockPurgeSafetyD1(db, blockKey, corpus, deleting)
   const { reader, prepareGuards } = observeBackupRestoreD1(db)
   await blockGroupDependencyEvidenceD1(reader, parseDefinition(current.definition))
-  const payload = await blockBackupPayload(reader, current, corpus, corpus.versions, context)
+  const payload = await blockBackupPayload(reader, current, corpus, corpus.versions, context, codeBlocks)
   const byteCount = new TextEncoder().encode(JSON.stringify(payload)).byteLength
   if (byteCount > blockEvidenceLimit) throw new FieldsLifecycleError('too-large', 'block backup exceeds D1 capacity')
   const counts = Object.freeze({ documents: corpus.entries.length, definitionVersions: corpus.affectedDefinitionVersions })
@@ -2042,7 +2059,7 @@ export async function applyFieldBlockChange(
       await assertGroupDependencies(tx, proposed)
       canonicalHash = await fieldsRequestHash(proposed)
       if (canonicalHash !== current.row.canonicalHash) {
-        currentRevision += 1
+        currentRevision = await nextRevision(tx, 'block', blockKey)
         await tx.execute(sql`INSERT INTO field_block_definition_versions (block_key, revision, canonical_hash, definition, origin, created_at) VALUES (${blockKey}, ${currentRevision}, ${canonicalHash}, ${JSON.stringify(proposed)}, 'db', ${new Date().toISOString()})`)
         definition = proposed
       }

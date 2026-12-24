@@ -26,7 +26,7 @@ import {
 } from './definition-lifecycle.js'
 import { __optionsLifecycleInternals, type FieldsReader, type OptionsPageDefinition } from './options.js'
 import { __fieldBlockLifecycleInternals, createReusableBlockResolver, parseBlockDocument, resolveFieldBlocks,
-  validateBlockDocument, STORED_BLOCK_POLICY, type FieldBlockDefinition } from './blocks.js'
+  validateBlockDocument, STORED_BLOCK_POLICY, type CodeFieldBlock, type FieldBlockDefinition } from './blocks.js'
 import { resolveFieldDefinitionVersion } from './definitions.js'
 import { FieldsImportError, type FieldsExportManifest, type FieldsRevisionExport, type FieldDefinitionVersionExport, type FieldBlockDefinitionVersionExport } from './import.js'
 import { cloneSourceKey, createPortableCloneProjector, portableClonePins, type CloneSourcePin } from './portable-clones.js'
@@ -224,12 +224,13 @@ async function readDocuments(db: FieldsReader, scope: SQLWrapper): Promise<reado
     )) ORDER BY entity_type,entity_id`)
 }
 
-async function exportEntityValues(
+export async function exportEntityValues(
   rows: readonly NodeRow[],
   ref: EntityRef,
   registry: FieldTypeRegistry,
   resolve: ResolveGroupVersion,
   omissions: ExportOmission[],
+  cloneResolver?: FieldsContext['cloneResolver'],
 ) {
   const buckets = new Map<string, NodeRow[]>()
   for (const row of rows) {
@@ -244,7 +245,7 @@ async function exportEntityValues(
     if (revisions.size !== 1) throw new Error(`entity group mixes immutable revisions: ${key}`)
     const revision = revisions.values().next().value!
     const definition = await resolve(key, revision)
-    const decoded = decodeFieldValueNodes(definition, bucket.map(node), { definitionRevision: revision })
+    const decoded = decodeFieldValueNodes(definition, bucket.map(node), { definitionRevision: revision, ...(cloneResolver ? { cloneResolver } : {}) })
     values[key] = redactedGroupValues(definition, decoded, registry, ref, Object.freeze([key]) as FieldPath, omissions)
     definitionVersions[key] = revision
   }
@@ -277,7 +278,7 @@ function backupText(value: unknown, field: string, max = 512): string {
 }
 
 export async function projectFieldGroupBackup(db: FieldsReader, group: FieldGroup, revision: number, corpus: GroupCorpus,
-  context: FieldsContext): Promise<FieldsBackupPayload> {
+  context: FieldsContext, codeBlocks?: readonly CodeFieldBlock[]): Promise<FieldsBackupPayload> {
   const { key } = group
   if (corpus.nodes.length + corpus.revisions.length + corpus.documents.length > 20_000) {
     throw new FieldsLifecycleError('too-large', 'field group backup exceeds the row limit')
@@ -312,7 +313,7 @@ export async function projectFieldGroupBackup(db: FieldsReader, group: FieldGrou
     const node = await exportEntityValues(bucket, ref, registry, resolve, omitted)
     values.push(Object.freeze({ ref, groupKey: key, definitionRevision: node.definitionVersions[key]!, values: node.values[key] as FieldStorageValue }))
   }
-  const data = await projectBackupDocuments(db, corpus.revisions, corpus.documents, context, registry, resolve, omitted)
+  const data = await projectBackupDocuments(db, corpus.revisions, corpus.documents, context, registry, resolve, omitted, false, codeBlocks)
   return Object.freeze({ version: 1, groupDefinitions: Object.freeze([Object.freeze({ key, definition: group, revision })]),
     values: Object.freeze(values), ...data })
 }
@@ -320,7 +321,7 @@ export async function projectFieldGroupBackup(db: FieldsReader, group: FieldGrou
 type BackupDocumentRow = Record<string, unknown> & { section: 'current' | 'reusable'; identity: string; entityType: string }
 
 export async function projectBlockBackupData(db: FieldsReader, revisions: readonly Record<string, unknown>[],
-  documents: readonly BackupDocumentRow[], context: FieldsContext): Promise<Pick<FieldsBackupPayload, 'blockDocuments' | 'reusableBlocks' | 'revisions'>> {
+  documents: readonly BackupDocumentRow[], context: FieldsContext, codeBlocks?: readonly CodeFieldBlock[]): Promise<Pick<FieldsBackupPayload, 'blockDocuments' | 'reusableBlocks' | 'revisions'>> {
   const refs = new Map<string, EntityRef>()
   for (const row of [...revisions, ...documents.map(row => ({ ...row, entityId: row.entityId ?? row.identity }))]) {
     const ref = normalizedRef({ entityType: backupText(row.entityType, 'entityType'), entityId: backupText(row.entityId, 'entityId') })
@@ -337,14 +338,14 @@ export async function projectBlockBackupData(db: FieldsReader, revisions: readon
     pins.set(identity, definition)
     return definition
   }
-  return projectBackupDocuments(db, revisions, documents, context, registry, resolve, [], true)
+  return projectBackupDocuments(db, revisions, documents, context, registry, resolve, [], true, codeBlocks)
 }
 
 async function projectBackupDocuments(db: FieldsReader, historyRows: readonly Record<string, unknown>[],
   documentRows: readonly BackupDocumentRow[], context: FieldsContext, registry: FieldTypeRegistry,
-  resolve: ResolveGroupVersion, omitted: ExportOmission[], preserveMetadata = false) {
+  resolve: ResolveGroupVersion, omitted: ExportOmission[], preserveMetadata = false, codeBlocks?: readonly CodeFieldBlock[]) {
   const revisions: FieldsBackupRevisionSnapshot[] = []
-  const blockRegistry = documentRows.length > 0 || historyRows.some(row => row.blockDocument !== null) ? await resolveFieldBlocks(db) : undefined
+  const blockRegistry = documentRows.length > 0 || historyRows.some(row => row.blockDocument !== null) ? await resolveFieldBlocks(db, { codeBlocks }) : undefined
   const reusableResolver = createReusableBlockResolver(db)
   async function validatedDocument(value: unknown) {
     const document = parseBlockDocument(JSON.stringify(parseJson(value, 'backup document')), STORED_BLOCK_POLICY)
@@ -469,7 +470,7 @@ async function readFields(
     await assertFieldsAuthorized(context, 'manageDefinitions', { entityType: 'fields-group-definition', entityId: key })
   }
   const entities = (selection.entities ?? []).map(normalizedRef)
-  if (entities.length > 10_000) throw new Error('too many export entities')
+  if (entities.length > 10_000) throw new FieldsLifecycleError('too-large', `one file takes at most 10,000 records, and these are ${entities.length}. Export them in parts`, 'records')
   const readable: EntityRef[] = []
   for (const entity of entities) {
     try {

@@ -5,7 +5,7 @@ Teams, their members and what each role may do, in your own Postgres or Cloudfla
 More on the package page: [openprim.net/packages/tenancy](https://openprim.net/packages/tenancy)
 
 ```sh
-npm install @openprim/tenancy
+npm install @openprim/tenancy @openprim/db drizzle-orm
 ```
 
 ```ts

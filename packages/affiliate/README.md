@@ -4,15 +4,32 @@ Partners send you buyers, and get a part of what those buyers pay. It remembers 
 
 More on the package page: [openprim.net/packages/affiliate](https://openprim.net/packages/affiliate)
 
+```sh
+npm install @openprim/affiliate @openprim/ledger @openprim/db drizzle-orm
+```
+
+Make the tables once, the ones of the ledger first. Or use your Drizzle migrations:
+
+```ts
+import { pushSchema } from '@openprim/affiliate'
+import { pushAccountsSchema } from '@openprim/ledger/accounts'
+
+await pushAccountsSchema(db) // `db` is a client of `@openprim/db`
+await pushSchema(db)
+```
+
 Programs with links of their own, for purchases from several sellers, are in `@openprim/commerce-marketplace`.
 
 ## Refunds, spending and corrections
 
-You booked a commission with `accrueCommission`. These calls change it later. Each runs in your transaction, and counts once when you
+`accrueCommission` books a commission, and the other calls change it later. Each runs in your transaction, and counts once when you
 repeat it:
 
 ```ts
-import { adjustBalance, reverseCommission, spendBalance } from '@openprim/affiliate'
+import { accrueCommission, adjustBalance, reverseCommission, spendBalance } from '@openprim/affiliate'
+
+// A buyer whom the partner sent has paid. The partner can use the money after `matureAt`, for example in 30 days.
+await accrueCommission(tx, { userId, amountMinor: 500n, entryType: 'affiliate_commission', sourceType: 'purchase', sourceId: purchaseId, matureAt })
 
 // The buyer got money back, so the partner gives back their part of it. `purchaseId` is the `sourceId` of the commission.
 await reverseCommission(tx, { sourceType: 'purchase', sourceId: purchaseId, refundId, amountMinor })

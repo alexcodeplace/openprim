@@ -27,6 +27,9 @@ export function isD1Client<S extends Schema>(db: PortableQuerier<S>): db is D1Cl
  * For Postgres: a `CREATE … IF NOT EXISTS` that several servers may run at the same moment. They take turns, because otherwise
  * both can find nothing there, and one of them fails. It is one statement, so it also works without transactions. The statement
  * can't have parameters or a semicolon at its end.
+ *
+ * In a transaction of the app, the others wait until it has ended. The same transaction can call it again. A call inside with another client
+ * than the transaction would wait for ever.
  */
 export function createInTurn(statement: string | SQL): SQL {
   const create = typeof statement === 'string' ? sql.raw(statement) : statement

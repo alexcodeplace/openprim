@@ -16,7 +16,7 @@ export type AppendEntryInput = {
   returnExisting?: boolean
 }
 
-/** The other keys of an entry. When it is saved under one of them with the same `delta`, `appendEntry` saves nothing. */
+/** The other keys of an entry. When it is saved under one of them with the same `delta`, or one of `otherDeltas`, `appendEntry` saves nothing. */
 export type SameEntry = {
   /**
    * Names the entry whatever its key is. Callers with the same `id` wait for each other. It is saved as
@@ -29,6 +29,8 @@ export type SameEntry = {
    * a transaction above "read committed" it throws `LedgerIsolationError` when it finds nothing.
    */
   search?: { start: string; end: string }
+  /** Other amounts that the entry may be saved with, such as from a version that counted in another unit. */
+  otherDeltas?: readonly bigint[]
   /** Entries saved before this moment are not the same one. Set it when a key may have been used for an earlier entry. */
   since?: Date
 }

@@ -2,7 +2,61 @@
 
 More on the package page: [openprim.net/packages/commerce-checkout-react](https://openprim.net/packages/commerce-checkout-react)
 
+```sh
+npm install @openprim/commerce-checkout-react @openprim/billing-react @openprim/util @stripe/stripe-js @stripe/react-stripe-js react react-dom
+```
+
 The payment page of a shop: it starts the checkout, shows how the payment is going, and knows when it is paid.
+
+```tsx
+import { PaymentElement, StripePaymentProvider } from '@openprim/billing-react'
+import { CheckoutProvider, useCheckout, useCheckoutConfirm, type CheckoutClient } from '@openprim/commerce-checkout-react'
+import { httpJson } from '@openprim/util/calls/browser'
+
+const api = httpJson('/api/checkout')
+
+/** Your routes. They call `start` and `finish` of your `stripeCheckout`, and read the buyer and the cart from the session. */
+const client: CheckoutClient = {
+  start: ({ total, ...input }) => api.post('', { ...input, total: total?.toString() }),
+  getStatus: (orderId) => api.get(`/${encodeURIComponent(orderId)}`),
+}
+
+/** `version` has to change with the cart, for example with the time when it was saved. */
+export function CheckoutPage({ cart, publishableKey }: { cart: { id: string; version: string; currency: string }; publishableKey: string }) {
+  return (
+    <CheckoutProvider client={client} cartId={cart.id} cartVersion={cart.version}>
+      <Checkout cartId={cart.id} currency={cart.currency} publishableKey={publishableKey} />
+    </CheckoutProvider>
+  )
+}
+
+function Checkout({ cartId, currency, publishableKey }: { cartId: string; currency: string; publishableKey: string }) {
+  const { phase, clientSecret, error, submit } = useCheckout()
+  if (phase === 'paid') return <p role="status">Thank you! Your order is paid.</p>
+  if (phase === 'unfulfillable') return <p role="alert">We have your money, but we can't deliver. You get it back.</p>
+  if (phase === 'settling' || phase === 'settle_timeout') return <p role="status">Your payment is on its way.</p>
+  return (
+    <>
+      {clientSecret ? (
+        <StripePaymentProvider publishableKey={publishableKey} clientSecret={clientSecret}>
+          <PaymentElement />
+          <PayButton />
+        </StripePaymentProvider>
+      ) : (
+        <button disabled={phase === 'starting'} onClick={() => submit({ cartId, currency, buyerCountry: 'DE' })}>Go to payment</button>
+      )}
+      {phase === 'failed' && <p role="alert">{error?.message ?? 'That did not work. Please try again.'}</p>}
+    </>
+  )
+}
+
+function PayButton() {
+  const { confirm, status } = useCheckoutConfirm()
+  return <button disabled={status === 'confirming'} onClick={() => confirm({ returnUrl: location.href })}>Pay</button>
+}
+```
+
+This is enough to begin. The `start` further down also knows a new total and an open order, and the table says what to show in the other phases.
 
 ## What to show
 

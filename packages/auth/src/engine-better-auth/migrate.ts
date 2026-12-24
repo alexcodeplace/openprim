@@ -3,7 +3,10 @@ import { createInTurn } from '@openprim/db/locking'
 import { sql } from 'drizzle-orm'
 import type { betterAuthSchema } from '../engine-better-auth.internal.js'
 
-/** Creates the five tables if they don't exist. With Drizzle Kit, export them from your schema file instead. */
+/**
+ * Creates the five tables if they don't exist. With Drizzle Kit, export them from your schema file instead. Throws when your app has another
+ * table with one of these names, such as `session` or `account`.
+ */
 export async function pushSchema<S extends typeof betterAuthSchema>(db: Querier<S>): Promise<void> {
   await db.execute(createInTurn(sql`CREATE TABLE IF NOT EXISTS platform_accounts (
     id text PRIMARY KEY,
@@ -57,4 +60,11 @@ export async function pushSchema<S extends typeof betterAuthSchema>(db: Querier<
     alg text,
     crv text
   )`))
+  // Each fails when a table with this name isn't ours.
+  await db.execute(sql`SELECT id, email, name, "emailVerified", avatar_url, created_at, updated_at FROM platform_accounts LIMIT 0`)
+  await db.execute(sql`SELECT id, token, "userId", "expiresAt", "createdAt", "updatedAt", "ipAddress", "userAgent" FROM session LIMIT 0`)
+  await db.execute(sql`SELECT id, "userId", "accountId", "providerId", "accessToken", "refreshToken", "idToken", "expiresAt", password, "createdAt",
+    "updatedAt", "accessTokenExpiresAt", "refreshTokenExpiresAt", scope FROM account LIMIT 0`)
+  await db.execute(sql`SELECT id, identifier, value, "expiresAt", "createdAt", "updatedAt" FROM verification LIMIT 0`)
+  await db.execute(sql`SELECT id, "publicKey", "privateKey", "createdAt", "expiresAt", alg, crv FROM jwks LIMIT 0`)
 }

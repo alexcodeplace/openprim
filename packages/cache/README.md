@@ -2,6 +2,12 @@
 
 More on the package page: [openprim.net/packages/cache](https://openprim.net/packages/cache)
 
+```sh
+npm install @openprim/cache
+```
+
+`@openprim/cache/redis` also needs `ioredis`. The others need nothing else.
+
 Read-through caching over a backend you choose. A backend stores strings; the caches on top of it handle JSON, expiry and
 concurrent loads.
 
@@ -25,16 +31,21 @@ limit and an expiry, and it never stores a failure:
 ```ts
 import { createLocalCache } from '@openprim/cache/local'
 
+interface Settings { theme: string }
+const stored = new Map<string, Settings>([['acme', { theme: 'light' }]]) // your database
+
 // Once per process, at module scope.
 const settings = createLocalCache<Settings>({
   maxEntries: 500, // then the least recently used value goes first
   ttlMs: 30_000, // the oldest answer that may be served
 })
 
-const current = await settings.read(tenantId, () => loadSettings(tenantId))
+const readSettings = (tenantId: string) => settings.read(tenantId, async () => stored.get(tenantId) ?? { theme: 'light' })
+console.log(await readSettings('acme')) // { theme: 'light' }
 
-await saveSettings(tenantId, next)
-settings.delete(tenantId) // a load that is running now will not store the old settings
+stored.set('acme', { theme: 'dark' })
+settings.delete('acme') // a load that is running now will not store the old settings
+console.log(await readSettings('acme')) // { theme: 'dark' }
 ```
 
 `createCache(createMemoryBackend())` instead keeps JSON strings behind an async interface, without a limit. `memoize` in

@@ -97,7 +97,7 @@ export function backWithErrors(request: Request, { form, errors: all, values }: 
     errors.pop()
     cookie = encodeBack({ form, errors, values: kept })
   }
-  return new Response(null, { status: 303, headers: { location: to ?? pageBefore(request, [new URL(request.url).origin]), 'set-cookie': backCookie(request, cookie, 300) } })
+  return new Response(null, { status: 303, headers: { location: to ?? pageBefore(request, ownOrigins(request)), 'set-cookie': backCookie(request, cookie, 300) } })
 }
 
 /** What `backWithErrors` sent back, or null. Send `clearCookie` as a Set-Cookie header, so that it shows once. */
@@ -117,7 +117,21 @@ export function readBack(request: Request): (FormBack & { clearCookie: string })
 
 const encodeBack = (back: FormBack) => encodeURIComponent(JSON.stringify(back))
 
+/**
+ * Behind a proxy the request can come by http although the visitor uses https. Then the proxy says so, or the browser, for a form on a page of
+ * this site. It decides about `Secure` and which pages of this host the visitor can come from, and nothing else.
+ */
+function isHttps(request: Request): boolean {
+  const { protocol, host } = new URL(request.url), [forwarded] = request.headers.get('x-forwarded-proto')?.split(',') ?? []
+  return protocol === 'https:' || forwarded?.trim().toLowerCase() === 'https' || request.headers.get('origin') === `https://${host}`
+}
+
+function ownOrigins(request: Request): string[] {
+  const { origin, host } = new URL(request.url)
+  return isHttps(request) ? [origin, `https://${host}`] : [origin]
+}
+
 function backCookie(request: Request, value: string, seconds: number): string {
-  const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : ''
+  const secure = isHttps(request) ? '; Secure' : ''
   return `${BACK_COOKIE}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Lax${secure}`
 }

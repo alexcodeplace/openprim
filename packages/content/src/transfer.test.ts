@@ -56,6 +56,15 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
   }
   const seen = async () => ({ entry: await getEntry(to.db, admin, { id }), fields: (await getValues(there, { type: 'content', id })).values })
 
+  /** The file with one of its entries. */
+  const partOf = ({ fields: own, ...file }: ContentArchive, ref: string): ContentArchive => {
+    const only = <Item extends { sourceRef: { entityId: string } }>(items: readonly Item[] | undefined) => (items ?? []).filter(({ sourceRef }) => sourceRef.entityId === ref)
+    return {
+      ...file, terms: [], revisions: [], entries: file.entries.filter((entry) => entry.id === ref),
+      fields: { ...own!, entities: only(own!.entities), revisions: only(own!.revisions), blockDocuments: only(own!.blockDocuments) },
+    }
+  }
+
   it('brings entries with their fields, blocks and versions, shows all of it at once, and takes it back', async () => {
     const file = await read()
     expect(await previewImport(to.db, admin, file, options)).toMatchObject({ conflicts: [], counts: { types: 1, entries: 1, revisions: 1 }, fields: { conflicts: [], counts: { entities: 1, blockDocuments: 1 } } })
@@ -139,11 +148,7 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
 
   it('takes new entries to a site with the same types and groups without a conflict, and adds no fields to an entry that is kept', async () => {
     const third = await saveEntry(from.db, admin, null, { type: 'article', slug: 'third', title: 'Third', body: '' }, editing), ref = third.entry.id
-    const whole = await read(), only = <Item extends { sourceRef: { entityId: string } }>(items: readonly Item[] | undefined) => (items ?? []).filter(({ sourceRef }) => sourceRef.entityId === ref)
-    const part = ({ fields: own, ...file }: ContentArchive): ContentArchive => ({
-      ...file, terms: [], revisions: [], entries: file.entries.filter((entry) => entry.id === ref),
-      fields: { ...own!, entities: only(own!.entities), revisions: only(own!.revisions), blockDocuments: only(own!.blockDocuments) },
-    })
+    const whole = await read(), part = (file: ContentArchive) => partOf(file, ref)
     expect(await previewImport(to.db, admin, part(whole), options)).toMatchObject({ conflicts: [], fields: { conflicts: [] } })
     await publishImport(to.db, admin, (await stage(part(whole))).id, options)
     const moved = await loadEntry(to.db, admin, ref, editing)
@@ -159,6 +164,20 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
     await expect(startImport(to.db, admin, foreign, { ...options, onConflict: 'replace' })).rejects.toMatchObject({ code: 'validation', field: 'fields' })
   }, 90_000)
 
+  it('gives an entry that it replaces the fields and blocks of the file, also when there are none', async () => {
+    const { entry: { id: ref } } = await saveEntry(from.db, admin, null, { type: 'article', slug: 'bare', title: 'Bare', body: '' }, editing), file = await read()
+    await publishImport(to.db, admin, (await stage(partOf(file, ref))).id, options)
+    const { version } = (await loadEntry(to.db, admin, ref, editing))!
+    await saveEntry(to.db, admin, ref, { fields: { about: { lead: 'Mine' } }, blocks }, { ...editing, version })
+    const withFields = async () => { const { fields: values, blocks: { roots } } = (await loadEntry(to.db, admin, ref, editing))!; return { values, roots } }
+    const mine = await withFields(), job = await stage(file, { onConflict: 'replace' })
+    expect(mine.roots).toHaveLength(1)
+    await publishImport(to.db, admin, job.id, options)
+    expect(await withFields()).toEqual({ values: {}, roots: [] })
+    await undoImport(to.db, admin, job.id, options)
+    expect(await withFields()).toEqual(mine)
+  }, 90_000)
+
   it('asks for the rights by the names that a type gives them', async () => {
     const byDefault: Actor = { userId: 'other', capabilities: [...Object.keys(news.capabilities).map((right) => `news.${right}`), 'content.export', 'content.import'] }
     const editor: Actor = { ...byDefault, capabilities: [...byDefault.capabilities, 'editorial.create'] }
@@ -171,25 +190,36 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
     expect(await undoImport(to.db, editor, job, { sanitize })).toEqual({ id: job, state: 'undone' })
   }, 90_000)
 
-  it('moves a site of sixty entries, and says at once when a file is too big for D1', async () => {
+  it('moves a site of many entries, and says at once when one of them is too long for D1', async () => {
     await createEntry(from.db, admin, { type: 'note', slug: 'note', title: 'Note', body: '' }, { sanitize })
     const file = JSON.parse(JSON.stringify(await exportContent(from.db, admin, { types: ['note'] }))) as ContentArchive
     const many = (count: number): ContentArchive => ({ ...file, entries: Array.from({ length: count }, (_, index) => ({ ...file.entries[0]!, id: crypto.randomUUID(), slug: `note-${index}` })) })
     const total = async () => (await listEntries(to.db, admin, { types: ['note'], withTotal: true })).total
-    const sixty = many(60), keep = { sanitize, onConflict: 'keep' } as const
-    let job = await startImport(to.db, admin, sixty, keep)
-    while (job.state === 'applying') job = await continueImport(to.db, admin, job.id, sixty, { sanitize })
+    // More than one step, and more than D1 takes as single values of a statement.
+    const site = many(120), keep = { sanitize, onConflict: 'keep' } as const
+    let job = await startImport(to.db, admin, site, keep)
+    while (job.state === 'applying') job = await continueImport(to.db, admin, job.id, site, { sanitize })
     await publishImport(to.db, admin, job.id, { sanitize })
-    expect(await total()).toBe(60)
+    expect(await total()).toBe(120)
     await undoImport(to.db, admin, job.id, { sanitize })
+    // The type came with the import, so it is gone, too.
+    await expect(total()).rejects.toThrow('unknown content type note')
+    expect(await to.db.execute(sql`SELECT id FROM content_entries WHERE type = 'note'`)).toHaveLength(0)
 
-    const large = many(230), { tooBig, conflicts } = await previewImport(to.db, admin, large, keep)
+    const large = { ...file, entries: [{ ...file.entries[0]!, body: 'x'.repeat(1_960_000) }] }, { tooBig, conflicts } = await previewImport(to.db, admin, large, keep)
     expect(conflicts).toEqual([])
     if (name === 'PostgreSQL') {
       expect(tooBig).toBeUndefined()
       return
     }
-    expect(tooBig).toMatch(/undoing it takes 9\d\d of 900 statements/)
+    expect(tooBig).toMatch(/takes 1\.97 MB of 1\.95 MB in one row/)
     await expect(startImport(to.db, admin, large, keep)).rejects.toMatchObject({ code: 'limit', detail: tooBig, publicError: { status: 413 } })
   }, 120_000)
+
+  // Counted before anything of the fields is read, so one database is enough.
+  it.runIf(name === 'PostgreSQL')('says what to do when more entries with fields than one file takes are exported', async () => {
+    await from.db.execute(sql`INSERT INTO content_entries (id, slug, type, title, body, status, visibility, author, created_at, updated_at, last_edited_by)
+      SELECT gen_random_uuid(), 'many-' || n, 'note', 'Many', '', 'draft', 'public', 'admin', now(), now(), 'admin' FROM generate_series(1, 10001) AS n`)
+    await expect(exportContent(from.db, admin, { types: ['note'], fields })).rejects.toMatchObject({ code: 'too-large', detail: expect.stringMatching(/at most 10,000 entries.*`types`.*`exportFields`/), publicError: { status: 413 } })
+  }, 90_000)
 })

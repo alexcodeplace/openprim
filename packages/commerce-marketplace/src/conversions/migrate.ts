@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import { createInTurn } from '@openprim/db/locking'
 import type { ProgramsDbSchema } from '../programs/schema.js'
 import { safely } from './errors.js'
 
@@ -9,7 +10,7 @@ export async function pushProgramConversionsSchema<S extends ProgramsDbSchema>(q
     await q.execute(sql`SELECT program_key, operation_id, target_path FROM referral_links LIMIT 0`)
     await q.execute(sql`SELECT id FROM affiliate_program_click LIMIT 0`)
     await q.execute(sql`SELECT id FROM ledger_account LIMIT 0`)
-    await q.execute(sql`CREATE TABLE IF NOT EXISTS affiliate_program_conversion (
+    await q.execute(createInTurn(sql`CREATE TABLE IF NOT EXISTS affiliate_program_conversion (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), checkout_id text NOT NULL, buyer_user_id uuid NOT NULL,
       program_key text NOT NULL, kind text NOT NULL, currency text NOT NULL, policy jsonb NOT NULL,
       request_hash text NOT NULL, source_hash text NOT NULL, visitor_hash text NOT NULL,
@@ -47,7 +48,7 @@ export async function pushProgramConversionsSchema<S extends ProgramsDbSchema>(q
         AND policy->>'programKey' = program_key AND policy->>'kind' = kind AND policy->>'currency' = currency),
       CONSTRAINT program_conversion_codes_check CHECK (
         cardinality(signal_codes) <= 64 AND array_position(signal_codes, NULL) IS NULL AND length(array_to_string(signal_codes, '')) <= 6400 AND array_to_string(signal_codes, '') !~ '[^A-Za-z0-9_:-]')
-    )`)
+    )`))
     await q.execute(sql`ALTER TABLE affiliate_program_conversion ADD COLUMN IF NOT EXISTS signup_grant_id uuid`)
     await q.execute(sql`ALTER TABLE affiliate_program_conversion
       ALTER COLUMN visitor_hash DROP NOT NULL,
@@ -58,12 +59,12 @@ export async function pushProgramConversionsSchema<S extends ProgramsDbSchema>(q
       ADD CONSTRAINT program_conversion_origin_check CHECK (
         (signup_grant_id IS NOT NULL OR visitor_hash IS NOT NULL) AND (signup_grant_id IS NULL OR kind='referral')
         AND (receipt_id IS NULL OR visitor_hash IS NOT NULL))`)
-    await q.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS program_conversion_source_uq ON affiliate_program_conversion(checkout_id,program_key)`)
-    await q.execute(sql`CREATE INDEX IF NOT EXISTS program_conversion_owner_page_idx ON affiliate_program_conversion(beneficiary_user_id,created_at,id)`)
-    await q.execute(sql`CREATE INDEX IF NOT EXISTS program_conversion_buyer_idx ON affiliate_program_conversion(buyer_user_id,program_key)`)
-    await q.execute(sql`CREATE INDEX IF NOT EXISTS program_conversion_ip_idx ON affiliate_program_conversion(ip_hash,attributed_at)`)
-    await q.execute(sql`CREATE INDEX IF NOT EXISTS program_conversion_reconcile_idx ON affiliate_program_conversion(created_at,id)`)
-    await q.execute(sql`CREATE TABLE IF NOT EXISTS affiliate_program_conversion_line (
+    await q.execute(createInTurn(sql`CREATE UNIQUE INDEX IF NOT EXISTS program_conversion_source_uq ON affiliate_program_conversion(checkout_id,program_key)`))
+    await q.execute(createInTurn(sql`CREATE INDEX IF NOT EXISTS program_conversion_owner_page_idx ON affiliate_program_conversion(beneficiary_user_id,created_at,id)`))
+    await q.execute(createInTurn(sql`CREATE INDEX IF NOT EXISTS program_conversion_buyer_idx ON affiliate_program_conversion(buyer_user_id,program_key)`))
+    await q.execute(createInTurn(sql`CREATE INDEX IF NOT EXISTS program_conversion_ip_idx ON affiliate_program_conversion(ip_hash,attributed_at)`))
+    await q.execute(createInTurn(sql`CREATE INDEX IF NOT EXISTS program_conversion_reconcile_idx ON affiliate_program_conversion(created_at,id)`))
+    await q.execute(createInTurn(sql`CREATE TABLE IF NOT EXISTS affiliate_program_conversion_line (
       conversion_id uuid NOT NULL REFERENCES affiliate_program_conversion(id), line_id text NOT NULL, position integer NOT NULL,
       product_id text, vendor_id text, vendor_owner_user_id uuid, net_minor bigint NOT NULL, nominal_minor bigint NOT NULL,
       refunded_net_minor bigint NOT NULL DEFAULT 0, refund_target_minor bigint NOT NULL DEFAULT 0,
@@ -71,12 +72,12 @@ export async function pushProgramConversionsSchema<S extends ProgramsDbSchema>(q
       CONSTRAINT program_conversion_line_value_check CHECK (
         net_minor >= 0 AND nominal_minor BETWEEN 0 AND net_minor AND refunded_net_minor BETWEEN 0 AND net_minor
         AND refund_target_minor BETWEEN 0 AND nominal_minor AND position BETWEEN 0 AND 255 AND line_id ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$')
-    )`)
-    await q.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS program_conversion_line_position_uq ON affiliate_program_conversion_line(conversion_id,position)`)
-    await q.execute(sql`CREATE TABLE IF NOT EXISTS affiliate_program_buyer_usage (
+    )`))
+    await q.execute(createInTurn(sql`CREATE UNIQUE INDEX IF NOT EXISTS program_conversion_line_position_uq ON affiliate_program_conversion_line(conversion_id,position)`))
+    await q.execute(createInTurn(sql`CREATE TABLE IF NOT EXISTS affiliate_program_buyer_usage (
       program_key text NOT NULL, buyer_user_id uuid NOT NULL, qualifying_orders integer NOT NULL DEFAULT 0,
       PRIMARY KEY(program_key,buyer_user_id),
       CONSTRAINT program_buyer_usage_check CHECK (qualifying_orders >= 0 AND program_key ~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')
-    )`)
+    )`))
   })
 }

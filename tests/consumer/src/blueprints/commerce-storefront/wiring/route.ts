@@ -23,6 +23,7 @@ const TEXTS = {
   CHECKOUT_VALIDATION: 'Something in your order is different now. Please look at it again.',
   'CHECKOUT_VALIDATION.promoCode': 'This code does not work for your order.',
   'CHECKOUT_VALIDATION.delivery': 'Please choose how we send it.',
+  EMPTY_CART: 'Your cart is empty. If you have just paid, you find it under "My orders".',
   CHECKOUT_REQUEST_CONFLICT: 'Your order is different now. Please look at it again.',
   PAYMENT_UNCLEAR: 'You may have paid already. Please wait a minute, and look at your orders before you try again.',
   OVERSOLD: 'Somebody was faster, and this is sold out.',
@@ -66,6 +67,8 @@ export function createShopRoute({ db, carts, checkout, pay }: Shop, { auth }: Pi
     try {
       return await sums
     } catch (error) {
+      // What was paid has left the cart, for example in another tab.
+      if (isCheckoutValidationError(error) && error.reason === 'EMPTY_CART') throw refusal('EMPTY_CART', 409)
       const stale = isCheckoutValidationError(error) ? error.stale : undefined
       if (stale) {
         await carts.update({ userId }, (cart) => cart.lines.reduce((left, { variantId, qty, price, vendorId }) => {

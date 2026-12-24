@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import { createInTurn } from '@openprim/db/locking'
 import { ReviewsMigrateError } from './errors.js'
 import type { ReviewsSchema } from './schema.js'
 
@@ -38,7 +39,7 @@ export async function pushReviewsSchema(db: Querier<ReviewsSchema>): Promise<voi
     `)
 
     // CREATE TABLE (includes purchase_id NOT NULL)
-    await db.execute(sql`
+    await db.execute(createInTurn(sql`
       CREATE TABLE IF NOT EXISTS review (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
         product_id text NOT NULL,
@@ -52,13 +53,13 @@ export async function pushReviewsSchema(db: Querier<ReviewsSchema>): Promise<voi
         created_at timestamptz(3) NOT NULL DEFAULT NOW(),
         updated_at timestamptz(3) NOT NULL DEFAULT NOW()
       )
-    `)
+    `))
 
     // New unique index on (user_id, product_id, purchase_id)
-    await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS review_user_product_purchase_uq ON review (user_id, product_id, purchase_id)`)
+    await db.execute(createInTurn(sql`CREATE UNIQUE INDEX IF NOT EXISTS review_user_product_purchase_uq ON review (user_id, product_id, purchase_id)`))
 
     // Product-status index (unchanged)
-    await db.execute(sql`CREATE INDEX IF NOT EXISTS review_product_status_idx ON review (product_id, status)`)
+    await db.execute(createInTurn(sql`CREATE INDEX IF NOT EXISTS review_product_status_idx ON review (product_id, status)`))
 
     // Replace only the current review table's old index, after its replacement exists.
     await db.execute(sql`

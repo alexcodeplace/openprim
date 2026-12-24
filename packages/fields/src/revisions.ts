@@ -372,8 +372,8 @@ export async function snapshotAfter(db: FieldsRevisionReader, before: EntitySnap
   }, [], before.blockDocument ? { version: 1, document: before.blockDocument, definitionVersions: {} } : undefined)
 }
 
-/** True as long as the values and the block document of a record are the ones in the snapshot. For D1. */
 /**
+ * True as long as the values and the block document of a record are the ones in the snapshot. For D1.
  * Whoever writes a value makes a new row or sets `updated_at`, so this also sees a change of a text that is too long to send along.
  */
 export function snapshotStillHolds(ref: EntityRef, { guardNodes, guardBlockDocument }: EntitySnapshot): SQL {
@@ -748,7 +748,7 @@ async function planRestore(db: FieldsRevisionReader, ref: EntityRef, source: Fie
  * `roots.0.fieldGroups.sale.price`.
  *
  * When the definition of that version has no place for these values, the others come back in the definition that the record uses now, as far as
- * they fit.
+ * they fit. `kept` names those that do not fit, too.
  */
 export async function restoreFieldsRevision(
   db: FieldsDb, actor: Actor, input: FieldsRevisionCommand & { readonly revisionId: string }, options: FieldsRecordOptions,
@@ -770,13 +770,13 @@ export async function restoreFieldsRevision(
 }
 
 function boundedRestoreValue(value: unknown): string {
-  if (bytesOf(value) > D1_JSON_BYTES) throw new FieldsLifecycleError('too-large', 'revision restore exceeds the D1 bound-value limit', 'd1BoundValueBytes')
+  if (bytesOf(value) > D1_ROW_BYTES) throw new FieldsLifecycleError('too-large', 'revision restore exceeds the D1 bound-value limit', 'd1BoundValueBytes')
   return JSON.stringify(value)
 }
 
 /** A version of a record is one row. */
 function assertFitsRow({ definitionVersions, values, blockDocument }: FieldsRevision): void {
-  if (bytesOf([definitionVersions, values, blockDocument ?? null]) > D1_ROW_BYTES) throw new FieldsLifecycleError('too-large', 'the record is too large for D1 to keep as a version', 'd1BoundValueBytes')
+  if (bytesOf([definitionVersions, values, blockDocument ?? null]) > D1_ROW_BYTES) throw new FieldsLifecycleError('too-large', 'the record is too large for D1 to keep as a version. setValues makes it shorter without one', 'd1BoundValueBytes')
 }
 
 /** The rows in as few statements as D1 allows. One that is too long for the others goes by itself. */

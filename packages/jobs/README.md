@@ -7,7 +7,7 @@ More on the package page: [openprim.net/packages/jobs](https://openprim.net/pack
 Work that happens later: send the receipt, make the thumbnail, remind somebody tomorrow.
 
 ```sh
-npm install @openprim/jobs drizzle-orm
+npm install @openprim/jobs @openprim/db drizzle-orm zod
 ```
 
 ```ts

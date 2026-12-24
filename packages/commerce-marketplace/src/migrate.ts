@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import { createInTurn } from '@openprim/db/locking'
 import type { MarketplaceSchema } from './schema.js'
 
 export class MarketplaceMigrateError extends Error {
@@ -41,7 +42,7 @@ const MIGRATION_STATEMENTS = [
 export async function pushSchema(db: Querier<MarketplaceSchema>): Promise<void> {
   try {
     for (const statement of MIGRATION_STATEMENTS) {
-      await db.execute(statement)
+      await db.execute(createInTurn(statement))
     }
   } catch (e) {
     throw new MarketplaceMigrateError(e instanceof Error ? e.message : String(e))

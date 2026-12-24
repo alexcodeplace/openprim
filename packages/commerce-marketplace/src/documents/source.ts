@@ -8,7 +8,7 @@ import { system } from '@openprim/util/actor'
 import { purchaseInvoicePlan, type MarketplaceDocumentsSchema } from './schema.js'
 import type { MarketplaceDocumentDependencies, MarketplaceDocumentRule } from './types.js'
 import { checkedIssuer } from './issuers.js'
-import { integrity, MarketplaceDocumentError, stored } from './errors.js'
+import { integrity, MarketplaceDocumentError, stored, unconfigured } from './errors.js'
 import * as v from './validate.js'
 
 export type PlanRow = typeof purchaseInvoicePlan.$inferSelect
@@ -74,7 +74,7 @@ export function planHash(source: Source, row: PlanRow): Promise<string> {
 export async function checkedPlans<S extends MarketplaceDocumentsSchema>(tx: PostgresTransaction<S>, source: Source, marketplaceKey: string): Promise<PlanRow[]> {
   const rows = await tx.select().from(purchaseInvoicePlan).where(eq(purchaseInvoicePlan.purchaseId, source.purchase.id))
     .orderBy(asc(purchaseInvoicePlan.scopeKey)).limit(65)
-  if (!rows.length) throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_UNCONFIGURED')
+  if (!rows.length) throw unconfigured('purchase', `Purchase ${source.purchase.id} was made without invoices`)
   integrity(rows.length <= 64)
   if (rows.some(row => row.marketplaceKey !== marketplaceKey)) throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_NOT_FOUND')
   const first = rows[0]!

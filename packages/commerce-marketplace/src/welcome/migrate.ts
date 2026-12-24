@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import { createInTurn } from '@openprim/db/locking'
 import type { WelcomeDbSchema } from './schema.js'
 import { safely } from './errors.js'
 
@@ -13,7 +14,7 @@ export async function pushWelcomeSchema<S extends WelcomeDbSchema>(q: Querier<S>
     await q.execute(sql`SELECT id, operation_id, sealed_at FROM promo LIMIT 0`)
     await q.execute(sql`SELECT promo_id, user_id FROM promo_recipient LIMIT 0`)
     await q.execute(sql`SELECT id FROM fraud_events LIMIT 0`)
-    await q.execute(sql`CREATE TABLE IF NOT EXISTS affiliate_welcome_grant (
+    await q.execute(createInTurn(sql`CREATE TABLE IF NOT EXISTS affiliate_welcome_grant (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL, program_key text NOT NULL,
       request_hash text NOT NULL, source_hash text NOT NULL, signup_event_id text NOT NULL, signup_at timestamptz(3) NOT NULL,
       anchor_receipt_id uuid, visitor_hash text, receipt_id uuid REFERENCES affiliate_program_click(id),
@@ -48,10 +49,10 @@ export async function pushWelcomeSchema<S extends WelcomeDbSchema>(q: Querier<S>
         AND policy->>'programKey' = program_key AND policy->>'currency' = currency),
       CONSTRAINT welcome_grant_reason_check CHECK (reason IS NULL OR reason IN ('NO_ATTRIBUTION','SIGNUP_WINDOW_EXPIRED',
         'LATE_ATTRIBUTION','SELF_REFERRAL','REFERRAL_CONFLICT','FRAUD_HOLD','FRAUD_BLOCK','INCENTIVE_EXPIRED','REVIEW_REJECTED'))
-    )`)
-    await q.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS affiliate_welcome_grant_user_uq ON affiliate_welcome_grant(user_id)`)
-    await q.execute(sql`CREATE INDEX IF NOT EXISTS affiliate_welcome_grant_referral_idx ON affiliate_welcome_grant(referral_id)`)
-    await q.execute(sql`CREATE TABLE IF NOT EXISTS affiliate_welcome_review (
+    )`))
+    await q.execute(createInTurn(sql`CREATE UNIQUE INDEX IF NOT EXISTS affiliate_welcome_grant_user_uq ON affiliate_welcome_grant(user_id)`))
+    await q.execute(createInTurn(sql`CREATE INDEX IF NOT EXISTS affiliate_welcome_grant_referral_idx ON affiliate_welcome_grant(referral_id)`))
+    await q.execute(createInTurn(sql`CREATE TABLE IF NOT EXISTS affiliate_welcome_review (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), grant_id uuid NOT NULL REFERENCES affiliate_welcome_grant(id),
       operation_id text NOT NULL, actor_user_id uuid NOT NULL, action text NOT NULL, reason text NOT NULL,
       result_binding_state text NOT NULL, result_incentive_state text NOT NULL, result_reason text, result_referral_id uuid,
@@ -66,7 +67,7 @@ export async function pushWelcomeSchema<S extends WelcomeDbSchema>(q: Querier<S>
         (result_incentive_state = 'issued' AND result_promotion_id IS NOT NULL AND result_promotion_code IS NOT NULL
           AND result_promotion_code ~ '^WELCOME_[A-F0-9]{36}$' AND result_promotion_sealed_at IS NOT NULL)
         OR (result_incentive_state <> 'issued' AND result_promotion_id IS NULL AND result_promotion_code IS NULL AND result_promotion_sealed_at IS NULL))
-    )`)
-    await q.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS affiliate_welcome_review_operation_uq ON affiliate_welcome_review(grant_id,operation_id)`)
+    )`))
+    await q.execute(createInTurn(sql`CREATE UNIQUE INDEX IF NOT EXISTS affiliate_welcome_review_operation_uq ON affiliate_welcome_review(grant_id,operation_id)`))
   })
 }

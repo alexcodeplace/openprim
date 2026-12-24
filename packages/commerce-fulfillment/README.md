@@ -4,11 +4,17 @@ What happens after an order is paid: parcels with tracking numbers, downloads, a
 
 More on the package page: [openprim.net/packages/commerce-fulfillment](https://openprim.net/packages/commerce-fulfillment)
 
+```sh
+npm install @openprim/commerce-fulfillment @openprim/commerce-orders @openprim/db drizzle-orm
+```
+
 ## Marking parcels as sent
 
 `fulfillOrder` prepares a parcel for each physical line. When it leaves, say so:
 
 ```ts
+import { markSent } from '@openprim/commerce-fulfillment'
+
 // `user` is what your sign-in returns, with the permission `orders.manage`.
 const { sent, everythingSent } = await db.transaction((tx) =>
   markSent(tx, user, { orderId, lineIds: [mugs], trackingNumber: '00340434161094000001', carrierName: 'DHL' }),

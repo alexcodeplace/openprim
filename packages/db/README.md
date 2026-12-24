@@ -4,6 +4,13 @@ A Drizzle client for Postgres, Neon and Cloudflare D1. On Neon, `db.transaction`
 
 More on the package page: [openprim.net/packages/db](https://openprim.net/packages/db)
 
+```sh
+npm install @openprim/db drizzle-orm pg
+```
+
+`pg` is the driver for the first example. For another database, take its driver instead: `@neondatabase/serverless`, `postgres` or
+`@electric-sql/pglite`. Cloudflare D1 needs none.
+
 ## Postgres with pg
 
 ```ts
@@ -17,7 +24,7 @@ await db.transaction(async tx => {
 await db.close()
 ```
 
-Install `pg` for it. The address opens a pool, so make `db` once per process on Node, and once per request on
+`schema` holds your Drizzle tables. The address opens a pool, so make `db` once per process on Node, and once per request on
 Workers. When a connection breaks while nobody uses it, `onError` hears of it, or `console.error` without one.
 
 Pass your own pool instead of the address to set how many connections it opens. Then you listen for its errors and end it

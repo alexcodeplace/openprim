@@ -294,7 +294,7 @@ describe('fields staged import',()=>{
     expect(await db.execute(sql`SELECT path,node_id FROM field_value_nodes ORDER BY path`)).toEqual(before)
   })
 
-  it('rejects a staged prefix that could exceed the D1 rollback evidence bound', async () => {
+  it('stages and rolls back more than one value of D1 takes', async () => {
     const d1 = await d1Fixture()
     const registry = createFieldTypeRegistry()
     const code = await emptyCodeRegistry()
@@ -321,15 +321,13 @@ describe('fields staged import',()=>{
     const definitions = await prepareResumeFieldsImportD1(d1, sessionId, 2,
       command('bounded:definitions', plan, started.result), registry, code, auth)
     await d1.batch(definitions.items)
-    let preparations = 0
-    await expect(prepareResumeFieldsImportD1({
-      execute: d1.execute,
-      prepare: <Row>(statement: SQLWrapper) => { preparations++; return d1.prepare<Row>(statement) },
-    }, sessionId, 2, command('bounded:entities', plan, definitions.result), registry, code, auth))
-      .rejects.toMatchObject({ code: 'limit', field: 'staging.prefix' })
-    expect(preparations).toBe(0)
-    expect(await d1.execute(sql`SELECT version, next_section AS section, next_offset AS offset
-      FROM fields_import_journal WHERE import_id = ${sessionId}`)).toEqual([{ version: 1, section: 'entities', offset: 0 }])
+    const entities = await prepareResumeFieldsImportD1(d1, sessionId, 2, command('bounded:entities', plan, definitions.result), registry, code, auth)
+    await d1.batch(entities.items)
+    const staged = async () => (await d1.execute<{ count: number }>(sql`SELECT COUNT(*) AS count FROM fields_import_staging WHERE host_session_id = ${sessionId} AND section = 'entities'`))[0]!.count
+    expect(await staged()).toBe(2)
+    const rollback = await prepareRollbackFieldsImportD1(d1, sessionId, command('bounded:rollback', plan, entities.result), registry, code, auth)
+    await d1.batch(rollback.items)
+    expect([rollback.result.state, await staged()]).toEqual(['rolledBack', 0])
   })
 
   it('stages the seven-row linked D1 definition section with one corpus read and checked insert', async () => {

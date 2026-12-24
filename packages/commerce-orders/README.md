@@ -4,11 +4,19 @@ Orders for an ecommerce app in TypeScript, in your own Postgres with Drizzle: cr
 
 More on the package page: [openprim.net/packages/commerce-orders](https://openprim.net/packages/commerce-orders)
 
+```sh
+npm install @openprim/commerce-orders @openprim/db @openprim/util drizzle-orm
+```
+
+`pushSchema(db)` makes the tables, once. If you use Drizzle's migrations, add `ordersSchema` to your schema.
+
 ## Who may do what
 
 Every call that reads or changes an order takes who asks, right after the database:
 
 ```ts
+import { getOrderById, listOrders } from '@openprim/commerce-orders'
+import { executeRefund } from '@openprim/commerce-orders/returns'
 import { system } from '@openprim/util/actor'
 
 await getOrderById(db, user, orderId)                   // `user` is what your sign-in returns: { userId, capabilities }

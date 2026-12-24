@@ -1,5 +1,6 @@
 import { asc, eq, inArray, sql } from 'drizzle-orm'
 import { boolean, integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import type { TransactionalDatabase } from '@openprim/db'
 import { pglite } from '@openprim/db/pglite'
 import { pushSchema as pushCatalog, product, variant, variantPrice } from '@openprim/commerce-catalog'
 import { pushSchema as pushInventory, setInventory } from '@openprim/commerce-inventory'
@@ -106,6 +107,11 @@ export function request(operationId = 'purchase-one'): PreparePurchaseInput {
 }
 export async function makePurchaseFixture(): Promise<PurchaseFixtureDb> {
   const db = pglite(purchaseFixtureSchema)
+  await pushPurchaseFixture(db)
+  return db
+}
+/** For a database of another kind, such as a real Postgres with several connections. */
+export async function pushPurchaseFixture(db: TransactionalDatabase<PurchaseFixtureSchema>): Promise<void> {
   await pushCatalog(db); await pushInventory(db); await pushOrders(db); await pushAccountsSchema(db)
   await pushOrderFinanceSchema(db); await pushPromotions(db)
   await pushFulfillment(db); await pushManualSchema(db)
@@ -135,9 +141,8 @@ export async function makePurchaseFixture(): Promise<PurchaseFixtureDb> {
   ]
   for (const statement of statements) await db.execute(statement)
   await pushProgramsSchema(db); await pushProgramConversionsSchema(db); await pushWelcomeSchema(db); await pushPurchaseSchema(db)
-  return db
 }
-export async function resetPurchaseFixture(db: PurchaseFixtureDb): Promise<void> {
+export async function resetPurchaseFixture(db: TransactionalDatabase<PurchaseFixtureSchema>): Promise<void> {
   await db.execute(sql`TRUNCATE purchase_program_budget, purchase_program, purchase_delivery, purchase_line, purchase_session,
     order_finance_refund_item, order_finance_refund, order_finance_item, order_finance, refund_intent, order_line, vendor_split, order_step, "order",
     stock_reservation, inventory_item, promo_reservation_line, promo_reservation, promo_recipient, promo_user_usage, promo,

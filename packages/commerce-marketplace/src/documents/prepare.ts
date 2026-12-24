@@ -8,7 +8,7 @@ import { issuerScope } from './keys.js'
 import { loadSource, checkedPlans, components, type PlanRow, type Source } from './source.js'
 import { mappingView, type MappingRow } from './rows.js'
 import { saleInput, refundInput } from './build.js'
-import { integrity, MarketplaceDocumentError, safely } from './errors.js'
+import { integrity, MarketplaceDocumentError, safely, unconfigured } from './errors.js'
 import type { MarketplaceDocumentDependencies, MarketplaceDocument, MarketplaceDocumentBatch } from './types.js'
 import * as capture from './capture.js'
 import * as v from './validate.js'
@@ -26,9 +26,9 @@ export async function expectedRefundInput<S extends MarketplaceDocumentsSchema>(
   if (!refund.items.some(item => ids.has(item.itemId))) return null
   const [original] = await tx.select().from(marketplaceInvoiceDocument).where(and(eq(marketplaceInvoiceDocument.planId, plan.id),
     eq(marketplaceInvoiceDocument.kind, 'sale'), isNull(marketplaceInvoiceDocument.refundId))).limit(1)
-  if (!original) throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_UNCONFIGURED')
+  if (!original) throw unconfigured('saleDocument', `The invoice of purchase ${source.purchase.id} is not prepared yet, so there is nothing to credit`)
   const issued = await mappingView(tx, original, plan)
-  if (issued.document.state !== 'issued') throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_UNCONFIGURED')
+  if (issued.document.state !== 'issued') throw unconfigured('saleDocument', `The invoice of purchase ${source.purchase.id} is not issued yet, so there is nothing to credit`)
   return refundInput(source, plan, refund, issued.id)
 }
 export function sourceDocumentHash(plan: PlanRow, input: PrepareInvoiceDocumentInput): Promise<string> {

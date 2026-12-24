@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import { createInTurn } from '@openprim/db/locking'
 import { OrderMigrateError } from './errors.js'
 import type { OrdersSchema } from './schema.js'
 
@@ -107,7 +108,7 @@ const MIGRATION_STATEMENTS = [
 export async function pushSchema(db: Querier<OrdersSchema>): Promise<void> {
   try {
     for (const statement of MIGRATION_STATEMENTS) {
-      await db.execute(statement)
+      await db.execute(createInTurn(statement))
     }
     await upgradeOrderFinanceMarkers(db)
     await db.execute(sql`ALTER TABLE "order" ADD COLUMN IF NOT EXISTS shipping bigint NOT NULL DEFAULT 0`)
@@ -127,7 +128,7 @@ export async function upgradeOrderFinanceMarkers<S extends OrdersSchema>(db: Que
   await db.execute(sql`ALTER TABLE refund_intent ADD COLUMN IF NOT EXISTS lines jsonb`)
   await db.execute(sql`ALTER TABLE refund_intent ADD COLUMN IF NOT EXISTS operation_id text`)
   await db.execute(sql`ALTER TABLE refund_intent ADD COLUMN IF NOT EXISTS result_key text`)
-  await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS uq_refund_intent_operation ON refund_intent (order_id, operation_id)`)
+  await db.execute(createInTurn(sql`CREATE UNIQUE INDEX IF NOT EXISTS uq_refund_intent_operation ON refund_intent (order_id, operation_id)`))
   await db.execute(sql`ALTER TABLE "order"
     ADD COLUMN IF NOT EXISTS paid_at timestamptz,
     ADD COLUMN IF NOT EXISTS shipping_tax_minor bigint,

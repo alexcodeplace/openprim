@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import { createInTurn } from '@openprim/db/locking'
 import { MAX_QUANTITY } from './internal/bigint.js'
 import type { MeteringSchema } from './schema.js'
 
@@ -122,17 +123,13 @@ const MIGRATION_STATEMENTS = [
     $$ LANGUAGE plpgsql
   `,
   sql`
-    DROP TRIGGER IF EXISTS metering_usage_event_append_only ON metering_usage_event
-  `,
-  sql`
+    DROP TRIGGER IF EXISTS metering_usage_event_append_only ON metering_usage_event;
     CREATE TRIGGER metering_usage_event_append_only
       BEFORE UPDATE OR DELETE ON metering_usage_event
       FOR EACH ROW EXECUTE FUNCTION metering_usage_event_append_only()
   `,
   sql`
-    DROP TRIGGER IF EXISTS metering_usage_event_append_only_truncate ON metering_usage_event
-  `,
-  sql`
+    DROP TRIGGER IF EXISTS metering_usage_event_append_only_truncate ON metering_usage_event;
     CREATE TRIGGER metering_usage_event_append_only_truncate
       BEFORE TRUNCATE ON metering_usage_event
       FOR EACH STATEMENT EXECUTE FUNCTION metering_usage_event_append_only()
@@ -142,7 +139,7 @@ const MIGRATION_STATEMENTS = [
 export async function pushSchema(db: Querier<MeteringSchema>): Promise<void> {
   try {
     for (const statement of MIGRATION_STATEMENTS) {
-      await db.execute(statement)
+      await db.execute(createInTurn(statement))
     }
   } catch (error) {
     throw new MeteringMigrateError(error instanceof Error ? error.message : String(error))

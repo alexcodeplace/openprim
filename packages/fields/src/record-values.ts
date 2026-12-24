@@ -219,7 +219,7 @@ async function mergeValues(
     }
   }
   const filled = withoutEmpty(group.fields, next, clones)
-  const empty = emptyRequired(group.fields, filled)
+  const empty = emptyRequired(group.fields, before ? stays : null, next, mayEditReadOnly, clones)
   if (empty !== undefined) throw new FieldValidationError(at(empty), 'is required')
   const changed = mayEditReadOnly ? null : await changedReadOnly(group.fields.filter(({ key }) => input[key] !== undefined), stays, filled, group.key, clones)
   if (changed) throw new FieldValidationError(changed, 'is read-only')

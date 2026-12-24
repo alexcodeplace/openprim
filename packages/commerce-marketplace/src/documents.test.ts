@@ -116,12 +116,16 @@ describe('marketplace actual-source documents', () => {
   it('rolls back original order/stock claims when an issuer or buyer party is unavailable', async () => {
     const a = await listing(db), actor = await buyer(), deps = dependencies()
     await expect(db.transaction(tx => prepareMarketplacePurchase(tx, deps, actor, purchaseInput([a]), attribution)))
-      .rejects.toMatchObject({ code: 'MARKETPLACE_DOCUMENT_UNCONFIGURED' })
+      .rejects.toMatchObject({ code: 'MARKETPLACE_DOCUMENT_UNCONFIGURED', field: 'issuer', message: expect.stringContaining(a.vendorId) })
     expect((await readRows(sql`SELECT id FROM "order"`)).length).toBe(0)
     expect((await readRows(sql`SELECT id FROM stock_reservation`)).length).toBe(0)
     const configured = await seller()
     await db.execute(sql`DELETE FROM invoice_fixture_party WHERE user_id=${actor.userId}::uuid`)
-    await expect(db.transaction(tx => prepareMarketplacePurchase(tx, deps, actor, purchaseInput([configured]), attribution))).rejects.toBeDefined()
+    const otherPolicy = { ...deps, policy: { ...deps.policy, rules: deps.policy.rules.map(rule => ({ ...rule, currency: 'USD' })) } }
+    await expect(db.transaction(tx => prepareMarketplacePurchase(tx, otherPolicy, actor, purchaseInput([configured]), attribution)))
+      .rejects.toMatchObject({ code: 'MARKETPLACE_DOCUMENT_UNCONFIGURED', field: 'policy', message: expect.stringContaining('EUR') })
+    await expect(db.transaction(tx => prepareMarketplacePurchase(tx, deps, actor, purchaseInput([configured]), attribution)))
+      .rejects.toMatchObject({ code: 'MARKETPLACE_DOCUMENT_UNCONFIGURED', field: 'buyerParty' })
     expect((await readRows(sql`SELECT id FROM "order"`)).length).toBe(0)
   })
 
@@ -129,7 +133,7 @@ describe('marketplace actual-source documents', () => {
     const a = await seller(), actor = await buyer(), deps = dependencies()
     const paid = await pay(db, await rawPrepare(db, [a], actor, deps.purchase))
     await expect(db.transaction(tx => prepareMarketplaceSaleDocuments(tx, deps, paid.purchase.id)))
-      .rejects.toMatchObject({ code: 'MARKETPLACE_DOCUMENT_UNCONFIGURED' })
+      .rejects.toMatchObject({ code: 'MARKETPLACE_DOCUMENT_UNCONFIGURED', field: 'purchase' })
     expect((await readRows(sql`SELECT id FROM purchase_invoice_plan`)).length).toBe(0)
   })
 

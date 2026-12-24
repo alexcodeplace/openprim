@@ -2274,6 +2274,9 @@ importers:
       '@openprim/mail':
         specifier: workspace:^
         version: link:../mail
+      '@openprim/util':
+        specifier: workspace:^
+        version: link:../util
     devDependencies:
       '@tooling/tsdown-config':
         specifier: workspace:*
