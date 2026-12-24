@@ -41,7 +41,7 @@ export async function freezePrograms<S extends PurchaseDbSchema>(tx: PostgresTra
       },
     } }
     const conversion: ProgramConversion = hasSignup
-      ? await freezeSignupReferralConversion<S>(tx, bridge, { userId: row.buyerUserId }, { checkoutId: row.orderId, buyerUserId: row.buyerUserId, programKey: program.programKey })
+      ? await freezeSignupReferralConversion<S>(tx, bridge, { userId: row.buyerUserId, capabilities: [] }, { checkoutId: row.orderId, buyerUserId: row.buyerUserId, programKey: program.programKey })
       : await freezeProgramConversion<S>(tx, bridge, { checkoutId: row.orderId, buyerUserId: row.buyerUserId,
         receiptId: program.source === 'receipt' ? attribution.receipts.find(item => item.programKey === program.programKey)?.receiptId ?? null : null,
         visitorRef: attribution.visitorRef, policy: program.policy })
