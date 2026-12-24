@@ -66,7 +66,7 @@ export async function issueVoucher(
       ${unitIndex},
       ${input.vendorId},
       'UNREDEEMED',
-      ${input.expiresAt}
+      ${input.expiresAt?.toISOString() ?? null}::timestamptz
     )`
   })
 
