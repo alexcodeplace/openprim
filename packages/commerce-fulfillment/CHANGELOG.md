@@ -1,5 +1,149 @@
 # @openprim/commerce-fulfillment
 
+## 0.5.0
+
+### Minor Changes
+
+- c6587c9: Paths that only repeated the main one are gone, and so is a tax rule that knew one country.
+  
+  | Before | After |
+  |---|---|
+  | `@openprim/commerce-checkout/reconcile` | `@openprim/commerce-checkout` |
+  | `@openprim/commerce-fulfillment/digital`, `/voucher`, `/physical` | `@openprim/commerce-fulfillment` |
+  | `resolveTaxability({ supplier, customer, supplyType })` from `@openprim/tax/taxability` | gone. It knew only that a seller in Israel charges no VAT to buyers abroad. `@openprim/tax/calculator` works out the tax for an address, with the rates of Stripe or your own |
+- cb58200: Who does something is what your sign-in returns, `{ userId, capabilities }`, and comes right after the database. A permission with a name takes the place of `isAdmin`. Your own webhooks and timers pass `system`.
+  
+  ```ts
+  import { system, type Actor } from '@openprim/util/actor'
+  ```
+  
+  | Before | After |
+  |---|---|
+  | `{ userId, isAdmin: true }` | `{ userId, capabilities: ['orders.manage'] }`, or `system` where nobody is signed in |
+  | `{ userId }` | `{ userId, capabilities: [] }` |
+  | `{ vendorId }`, `{ userId, vendorId }` | `{ userId, capabilities, vendorId }`. `userId` is always there |
+  | `getOrderById(db, orderId, actor)` | `getOrderById(db, actor, orderId)` |
+  | `executeRefund(db, orderId, lines, refund, actor, options)` | `executeRefund(db, actor, orderId, lines, refund, options)` |
+  | `issueDownloadToken(db, grantId, requester, storage, options)` | `issueDownloadToken(db, requester, grantId, storage, options)` |
+  | `getCheckoutStatus(deps, orderId, buyer)` | `getCheckoutStatus(deps, buyer, orderId)` |
+  | `approveVendor(tx, vendorId, admin)`, `suspendVendor(tx, vendorId, admin)` | `approveVendor(tx, actor, vendorId)`, `suspendVendor(tx, actor, vendorId)` |
+  | `setVendorCommissionRate(tx, vendorId, admin, bps)` | `setVendorCommissionRate(tx, actor, vendorId, bps)` |
+  | `type Actor` from `@openprim/commerce-orders` (also `/contract`), `@openprim/commerce-orders-react` and `@openprim/commerce-fulfillment` | `type Actor` from `@openprim/util/actor`, and `type OrderActor` from `@openprim/commerce-orders`, which can have a `vendorId` |
+  | `type CheckoutUser` from `@openprim/commerce-checkout/paypal` and `/stripe`, `type AffiliateUser` from `@openprim/affiliate` | `type Actor` from `@openprim/util/actor`. `capabilities` is a list or a set |
+  | `type PurchaseActor` from `@openprim/commerce-checkout/purchase`, `type ProgramActor` from `@openprim/affiliate/programs` and `/welcome` | `type Actor` from `@openprim/util/actor` |
+  | `AdjustmentNotAllowedError`, `isAdjustmentNotAllowedError` from `@openprim/affiliate` | `PermissionDeniedError`, `isPermissionDeniedError` from `@openprim/util/actor` |
+  
+  **Give these permissions to the people who had `isAdmin`.** Nobody has one by default:
+  
+  | Permission | For |
+  |---|---|
+  | `orders.manage` | every order, refunds, parcels, and the purchases of a marketplace |
+  | `vendors.manage` | the sellers of a marketplace: their products, commission, terms, payouts and invoices |
+  | `affiliate.manage` | the balances of partners, and the partner programs of a marketplace |
+  
+  - `cancelReadyPurchase` takes `system`, so your timer doesn't need the ID of the buyer.
+  - `configureVendorTerms`, `reviewVendor`, `sendVendorPayout` and `reviewReferralWelcome` save who decided. They need a person with a UUID, and refuse `system`.
+  - What is saved stays the same, and a call that was made before the update can be repeated after it.
+- 6451e34: Purchases from several sellers, and the partner programs that belong to them, move to the marketplace packages. `@openprim/commerce-checkout` is for a shop with one seller, and needs four packages less.
+  
+  | Before | After |
+  |---|---|
+  | `@openprim/commerce-checkout/purchase` | `@openprim/commerce-marketplace/purchase` |
+  | `@openprim/commerce-checkout/paypal/purchase` | `@openprim/commerce-marketplace/paypal` |
+  | `@openprim/commerce-checkout-react/purchase` | `@openprim/commerce-marketplace-react/purchase` |
+  | `@openprim/commerce-inventory/commitments` | `@openprim/commerce-marketplace/commitments` |
+  | `@openprim/commerce-fulfillment/manual` | `@openprim/commerce-marketplace/manual` |
+  | `@openprim/affiliate/programs` | `@openprim/commerce-marketplace/programs` |
+  | `@openprim/affiliate/conversions` | `@openprim/commerce-marketplace/conversions` |
+  | `@openprim/affiliate/welcome` | `@openprim/commerce-marketplace/welcome` |
+  
+  - **The calls, the tables and what is saved stay the same.**
+  - **`@openprim/affiliate` stays the package for partners of a shop:** commissions, balances, fraud checks and payouts. `@openprim/affiliate-react` shows the programs, so it takes its types from the marketplace package now.
+  - **Do you run the fraud checks yourself for a program?** `ProgramEarnCtx` needs `evidence()` and `countBuyersWithIp(ipHash, windowHours)`. `@openprim/commerce-marketplace` passes both.
+  - **New:** `@openprim/affiliate` exports `evaluateReferralSignup`, and `@openprim/commerce-inventory/holds` has the steps that `consume` and `release` are made of, for packages that need rules of their own. `@openprim/commerce-fulfillment` exports `fulfillmentLineStepId`.
+  - **Is your shop the only seller?** Then `startCheckout`, `paypalCheckout` or `stripeCheckout` from `@openprim/commerce-checkout` do the job without vendors, partners and their settings.
+- e297137: Vouchers have a signed code and an end date.
+  
+  ```ts
+  const codes = createVoucherCodes(env.VOUCHER_SECRET) // openssl rand -hex 32
+  const qr = await codes.sign(voucherId, { validFor: '5m' })
+  
+  const voucherId = await codes.read(scanned)
+  await db.transaction((tx) => redeemVoucher(tx, { voucherId, scanningVendorId }))
+  ```
+  
+  `codes.read` throws `VoucherCodeError` for a code that isn't yours or is too old. `redeemVoucher` refuses a voucher whose money went back, so you don't cancel vouchers after a refund yourself.
+  
+  | Before | After |
+  | --- | --- |
+  | your own code to sign and check a QR code | `createVoucherCodes(secret)` with `sign` and `read` |
+  | `update voucher set expires_at = …` after `fulfillOrder` | `fulfillOrder({ …, voucherExpiresAt: (line, order) => date }, order)` |
+  | `update voucher set state = 'CANCELLED'` after a refund | not needed |
+  | the message `{ kind: 'voucher-issued', orderId, lineId, codes }` in `notify` | `{ kind: 'voucher-issued', orderId, lineId, voucherIds }` |
+  
+  **Do you save the messages of `notify` in a table?** The ones that wait there during the update still have `codes`. Let your worker read `message.voucherIds ?? message.codes` until they are sent.
+  
+  **Vouchers from before the update** work with the new codes: sign the ID of the voucher. They have no end unless you gave them one, and nothing in the table changes. Codes that your own code signed are not read by `createVoucherCodes`: if buyers have them on paper or in an email, keep your reader for these.
+
+### Patch Changes
+
+- 8d5772a: `db.execute(…)` gives a plain list of rows with every client of this package, in a transaction and outside of one. Before, it was a list in a transaction and with postgres-js, and an object with `rows` everywhere else.
+  
+  | Before | After |
+  | --- | --- |
+  | `const { rows } = await db.execute(query)` | `const rows = await db.execute(query)` |
+  | `(await db.execute(query)).rows[0]` | `(await db.execute(query))[0]` |
+  | `Array.isArray(result) ? result : result.rows` | `result`. A helper like this still runs until you delete it, but TypeScript no longer knows `result.rows` |
+  | `(await db.execute(query)).rowCount`, also `rowsAffected`, `affectedRows` or `count` | `(await db.execute(query)).length`, with `RETURNING id` at the end of the query |
+  | `await db.batch([db.execute(query)])` of the Neon client gives an object with `rows` for it | gives the rows |
+  | `(await fromDrizzle(db).execute(query)).rows` | `await fromDrizzle(db).execute(query)` |
+  | `(await withTransactionIdentity(db).execute(query)).rows` | `await withTransactionIdentity(db).execute(query)`. It changes the client that you give it |
+  | `{ execute(query): PromiseLike<unknown> }` as the `db` of `createFirstAdmin` | `Executes` from `@openprim/db`. Every client of `@openprim/db` fits it |
+  
+  TypeScript shows the code that has to change, except where a cast hides it. So also search for `as { rows` and `as any` beside `execute`.
+  
+  - **Update all `@openprim` packages together with this one,** because they now count on it.
+  - **Give the packages a client of `@openprim/db`, or your own through `fromDrizzle(db)`.** A plain Drizzle client no longer fits, because its `execute` gives what its driver gives.
+  - Your own Drizzle client stays as it is.
+  - New types: `Executes` for a function that only runs SQL, `PgliteClient` for what `pglite` gives, and `PostgresJsClient` for what `postgresJs` gives. So you can export a function that returns one of these clients.
+  - A query of Drizzle, such as `db.update(…)` without `returning()`, still gives what the driver gives.
+  - `db.$client.query(…)` belongs to the driver and still gives `rows`.
+- 8c5ba5a: The npm page of each package now says what it is for in the words that people search for, and its README starts with that.
+- Updated dependencies [2cbe0b6]
+- Updated dependencies [fa8c2af]
+- Updated dependencies [8695031]
+- Updated dependencies [d306041]
+- Updated dependencies [516809f]
+- Updated dependencies [0ceb76b]
+- Updated dependencies [6728ee3]
+- Updated dependencies [106fd14]
+- Updated dependencies [85297d9]
+- Updated dependencies [9c83f9d]
+- Updated dependencies [89294c9]
+- Updated dependencies [0ba6d58]
+- Updated dependencies [cb58200]
+- Updated dependencies [c19650e]
+- Updated dependencies [c1b2ec1]
+- Updated dependencies [d46a863]
+- Updated dependencies [b3a30c8]
+- Updated dependencies [ec20322]
+- Updated dependencies [ed8b69f]
+- Updated dependencies [6ec604a]
+- Updated dependencies [064afb1]
+- Updated dependencies [e09e69c]
+- Updated dependencies [8d5772a]
+- Updated dependencies [3d6782b]
+- Updated dependencies [05b6517]
+- Updated dependencies [7d1405f]
+- Updated dependencies [468f53e]
+- Updated dependencies [8141f96]
+- Updated dependencies [5036e4d]
+- Updated dependencies [382e670]
+- Updated dependencies [8c5ba5a]
+  - @openprim/util@0.6.0
+  - @openprim/db@0.5.0
+  - @openprim/commerce-orders@0.5.0
+
 ## 0.4.0
 
 ### Minor Changes

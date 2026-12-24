@@ -1,5 +1,49 @@
 # @openprim/menus-react
 
+## 0.2.0
+
+### Minor Changes
+
+- 90a0725: The menu editor comes with its route and its client:
+  
+  - `handleMenus(request, { db, origin, actor })` from `@openprim/menus/http` answers for the whole editor. Reading and writing need the right `menus.manage`, and a change from another website is refused.
+  - `httpMenus('/api/admin/menus')` from `@openprim/menus-react` is the `client` for `MenuEditor`. A client of your own works as before.
+- d8b6d6a: `<MenuEditor client={httpMenus('/api/admin/menus')} menuKey="main" availableTargets={…} />` needs nothing around it, and the hooks take the client as their first argument. After a new entry the menu stays on the screen, and so does the keyboard. When a menu can't be loaded, the editor says why.
+  
+  | Before | After |
+  |---|---|
+  | `<MenuProvider client={menus}><MenuEditor menuKey="main" availableTargets={targets} /></MenuProvider>` | `<MenuEditor client={menus} menuKey="main" availableTargets={targets} />` |
+  | `MenuProvider` and `useMenuClient` | gone |
+  | `const { menus } = useMenus({ initialData })` | `const { items } = useMenus(client, { initialData })` |
+  | `useMenuTree('main', { initialData })` | `useMenuTree(client, 'main', { initialData })` |
+  
+  - Both hooks say with `pending` that a change is on its way.
+  - A failed `createMenu`, `updateMenu` or `updateItem` is in `error`, too. An error shows up once: in `error` when your screen uses it, and nobody has to catch it then. Otherwise the call throws it to your `Button` or `Form`, and to the browser when nobody waits.
+  - **Make the client once,** outside your components or with `useMemo`. Another client starts again and shows nothing of the one before, so a hook that loads ends in an error that says so when the client is new in every render. If somebody else can sign in without a new page, give the screen the user as its `key`.
+  - A failed change takes back only itself, and the keyboard goes on at the next entry after one is removed.
+
+### Patch Changes
+
+- 8c5ba5a: The npm page of each package now says what it is for in the words that people search for, and its README starts with that.
+- Updated dependencies [2cbe0b6]
+- Updated dependencies [fa8c2af]
+- Updated dependencies [8695031]
+- Updated dependencies [5f82b27]
+- Updated dependencies [516809f]
+- Updated dependencies [0ceb76b]
+- Updated dependencies [90a0725]
+- Updated dependencies [ff71a31]
+- Updated dependencies [d46a863]
+- Updated dependencies [6ec604a]
+- Updated dependencies [05b6517]
+- Updated dependencies [468f53e]
+- Updated dependencies [8141f96]
+- Updated dependencies [5036e4d]
+- Updated dependencies [382e670]
+- Updated dependencies [8c5ba5a]
+  - @openprim/util@0.6.0
+  - @openprim/menus@0.3.0
+
 ## 0.1.5
 
 ### Patch Changes

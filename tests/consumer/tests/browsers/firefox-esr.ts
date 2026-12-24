@@ -41,21 +41,17 @@ function firefoxEsrExecutable(): string {
   return process.env.PLATFORM_FIREFOX_ESR_EXECUTABLE || join(firefoxDir(), 'firefox', 'firefox')
 }
 
-// A download server that does not answer at once gets two more tries. The digest is checked afterwards.
-async function connect(url: string, triesLeft = 2): Promise<Response> {
+// A download that does not start or breaks off gets two more tries. The digest is checked afterwards.
+async function download(url: string, file: string, triesLeft = 2): Promise<void> {
   try {
-    return await fetch(url, { signal: AbortSignal.timeout(600_000) })
+    const response = await fetch(url, { signal: AbortSignal.timeout(600_000) })
+    if (!response.ok) throw new Error(`download failed: ${response.status} ${url}`)
+    writeFileSync(file, Buffer.from(await response.arrayBuffer()))
   } catch (error) {
     if (triesLeft === 0) throw error
     await new Promise(resolve => setTimeout(resolve, 3_000))
-    return connect(url, triesLeft - 1)
+    return download(url, file, triesLeft - 1)
   }
-}
-
-async function download(url: string, file: string): Promise<void> {
-  const response = await connect(url)
-  if (!response.ok) throw new Error(`download failed: ${response.status} ${url}`)
-  writeFileSync(file, Buffer.from(await response.arrayBuffer()))
 }
 
 async function digest(file: string, algorithm: string, encoding: 'hex' | 'base64'): Promise<string> {

@@ -1,5 +1,87 @@
 # @openprim/commerce-inventory
 
+## 0.4.0
+
+### Minor Changes
+
+- 6451e34: Purchases from several sellers, and the partner programs that belong to them, move to the marketplace packages. `@openprim/commerce-checkout` is for a shop with one seller, and needs four packages less.
+  
+  | Before | After |
+  |---|---|
+  | `@openprim/commerce-checkout/purchase` | `@openprim/commerce-marketplace/purchase` |
+  | `@openprim/commerce-checkout/paypal/purchase` | `@openprim/commerce-marketplace/paypal` |
+  | `@openprim/commerce-checkout-react/purchase` | `@openprim/commerce-marketplace-react/purchase` |
+  | `@openprim/commerce-inventory/commitments` | `@openprim/commerce-marketplace/commitments` |
+  | `@openprim/commerce-fulfillment/manual` | `@openprim/commerce-marketplace/manual` |
+  | `@openprim/affiliate/programs` | `@openprim/commerce-marketplace/programs` |
+  | `@openprim/affiliate/conversions` | `@openprim/commerce-marketplace/conversions` |
+  | `@openprim/affiliate/welcome` | `@openprim/commerce-marketplace/welcome` |
+  
+  - **The calls, the tables and what is saved stay the same.**
+  - **`@openprim/affiliate` stays the package for partners of a shop:** commissions, balances, fraud checks and payouts. `@openprim/affiliate-react` shows the programs, so it takes its types from the marketplace package now.
+  - **Do you run the fraud checks yourself for a program?** `ProgramEarnCtx` needs `evidence()` and `countBuyersWithIp(ipHash, windowHours)`. `@openprim/commerce-marketplace` passes both.
+  - **New:** `@openprim/affiliate` exports `evaluateReferralSignup`, and `@openprim/commerce-inventory/holds` has the steps that `consume` and `release` are made of, for packages that need rules of their own. `@openprim/commerce-fulfillment` exports `fulfillmentLineStepId`.
+  - **Is your shop the only seller?** Then `startCheckout`, `paypalCheckout` or `stripeCheckout` from `@openprim/commerce-checkout` do the job without vendors, partners and their settings.
+- 0ba6d58: Stock says `variantId` like the catalog, the cart and the orders, and a promotion has a `percent`. Nothing changes in your tables: the columns `sku_id` and `value_bps` stay, with everything in them, and there is nothing to migrate.
+  
+  | Before | After |
+  | --- | --- |
+  | `setInventory(tx, { skuId, quantityTotal, vendorId })` | `setInventory(tx, { variantId, quantityTotal, vendorId })` |
+  | `setOwnedInventory(tx, { skuId, vendorId, quantityTotal })` | `setOwnedInventory(tx, { variantId, vendorId, quantityTotal })` |
+  | `reserve(tx, { skuId, qty, holderRef, now, ttlMs })` | `reserve(tx, { variantId, qty, holderRef, now, ttlMs })` |
+  | `putBack(tx, { key, skuId, qty, reservationId })` or with `soldOn` | `putBack(tx, { key, variantId, qty, reservationId })` |
+  | `error.skuId` of `OversoldError`, `InventoryItemNotFoundError` and `ReturnExceedsSoldError` | `error.variantId` |
+  | `error.field === 'skuId'` of `InventoryValidationError` and `StockReservationError` | `error.field === 'variantId'` |
+  | `inventoryItem.skuId`, `stockReservation.skuId` and `stockReturn.skuId` in your own Drizzle queries | `.variantId` |
+  | `skuId` in the types `InventoryItem`, `ReserveArgs`, `OwnedInventoryInput` and `StockReservation`, which `lockReservation` and `getStockReservation` return | `variantId` |
+  | `readCommitment` of your `StockCommitmentReader` returns `{ reservationId, holderRef, skuId, qty, state }` | `{ reservationId, holderRef, variantId, qty, state }` |
+  | `definition: { kind: 'percentage', valueBps: 1250, … }` for `createPromotion` and `replacePromotion` | `definition: { kind: 'percentage', percent: 12.5, … }`, or `'12.5'` |
+  | `promotion.valueBps` from `getPromotion`, `listPromotions` and the other calls | `promotion.percent`, a number |
+  | `validatePromo` and `applyPromo` with `{ kind: 'percentage', valueBps: 1000 }` | `{ kind: 'percentage', percent: 10 }` |
+  | `error.field === 'valueBps'` of `PromoValidationError` and `PromotionError` | `error.field === 'percent'` |
+  
+  A percentage has at most two decimals. A `createPromotion` that you repeat after the update with the same `operationId` still finds its promotion.
+
+### Patch Changes
+
+- 8d5772a: `db.execute(…)` gives a plain list of rows with every client of this package, in a transaction and outside of one. Before, it was a list in a transaction and with postgres-js, and an object with `rows` everywhere else.
+  
+  | Before | After |
+  | --- | --- |
+  | `const { rows } = await db.execute(query)` | `const rows = await db.execute(query)` |
+  | `(await db.execute(query)).rows[0]` | `(await db.execute(query))[0]` |
+  | `Array.isArray(result) ? result : result.rows` | `result`. A helper like this still runs until you delete it, but TypeScript no longer knows `result.rows` |
+  | `(await db.execute(query)).rowCount`, also `rowsAffected`, `affectedRows` or `count` | `(await db.execute(query)).length`, with `RETURNING id` at the end of the query |
+  | `await db.batch([db.execute(query)])` of the Neon client gives an object with `rows` for it | gives the rows |
+  | `(await fromDrizzle(db).execute(query)).rows` | `await fromDrizzle(db).execute(query)` |
+  | `(await withTransactionIdentity(db).execute(query)).rows` | `await withTransactionIdentity(db).execute(query)`. It changes the client that you give it |
+  | `{ execute(query): PromiseLike<unknown> }` as the `db` of `createFirstAdmin` | `Executes` from `@openprim/db`. Every client of `@openprim/db` fits it |
+  
+  TypeScript shows the code that has to change, except where a cast hides it. So also search for `as { rows` and `as any` beside `execute`.
+  
+  - **Update all `@openprim` packages together with this one,** because they now count on it.
+  - **Give the packages a client of `@openprim/db`, or your own through `fromDrizzle(db)`.** A plain Drizzle client no longer fits, because its `execute` gives what its driver gives.
+  - Your own Drizzle client stays as it is.
+  - New types: `Executes` for a function that only runs SQL, `PgliteClient` for what `pglite` gives, and `PostgresJsClient` for what `postgresJs` gives. So you can export a function that returns one of these clients.
+  - A query of Drizzle, such as `db.update(…)` without `returning()`, still gives what the driver gives.
+  - `db.$client.query(…)` belongs to the driver and still gives `rows`.
+- 8c5ba5a: The npm page of each package now says what it is for in the words that people search for, and its README starts with that.
+- Updated dependencies [2cbe0b6]
+- Updated dependencies [8695031]
+- Updated dependencies [d306041]
+- Updated dependencies [85297d9]
+- Updated dependencies [d46a863]
+- Updated dependencies [ec20322]
+- Updated dependencies [ed8b69f]
+- Updated dependencies [064afb1]
+- Updated dependencies [e09e69c]
+- Updated dependencies [8d5772a]
+- Updated dependencies [3d6782b]
+- Updated dependencies [7d1405f]
+- Updated dependencies [468f53e]
+- Updated dependencies [8c5ba5a]
+  - @openprim/db@0.5.0
+
 ## 0.3.0
 
 ### Minor Changes
