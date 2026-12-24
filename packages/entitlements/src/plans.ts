@@ -38,6 +38,8 @@ export type PlanPeriod = {
 export type PlanMonthlyLimit = Omit<MonthlyLimit, 'overage'> & { overage: 'deny' | 'allow' }
 
 export type PlanMonthlyLimits<Monthly extends string> = {
+  /** From here `createMetering` knows the names, so that a wrong one doesn't compile. */
+  readonly '~meters': readonly Monthly[]
   resolve(subject: { account: string }, meter: Monthly, at: Date): Promise<PlanMonthlyLimit | null>
 }
 
@@ -263,6 +265,7 @@ export function definePlans<
     },
 
     monthlyLimits: (db) => ({
+      '~meters': [...names.monthly] as Monthly[],
       async resolve({ account }, meter, at) {
         if (!names.monthly.has(meter)) return null
         const { plan, amount } = await read(db, account, at)
