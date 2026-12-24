@@ -190,25 +190,26 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
     expect(await undoImport(to.db, editor, job, { sanitize })).toEqual({ id: job, state: 'undone' })
   }, 90_000)
 
-  it('moves a site of sixty entries, and says at once when a file is too big for D1', async () => {
+  it('moves a site of many entries, and says at once when one of them is too long for D1', async () => {
     await createEntry(from.db, admin, { type: 'note', slug: 'note', title: 'Note', body: '' }, { sanitize })
     const file = JSON.parse(JSON.stringify(await exportContent(from.db, admin, { types: ['note'] }))) as ContentArchive
     const many = (count: number): ContentArchive => ({ ...file, entries: Array.from({ length: count }, (_, index) => ({ ...file.entries[0]!, id: crypto.randomUUID(), slug: `note-${index}` })) })
     const total = async () => (await listEntries(to.db, admin, { types: ['note'], withTotal: true })).total
-    const sixty = many(60), keep = { sanitize, onConflict: 'keep' } as const
-    let job = await startImport(to.db, admin, sixty, keep)
-    while (job.state === 'applying') job = await continueImport(to.db, admin, job.id, sixty, { sanitize })
+    const site = many(260), keep = { sanitize, onConflict: 'keep' } as const
+    let job = await startImport(to.db, admin, site, keep)
+    while (job.state === 'applying') job = await continueImport(to.db, admin, job.id, site, { sanitize })
     await publishImport(to.db, admin, job.id, { sanitize })
-    expect(await total()).toBe(60)
+    expect(await total()).toBe(260)
     await undoImport(to.db, admin, job.id, { sanitize })
+    expect(await total()).toBe(0)
 
-    const large = many(230), { tooBig, conflicts } = await previewImport(to.db, admin, large, keep)
+    const large = { ...file, entries: [{ ...file.entries[0]!, body: 'x'.repeat(1_960_000) }] }, { tooBig, conflicts } = await previewImport(to.db, admin, large, keep)
     expect(conflicts).toEqual([])
     if (name === 'PostgreSQL') {
       expect(tooBig).toBeUndefined()
       return
     }
-    expect(tooBig).toMatch(/undoing it takes 9\d\d of 900 statements/)
+    expect(tooBig).toMatch(/takes 1\.97 MB of 1\.95 MB in one row/)
     await expect(startImport(to.db, admin, large, keep)).rejects.toMatchObject({ code: 'limit', detail: tooBig, publicError: { status: 413 } })
   }, 120_000)
 })
