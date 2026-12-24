@@ -6,14 +6,14 @@ import { sql, type SQLWrapper } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
-import { createEmailOwnership, emailOwnershipCreationSql, isEmailOwnershipError } from './email-ownership.js'
+import { createFirstAdmin, isFirstAdminError, pushSchema } from './first-admin.js'
 import { createCustomEngine } from './engine-custom/engine.js'
 import { authUsersCreationSql, customAuthSchema, userSessionsCreationSql } from './engine-custom/index.js'
 
 const seedPassword = 'example owner password'
 const pepper = { currentVersion: 'v1', secrets: { v1: 'test owner pepper' } }
 const config = {
-  scope: 'site-setup', ownerRole: 'admin', verificationPage: 'https://example.test/install',
+  scope: 'site-setup', role: 'admin', page: 'https://example.test/install',
   from: 'setup@example.test', pepper,
 }
 
@@ -24,13 +24,13 @@ function proofFrom(message: MailMessage): string {
   const href = message.text?.split('\n').at(-1)
   if (!href) throw new Error('Missing verification link')
   const link = new URL(href)
-  expect(link.origin + link.pathname + link.search).toBe(config.verificationPage)
+  expect(link.origin + link.pathname + link.search).toBe(config.page)
   const proof = new URLSearchParams(link.hash.slice(1)).get('proof')
   if (!proof) throw new Error('Missing delivered proof')
   return proof
 }
 
-describe.each(['sqlite', 'postgres'] as const)('verified email ownership on %s', dialect => {
+describe.each(['sqlite', 'postgres'] as const)('the first admin on %s', dialect => {
   let db: QueryDb
   let postgres: Awaited<ReturnType<typeof startNativeProofDatabase<Schema>>> | undefined
   let sqlite: ReturnType<typeof createD1Client<Schema>> | undefined
@@ -40,8 +40,8 @@ describe.each(['sqlite', 'postgres'] as const)('verified email ownership on %s',
     messages.push(structuredClone(message))
     return { id: String(messages.length), provider: 'fixture' }
   } }
-  const provider = (scope = config.scope) => createEmailOwnership({
-    ...config, db, dialect, scope, mail, async rateLimit() { return true },
+  const provider = (scope = config.scope) => createFirstAdmin({
+    ...config, db, dialect, scope, mail, rateLimit: { limit: async ({ key }) => ({ success: !key.endsWith('too-often@example.test') }) },
   })
 
   async function rows(query: SQLWrapper) {
@@ -50,9 +50,9 @@ describe.each(['sqlite', 'postgres'] as const)('verified email ownership on %s',
   }
 
   async function setup(target: QueryDb) {
-    for (const ddl of [authUsersCreationSql(), userSessionsCreationSql(), emailOwnershipCreationSql()]) {
-      await target.execute(sql.raw(ddl))
-    }
+    for (const ddl of [authUsersCreationSql(), userSessionsCreationSql()]) await target.execute(sql.raw(ddl))
+    await pushSchema(target as ReturnType<typeof createD1Client<Schema>>)
+    await pushSchema(target as ReturnType<typeof createD1Client<Schema>>) // can run again
   }
 
   beforeAll(async () => {
@@ -80,7 +80,7 @@ describe.each(['sqlite', 'postgres'] as const)('verified email ownership on %s',
 
   it('mints a scoped, bounded proof from the delivered message and rotates it after the resend interval', async () => {
     const authority = provider()
-    await expect(authority.issue('Owner <owner@example.test>')).rejects.toSatisfy(isEmailOwnershipError)
+    await expect(authority.issue('Owner <owner@example.test>')).rejects.toSatisfy(isFirstAdminError)
     expect(messages).toHaveLength(0)
     const issued = await authority.issue('  Owner@example.test  ')
     expect(issued).toEqual({ validUntilMs: expect.any(Number) })
@@ -100,16 +100,21 @@ describe.each(['sqlite', 'postgres'] as const)('verified email ownership on %s',
     await authority.issue('owner@example.test')
     expect(await authority.verify(proof)).toBeNull()
     const replacement = proofFrom(messages[1]!)
-    expect((await authority.verify(replacement))?.subjectId).toBe(first?.subjectId)
+    expect((await authority.verify(replacement))?.userId).toBe(first?.userId)
     await db.execute(sql`UPDATE auth_email_owner_claims SET expires_at_ms = 0`)
     expect(await authority.verify(replacement)).toBeNull()
   })
 
+  it('asks the limiter before it sends anything', async () => {
+    await expect(provider().issue('Too-Often@example.test')).rejects.toMatchObject({ code: 'rate-limited', publicError: { code: 'FIRST_ADMIN_RATE_LIMITED', status: 429 } })
+    expect(messages).toHaveLength(0)
+  })
+
   it('tells a visitor about a wrong address, and nobody about a mistake in the settings', async () => {
-    await expect(provider().issue('nobody')).rejects.toMatchObject({ code: 'invalid', publicError: { code: 'EMAIL_OWNERSHIP_INVALID', status: 400 } })
+    await expect(provider().issue('nobody')).rejects.toMatchObject({ code: 'invalid', publicError: { code: 'FIRST_ADMIN_INVALID', status: 400 } })
     let mistake: unknown
     try { provider('not a scope') } catch (error) { mistake = error }
-    expect(isEmailOwnershipError(mistake)).toBe(true)
+    expect(isFirstAdminError(mistake)).toBe(true)
     expect(mistake).toMatchObject({ code: 'invalid', publicError: undefined })
   })
 
@@ -145,11 +150,11 @@ describe.each(['sqlite', 'postgres'] as const)('verified email ownership on %s',
     expect(settled.filter(result => result.status === 'fulfilled')).toHaveLength(1)
     const firstWon = settled[0].status === 'fulfilled'
     const winner = firstWon ? owner : other
-    expect(await rows(sql`SELECT id, roles FROM auth_users`)).toEqual([{ id: winner.subjectId, roles: '["admin"]' }])
+    expect(await rows(sql`SELECT id, roles FROM auth_users`)).toEqual([{ id: winner.userId, roles: '["admin"]' }])
     expect(await can('claim', winner)).toBe(false)
     expect(await can('replay', winner)).toBe(true)
     expect(await can('replay', firstWon ? other : owner)).toBe(false)
-    expect(await authority.verify(firstWon ? proof : alternateProof)).toMatchObject({ subjectId: winner.subjectId })
+    expect(await authority.verify(firstWon ? proof : alternateProof)).toMatchObject({ userId: winner.userId })
     await expect(authority.issue('other@example.test')).rejects.toMatchObject({ code: 'rate-limited' })
 
     const engine = createCustomEngine({
@@ -157,7 +162,7 @@ describe.each(['sqlite', 'postgres'] as const)('verified email ownership on %s',
       jwtSecrets: ['session test key'], pepper,
     })
     expect((await engine.signIn({ email: firstWon ? email : 'other@example.test', password: seedPassword })).principal.userId)
-      .toBe(winner.subjectId)
+      .toBe(winner.userId)
     await db.execute(sql`UPDATE auth_users SET roles = '["viewer"]'`)
     expect(await can('replay', winner)).toBe(false)
     await db.execute(sql`UPDATE auth_users SET roles = '["admin"]', session_version = 1`)

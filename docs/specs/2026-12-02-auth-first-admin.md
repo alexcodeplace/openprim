@@ -1,6 +1,6 @@
-# Verified email ownership contributions
+# The first admin of an empty site
 
-`@openprim/auth/email-ownership` lets a host establish its first custom-engine owner through a verified email link. A host supplies the claim scope, owner role, verification page, mail sender and rate limiter, and the pepper binding used for custom-engine sign-in. The host applies its request authorization and origin checks.
+`@openprim/auth/first-admin` lets a host create the first user of `createCustomAuth` through a verified email link. A host supplies the scope, role, page, mail sender and rate limiter, and the pepper binding used for custom-engine sign-in. The host applies its request authorization and origin checks.
 
 The capability uses the OpenPrim opaque-token primitive and sends the token only through the supplied Mail adapter. The verification page is a configured HTTPS destination, with the proof in the fragment for the host to submit privately. Issue responses carry only an expiration. Storage keeps the digest, scope, mailbox, stable random owner ID, expiry, and consumption marker. A resend changes the current token and preserves the owner ID. Expiry and resend checks use the database clock. Existing owner rows and a consumed challenge block issue. Provider failures expose redacted errors.
 
