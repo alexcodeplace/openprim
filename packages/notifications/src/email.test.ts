@@ -1,9 +1,14 @@
-import { describe, expect, it, vi } from 'vitest'
-import { createMail, MailProviderError } from '@openprim/mail'
-import { emailChannel } from './email.js'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { createMail, MailProviderError, type MailAdapter, type MailMessage } from '@openprim/mail'
+import { emailChannel, type EmailMessage, type MailSend } from './email.js'
 import { HtmlTemplateContextError, notify, type RenderedMessage } from './index.js'
 
 describe('emailChannel', () => {
+  it('takes the mail of @openprim/mail as it is', () => {
+    expectTypeOf<EmailMessage>().toEqualTypeOf<MailMessage>()
+    expectTypeOf<MailAdapter>().toExtend<{ send: MailSend }>()
+  })
+
   it('calls fake mail.send with the mapped MailMessage', async () => {
     /** @type {import('@openprim/mail').MailMessage | undefined} */
     let captured

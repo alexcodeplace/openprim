@@ -14,7 +14,6 @@ export default defineConfig(
       '@openprim/billing',
       '@openprim/billing/paypal',
       '@openprim/billing/stripe',
-      '@openprim/commerce-cart',
       '@openprim/commerce-catalog',
       '@openprim/commerce-fulfillment',
       '@openprim/commerce-orders',

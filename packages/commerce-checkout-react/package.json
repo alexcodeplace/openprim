@@ -42,8 +42,7 @@
   },
   "dependencies": {
     "@openprim/commerce-checkout": "workspace:^",
-    "@openprim/billing-react": "workspace:^",
-    "@openprim/commerce-orders-react": "workspace:^"
+    "@openprim/billing-react": "workspace:^"
   },
   "peerDependencies": {
     "react": ">=18",

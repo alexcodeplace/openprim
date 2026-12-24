@@ -100,7 +100,7 @@ await moderate(db, editor, comment.id, moderator) // for one that is there alrea
 
 It has 10 seconds. When it fails or takes longer, a new comment waits for you, and one that is there stays as it is. When the comment changes while the moderator reads it, `moderate` throws `CommentModerationConflictError`.
 
-`decisionModerator` asks a decision model of [`@openprim/ai`](https://www.npmjs.com/package/@openprim/ai) whether a text is spam. Only this import loads the AI package.
+`decisionModerator` asks a decision model whether a text is spam. The evaluation adapters of [`@openprim/ai`](https://www.npmjs.com/package/@openprim/ai) fit, when you install that package. An object of your own with the same `evaluate` fits, too.
 
 ```ts
 import { decisionModerator } from '@openprim/comments/moderation/decision'

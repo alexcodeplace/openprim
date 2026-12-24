@@ -66,6 +66,7 @@
     "drizzle-orm": "catalog:"
   },
   "devDependencies": {
+    "@openprim/tax": "workspace:*",
     "@electric-sql/pglite": "catalog:",
     "@openprim/billing": "workspace:*",
     "@openprim/db": "workspace:*",
@@ -82,7 +83,6 @@
     "vitest": "catalog:"
   },
   "optionalDependencies": {
-    "@openprim/ledger": "workspace:^",
-    "@openprim/tax": "workspace:^"
+    "@openprim/ledger": "workspace:^"
   }
 }

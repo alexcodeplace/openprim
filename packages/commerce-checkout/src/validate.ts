@@ -1,4 +1,4 @@
-import type { Cart, PriceSnapshot } from '@openprim/commerce-cart'
+import type { Cart, PriceSnapshot } from './cart.js'
 import type { CatalogSnapshot, StaleSplit } from './types.js'
 
 export type ValidateCheckoutInput = {

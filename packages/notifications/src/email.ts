@@ -1,5 +1,19 @@
-import type { MailMessage, MailProviderError, MailResult } from '@openprim/mail'
 import type { ChannelAdapter, ChannelResult, NotifyEvent, RenderedMessage } from './index.js'
+
+/** The email that your `mail.send` gets. `MailMessage` of `@openprim/mail` is the same type. */
+export type EmailMessage = {
+  from: string
+  to: string | string[]
+  replyTo?: string
+  cc?: string | string[]
+  bcc?: string | string[]
+  subject: string
+  html?: string
+  text?: string
+  headers?: Record<string, string>
+  tags?: Record<string, string>
+  idempotencyKey?: string
+}
 
 export type EmailRecipient = {
   to: string
@@ -15,13 +29,13 @@ export type EmailChannelOpts = {
     rendered: RenderedMessage,
     recipient: EmailRecipient,
     event?: NotifyEvent,
-  ) => MailMessage
+  ) => EmailMessage
 }
 
 function defaultMapMessage(
   rendered: RenderedMessage,
   recipient: EmailRecipient,
-): MailMessage {
+): EmailMessage {
   return {
     from: recipient.from,
     to: recipient.to,
@@ -33,9 +47,9 @@ function defaultMapMessage(
   }
 }
 
-export type MailSend = (msg: MailMessage) => Promise<MailResult>
+export type MailSend = (msg: EmailMessage) => Promise<{ id: string; duplicate?: true }>
 
-/** Thin bridge — delegates send to `@openprim/mail`, does not re-implement. */
+/** Sends with what you give it: `createMail` or an adapter of `@openprim/mail`, or a `send` of your own. */
 export function emailChannel(
   mail: { send: MailSend },
   opts?: EmailChannelOpts,
@@ -52,7 +66,7 @@ export function emailChannel(
         return { ok: true, id: result.id, duplicate: result.duplicate }
       } catch (err) {
         // By name and not by class: with two copies of @openprim/mail in an app, the other one's errors are of another class.
-        const { name, message, retryable } = (err ?? {}) as { name?: string } & Pick<MailProviderError, 'message' | 'retryable'>
+        const { name, message, retryable } = (err ?? {}) as { name?: string; message: string; retryable?: boolean }
         if (name === 'MailProviderError' || name === 'MailValidationError') {
           // A message that mail refuses is refused every time.
           return { ok: false, error: { message, retryable: name === 'MailProviderError' && retryable === true, code: name } }

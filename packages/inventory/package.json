@@ -45,8 +45,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@openprim/db": "workspace:^",
-    "@openprim/ledger": "workspace:^"
+    "@openprim/db": "workspace:^"
   },
   "peerDependencies": {
     "drizzle-orm": "catalog:"

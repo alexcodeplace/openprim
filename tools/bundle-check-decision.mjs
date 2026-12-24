@@ -18,12 +18,11 @@ for (const [subpath, names] of [
   })
   const text = isolated.outputFiles[0].text
   const inputs = Object.keys(isolated.metafile.inputs).join('\n').replaceAll('\\', '/')
-  const decision = subpath.endsWith('/decision')
-  if (subpath.startsWith('@openprim/comments') && !decision && (inputs.includes('packages/ai/') || inputs.includes('@openprim/ai/'))) {
-    throw new Error(`TREE-SHAKE FAIL: generic ${subpath} imports AI runtime`)
+  if (subpath.startsWith('@openprim/comments') && (inputs.includes('packages/ai/') || inputs.includes('@openprim/ai/'))) {
+    throw new Error(`TREE-SHAKE FAIL: ${subpath} imports AI runtime`)
   }
   for (const token of ['function systemOneEvaluation(', 'function vercelEvaluation(', 'GoogleGenAI', 'api.cloudflare.com', '/v1/systemone', 'Bearer ']) {
     if (text.includes(token)) throw new Error(`TREE-SHAKE FAIL: ${subpath} includes provider transport ${token}`)
   }
-  console.log(`TREE-SHAKE PASS: ${subpath} excludes ${decision || subpath === '@openprim/ai' ? 'provider transport' : 'AI runtime'}`)
+  console.log(`TREE-SHAKE PASS: ${subpath} excludes ${subpath === '@openprim/ai' ? 'provider transport' : 'AI runtime'}`)
 }

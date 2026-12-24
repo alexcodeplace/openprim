@@ -1,7 +1,7 @@
 import { and, eq, isNull, sql } from 'drizzle-orm'
-import type { CartLine } from '@openprim/commerce-cart'
 import { order, orderLine, type OrdersSchema } from '@openprim/commerce-orders'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
+import type { CartLine } from './cart.js'
 import { buildChargeKey } from './charge-key.js'
 import { CheckoutSetupError, CheckoutValidationError, isCheckoutValidationError, isPaymentUnclearError, OrderNotChargeableError, PaymentUnclearError } from './errors.js'
 import { failInTransaction } from './fail.js'

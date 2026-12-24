@@ -372,19 +372,19 @@ importers:
 
   packages/affiliate-react:
     dependencies:
-      '@openprim/affiliate':
-        specifier: workspace:^
-        version: link:../affiliate
-      '@openprim/commerce-marketplace':
-        specifier: workspace:^
-        version: link:../commerce-marketplace
-      '@openprim/ledger':
-        specifier: workspace:^
-        version: link:../ledger
       '@openprim/util':
         specifier: workspace:^
         version: link:../util
     devDependencies:
+      '@openprim/affiliate':
+        specifier: workspace:*
+        version: link:../affiliate
+      '@openprim/commerce-marketplace':
+        specifier: workspace:*
+        version: link:../commerce-marketplace
+      '@openprim/ledger':
+        specifier: workspace:*
+        version: link:../ledger
       '@testing-library/react':
         specifier: 'catalog:'
         version: 16.3.2(@testing-library/dom@10.4.1)(@types/react-dom@19.2.4(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
@@ -706,9 +706,6 @@ importers:
 
   packages/comments:
     dependencies:
-      '@openprim/ai':
-        specifier: workspace:^
-        version: link:../ai
       '@openprim/db':
         specifier: workspace:^
         version: link:../db
@@ -719,6 +716,9 @@ importers:
       '@electric-sql/pglite':
         specifier: 'catalog:'
         version: 0.5.5
+      '@openprim/ai':
+        specifier: workspace:*
+        version: link:../ai
       '@tooling/tsdown-config':
         specifier: workspace:*
         version: link:../../tooling/tsdown-config
@@ -919,9 +919,6 @@ importers:
       '@openprim/billing':
         specifier: workspace:^
         version: link:../billing
-      '@openprim/commerce-cart':
-        specifier: workspace:^
-        version: link:../commerce-cart
       '@openprim/commerce-catalog':
         specifier: workspace:^
         version: link:../commerce-catalog
@@ -950,6 +947,9 @@ importers:
       '@electric-sql/pglite':
         specifier: 'catalog:'
         version: 0.5.5
+      '@openprim/commerce-cart':
+        specifier: workspace:*
+        version: link:../commerce-cart
       '@tooling/pg-template':
         specifier: workspace:^
         version: link:../../tooling/pg-template
@@ -992,9 +992,6 @@ importers:
       '@openprim/commerce-checkout':
         specifier: workspace:^
         version: link:../commerce-checkout
-      '@openprim/commerce-orders-react':
-        specifier: workspace:^
-        version: link:../commerce-orders-react
     devDependencies:
       '@testing-library/react':
         specifier: 'catalog:'
@@ -1216,13 +1213,13 @@ importers:
       '@openprim/commerce-orders-react':
         specifier: workspace:^
         version: link:../commerce-orders-react
-      '@openprim/ledger':
-        specifier: workspace:^
-        version: link:../ledger
       '@openprim/util':
         specifier: workspace:^
         version: link:../util
     devDependencies:
+      '@openprim/ledger':
+        specifier: workspace:*
+        version: link:../ledger
       '@testing-library/react':
         specifier: 'catalog:'
         version: 16.3.2(@testing-library/dom@10.4.1)(@types/react-dom@19.2.4(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
@@ -1275,6 +1272,9 @@ importers:
       '@electric-sql/pglite':
         specifier: 'catalog:'
         version: 0.5.5
+      '@openprim/tax':
+        specifier: workspace:*
+        version: link:../tax
       '@tooling/pg-template':
         specifier: workspace:^
         version: link:../../tooling/pg-template
@@ -1312,9 +1312,6 @@ importers:
       '@openprim/ledger':
         specifier: workspace:^
         version: link:../ledger
-      '@openprim/tax':
-        specifier: workspace:^
-        version: link:../tax
 
   packages/commerce-orders-react:
     dependencies:
@@ -1496,9 +1493,6 @@ importers:
       '@openprim/fields':
         specifier: workspace:^
         version: link:../fields
-      '@openprim/search':
-        specifier: workspace:^
-        version: link:../search
       '@openprim/util':
         specifier: workspace:^
         version: link:../util
@@ -1509,6 +1503,9 @@ importers:
       '@embedded-postgres/linux-x64':
         specifier: 18.4.0-beta.17
         version: 18.4.0-beta.17
+      '@openprim/search':
+        specifier: workspace:*
+        version: link:../search
       '@tooling/pg-template':
         specifier: workspace:^
         version: link:../../tooling/pg-template
@@ -2073,9 +2070,6 @@ importers:
       '@openprim/db':
         specifier: workspace:^
         version: link:../db
-      '@openprim/ledger':
-        specifier: workspace:^
-        version: link:../ledger
     devDependencies:
       '@electric-sql/pglite':
         specifier: 'catalog:'
@@ -2437,9 +2431,6 @@ importers:
 
   packages/notifications:
     dependencies:
-      '@openprim/mail':
-        specifier: workspace:^
-        version: link:../mail
       '@openprim/util':
         specifier: workspace:^
         version: link:../util
@@ -2450,6 +2441,9 @@ importers:
       '@openprim/db':
         specifier: workspace:*
         version: link:../db
+      '@openprim/mail':
+        specifier: workspace:*
+        version: link:../mail
       '@tooling/tsdown-config':
         specifier: workspace:*
         version: link:../../tooling/tsdown-config

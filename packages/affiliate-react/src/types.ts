@@ -1,11 +1,7 @@
 import type { ReactNode } from 'react'
-import type { EnrollAffiliateInput, CreateProgramLinkInput, SetProgramLinkActiveInput,
-  ProgramEnrollment, ProgramLinkPage } from '@openprim/commerce-marketplace/programs'
-import type { ProgramConversionPage } from '@openprim/commerce-marketplace/conversions'
-import type { ReferralWelcome } from '@openprim/commerce-marketplace/welcome'
-import type { ReviewedPayout } from '@openprim/affiliate/payouts'
-import type { AccountBalance } from '@openprim/ledger/accounts'
 import type { ProgramBindingError } from './errors.js'
+import type { AccountBalance, CreateProgramLinkInput, EnrollAffiliateInput, ProgramConversionPage, ProgramEnrollment, ProgramLinkPage,
+  ReferralWelcome, ReviewedPayout, SetProgramLinkActiveInput } from './wire.js'
 
 export interface ProgramDisplayPolicy {
   programKey: string; kind: 'affiliate' | 'referral'; currency: string

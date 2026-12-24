@@ -13,7 +13,6 @@ export default defineConfig(
       '@openprim/db',
       '@openprim/billing',
       '@openprim/ledger',
-      '@openprim/tax',
       'drizzle-orm',
       '@openprim/util',
     ],

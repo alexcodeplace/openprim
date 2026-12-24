@@ -43,10 +43,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@openprim/affiliate": "workspace:^",
-    "@openprim/ledger": "workspace:^",
-    "@openprim/util": "workspace:^",
-    "@openprim/commerce-marketplace": "workspace:^"
+    "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
     "react": ">=18",
@@ -61,6 +58,9 @@
     }
   },
   "devDependencies": {
+    "@openprim/commerce-marketplace": "workspace:*",
+    "@openprim/ledger": "workspace:*",
+    "@openprim/affiliate": "workspace:*",
     "@testing-library/react": "catalog:",
     "@tooling/tsdown-config": "workspace:*",
     "@tooling/vitest-config": "workspace:^",
