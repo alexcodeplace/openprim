@@ -8,6 +8,7 @@ import { isFieldValidationError } from './errors.js'
 import { decodeFieldValueNodes, encodeFieldValueNodes, type FieldValueMap } from './values.js'
 import { legacyFieldGroupToFinalDefinition } from './definitions-pure.js'
 import type { EntityRef, SimpleFieldGroup } from './model.js'
+import { nextRevision } from './next-revision.js'
 import { canonicalFieldGroupHash, isFieldDefinitionVersionError, parseFieldGroupDefinition, type AnyFieldDefinition, type FieldGroup, type FieldPath, type FieldStorageValue, type FieldValueNodeRow, type FieldsTransaction } from './schema.js'
 import { requireAuthorizedFieldsContext, STORED_DOCUMENT_DEPTH, type AuthorizedFieldsContext, type FieldsAction, type FieldsContext } from './types.js'
 import type { CodeOptionsPage, OptionsPageDeactivateStrategy, OptionsPageImpact } from './options.js'
@@ -597,27 +598,27 @@ async function normalizeGroupCreation(definition: FieldGroup, context: FieldsCon
   return { key, normalized, authorized, canonicalHash, requestHash }
 }
 
-function groupCreationWrites(creation: Awaited<ReturnType<typeof normalizeGroupCreation>>) {
+function groupCreationWrites(creation: Awaited<ReturnType<typeof normalizeGroupCreation>>, revision: number) {
   const { key, normalized, canonicalHash } = creation
   const definition = JSON.stringify(normalized)
   const now = new Date().toISOString()
   return [
     sql`INSERT INTO field_group_definitions
       (key, origin, version, active, current_revision, canonical_hash, definition, created_at, updated_at)
-      VALUES (${key}, 'db', 1, ${normalized.active}, 1, ${canonicalHash}, ${definition}, ${now}, ${now})`,
+      VALUES (${key}, 'db', 1, ${normalized.active}, ${revision}, ${canonicalHash}, ${definition}, ${now}, ${now})`,
     sql`INSERT INTO field_definition_versions
       (group_key, revision, canonical_hash, definition, origin, created_at)
-      VALUES (${key}, 1, ${canonicalHash}, ${definition}, 'db', ${now})`,
+      VALUES (${key}, ${revision}, ${canonicalHash}, ${definition}, 'db', ${now})`,
   ] as const
 }
 
-function groupCreationReceipt(input: FieldGroupCreateInput, creation: Awaited<ReturnType<typeof normalizeGroupCreation>>): FieldsReceiptInput {
+function groupCreationReceipt(input: FieldGroupCreateInput, creation: Awaited<ReturnType<typeof normalizeGroupCreation>>, revision: number): FieldsReceiptInput {
   return {
     operationId: input.operationId,
     kind: fieldGroupCreateKind,
     context: creation.authorized,
     requestHash: creation.requestHash,
-    result: { key: creation.key, version: 1, revision: 1 },
+    result: { key: creation.key, version: 1, revision },
   }
 }
 
@@ -638,9 +639,10 @@ export async function createFieldGroup(
     return resolvedFinalGroup(row)
   }
   if (await finalGroupRow(tx, key)) throw new FieldsLifecycleError('validation', 'field-group key already exists', key)
-  for (const statement of groupCreationWrites(creation)) await tx.execute(statement)
-  await writeFieldsReceipt(tx, groupCreationReceipt(input, creation))
-  return Object.freeze({ ...normalized, origin: 'db', version: 1, revision: 1 })
+  const revision = await nextRevision(tx, 'group', key)
+  for (const statement of groupCreationWrites(creation, revision)) await tx.execute(statement)
+  await writeFieldsReceipt(tx, groupCreationReceipt(input, creation, revision))
+  return Object.freeze({ ...normalized, origin: 'db', version: 1, revision })
 }
 
 function assertD1GroupBounds(definition: string): void {
@@ -676,7 +678,7 @@ export async function prepareCreateFieldGroupD1(
   const receiptKey = sql`operation_id = ${input.operationId}`
   if (receipt) {
     const result = lifecycleRecord(receipt.result, 'field group creation receipt')
-    if (Object.keys(result).length !== 3 || result.key !== key || result.version !== 1 || result.revision !== 1 ||
+    if (Object.keys(result).length !== 3 || result.key !== key || result.version !== 1 || !Number.isSafeInteger(result.revision) ||
         !current || typeof current.definition !== 'string') {
       throw new FieldsLifecycleError('integrity', 'committed group receipt is unavailable')
     }
@@ -686,7 +688,7 @@ export async function prepareCreateFieldGroupD1(
       WHERE ${receiptKey} AND kind = ${fieldGroupCreateKind} AND principal_scope = ${principalScope(authorized)}
         AND request_hash = ${requestHash}
         AND json_extract(result, '$.key') = ${key} AND json_extract(result, '$.version') = 1
-        AND json_extract(result, '$.revision') = 1 AND (SELECT COUNT(*) FROM json_each(result)) = 3)
+        AND json_extract(result, '$.revision') = ${Number(result.revision)} AND (SELECT COUNT(*) FROM json_each(result)) = 3)
       AND EXISTS (SELECT 1 FROM field_group_definitions c JOIN field_definition_versions v
         ON v.group_key = c.key AND v.revision = c.current_revision AND v.canonical_hash = c.canonical_hash
         AND v.definition = c.definition
@@ -702,9 +704,9 @@ export async function prepareCreateFieldGroupD1(
   const guard = db.prepare(sql`SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM field_group_definitions WHERE key = ${key})
     AND NOT EXISTS (SELECT 1 FROM fields_operation_receipts WHERE ${receiptKey})
     THEN 1 ELSE json_extract('field-group creation evidence changed', '$') END AS ok`)
-  const writes = groupCreationWrites(creation).map(statement => db.prepare(statement))
-  const record = db.prepare(fieldsReceiptWrite(groupCreationReceipt(input, creation)))
-  const result: ResolvedFieldGroup = Object.freeze({ ...normalized, origin: 'db', version: 1, revision: 1 })
+  const revision = await nextRevision(db, 'group', key), writes = groupCreationWrites(creation, revision).map(statement => db.prepare(statement))
+  const record = db.prepare(fieldsReceiptWrite(groupCreationReceipt(input, creation, revision)))
+  const result: ResolvedFieldGroup = Object.freeze({ ...normalized, origin: 'db', version: 1, revision })
   return Object.freeze({ items: Object.freeze([guard, ...authority, ...writes, record] as const), result })
 }
 
@@ -1069,10 +1071,10 @@ async function planFieldGroupChange(
   if(strategy.kind==='reject'&&incompatibilities.length>0)throw new FieldsLifecycleError('validation','reject strategy cannot apply an incompatible field-group change')
 
   const nextHash=await canonicalFieldGroupHash(next),definitionChanged=nextHash!==row.canonicalHash
-  const nextRevision=definitionChanged?current.revision+1:current.revision
+  const revision=definitionChanged?await nextRevision(db,'group',groupKey):current.revision
   const nextVersion=current.version+1
-  const result:ResolvedFieldGroup=Object.freeze({...next,origin:'db',version:nextVersion,revision:nextRevision,...(current.shadowedDbVersion===undefined?{}:{shadowedDbVersion:current.shadowedDbVersion})})
-  return { replay: false as const, row, current, next, nextHash, definitionChanged, nextRevision, nextVersion,
+  const result:ResolvedFieldGroup=Object.freeze({...next,origin:'db',version:nextVersion,revision,...(current.shadowedDbVersion===undefined?{}:{shadowedDbVersion:current.shadowedDbVersion})})
+  return { replay: false as const, row, current, next, nextHash, definitionChanged, nextRevision: revision, nextVersion,
     result, groupKey, strategy, corpus, migration, authorized, requestHash, incompatibilities }
 }
 
@@ -2156,7 +2158,7 @@ export async function prepareRestoreFieldGroupBackupD1(db: Pick<D1Client, 'execu
     return contribute(result, authority, [])
   }
   if (await groupRestoreDestinationD1(reader, source) !== destinationCorpusHash) throw new FieldsLifecycleError('corpus-drift', 'field group restore destination changed')
-  const revision = Number(current.currentRevision) + 1, version = Number(current.version) + 1
+  const revision = await nextRevision(reader, 'group', groupKey), version = Number(current.version) + 1
   if (!Number.isSafeInteger(revision) || !Number.isSafeInteger(version)) throw new FieldsLifecycleError('validation', 'field group capacity reached')
   const now = new Date().toISOString(), definition = JSON.stringify(group.definition)
   const immutable = sql`INSERT INTO field_definition_versions (group_key,revision,canonical_hash,definition,origin,created_at)
@@ -2290,10 +2292,10 @@ export async function restoreFieldsBackup(
     if (item.revision !== undefined && (await resolveFieldDefinitionVersion(tx,item.key,item.revision)).canonicalHash !== await canonicalFieldGroupHash(item.definition)) {
       throw new FieldsLifecycleError('backup-invalid', 'backed-up field group definition does not match its retained revision')
     }
-    const existing=await finalGroupRow(tx,item.key),canonicalHash=await canonicalFieldGroupHash(item.definition),revision=existing?Number(existing.currentRevision)+1:1,version=existing?Number(existing.version)+1:1,now=new Date().toISOString()
+    const existing=await finalGroupRow(tx,item.key),canonicalHash=await canonicalFieldGroupHash(item.definition),revision=await nextRevision(tx,'group',item.key),version=existing?Number(existing.version)+1:1,now=new Date().toISOString()
     await tx.execute(sql`INSERT INTO field_definition_versions (group_key,revision,canonical_hash,definition,origin,created_at) VALUES (${item.key},${revision},${canonicalHash},${JSON.stringify(item.definition)},'db',${now})`)
     if(existing) await tx.execute(sql`UPDATE field_group_definitions SET origin='db',version=${version},active=${item.definition.active},current_revision=${revision},canonical_hash=${canonicalHash},definition=${JSON.stringify(item.definition)},shadowed_db_version=NULL,updated_at=${now} WHERE key=${item.key}`)
-    else await tx.execute(sql`INSERT INTO field_group_definitions (key,origin,version,active,current_revision,canonical_hash,definition,created_at,updated_at) VALUES (${item.key},'db',1,${item.definition.active},1,${canonicalHash},${JSON.stringify(item.definition)},${now},${now})`)
+    else await tx.execute(sql`INSERT INTO field_group_definitions (key,origin,version,active,current_revision,canonical_hash,definition,created_at,updated_at) VALUES (${item.key},'db',1,${item.definition.active},${revision},${canonicalHash},${JSON.stringify(item.definition)},${now},${now})`)
     if (item.revision === undefined) groupRevisions.set(item.key,revision)
   }
 
@@ -2307,10 +2309,10 @@ export async function restoreFieldsBackup(
 
   const blocksModule = await import('./blocks.js')
   for (const item of payload.blockDefinitions ?? []) {
-    const definition=blocksModule.__fieldBlockLifecycleInternals.normalizeDefinition(item.definition),canonicalHash=await fieldsRequestHash(definition),current=await blocksModule.__fieldBlockLifecycleInternals.readCurrentBlock(tx,item.key),revision=current?Number(current.row.currentRevision)+1:1,version=current?Number(current.row.version)+1:1,now=new Date().toISOString()
+    const definition=blocksModule.__fieldBlockLifecycleInternals.normalizeDefinition(item.definition),canonicalHash=await fieldsRequestHash(definition),current=await blocksModule.__fieldBlockLifecycleInternals.readCurrentBlock(tx,item.key),revision=await nextRevision(tx,'block',item.key),version=current?Number(current.row.version)+1:1,now=new Date().toISOString()
     await tx.execute(sql`INSERT INTO field_block_definition_versions (block_key,revision,canonical_hash,definition,origin,created_at) VALUES (${item.key},${revision},${canonicalHash},${JSON.stringify(definition)},'db',${now})`)
     if(current) await tx.execute(sql`UPDATE field_block_definitions SET origin='db',version=${version},active=${item.active},current_revision=${revision},canonical_hash=${canonicalHash},definition=${JSON.stringify(definition)},shadowed_db_version=NULL,updated_at=${now} WHERE key=${item.key}`)
-    else await tx.execute(sql`INSERT INTO field_block_definitions (key,origin,version,active,current_revision,canonical_hash,definition,created_at,updated_at) VALUES (${item.key},'db',1,${item.active},1,${canonicalHash},${JSON.stringify(definition)},${now},${now})`)
+    else await tx.execute(sql`INSERT INTO field_block_definitions (key,origin,version,active,current_revision,canonical_hash,definition,created_at,updated_at) VALUES (${item.key},'db',1,${item.active},${revision},${canonicalHash},${JSON.stringify(definition)},${now},${now})`)
     blockRevisions.set(item.key,revision)
   }
 

@@ -26,7 +26,7 @@ await carts.merge(cookie, user.userId)
 ```
 
 - **The actions:** `addLine` with `price` and `vendorId`, `setQty`, `removeLine` and `clear`. A cart has one line for each variant, so the
-  variant says which line you mean.
+  variant says which line you mean. The lines come in the order in which they were added.
 - **Two changes at the same time both count,** and a user has one cart, also when they sign in on two devices at once.
 - The ID in a cookie opens the cart of a guest, and never the one of a user. Make a new random ID for a guest, with `crypto.randomUUID()`.
 - A cart has one currency. Another one is a `MixedCurrencyError`, and so is merging two carts with different ones.

@@ -1,7 +1,7 @@
 import { isD1Client } from '@openprim/db/locking'
 import { batchOnce, changedMeanwhile, together } from '@openprim/db/one-write'
 import type { D1Client, D1PreparedContribution } from '@openprim/db/d1'
-import type { FieldsDb } from '@openprim/fields'
+import type { FieldsDb, RecordRef } from '@openprim/fields'
 import {
   continueFieldsImport, getFieldsImport, previewFieldsImport, publishFieldsImport, startFieldsImport, undoFieldsImport,
   type FieldsImportOptions, type FieldsImportPreview, type FieldsImportRemappers,
@@ -89,7 +89,7 @@ export async function previewImport(db: ContentDb, actor: Actor, file: ContentAr
     : { plan: await inTransaction(db, (reader) => engine.planContentImport(reader, actor, authorization, bundle, input)), tooBig: undefined }
   const content = { counts, conflicts, ...(tooBig ? { tooBig } : {}) }
   if (!fields) return content
-  const fieldsInput = { file: fields.file, onConflict, types: [fields.recordType], keepRecords: await keptEntries(db, mappings, fields, onConflict), remap: remapOf(mappings, fields) }
+  const fieldsInput = { file: fields.file, onConflict, types: [fields.recordType], ...await entriesHere(db, mappings, fields, onConflict), remap: remapOf(mappings, fields) }
   return { ...content, fields: await previewFieldsImport(fieldsOf(db), actor, fieldsInput, fields.options) }
 }
 
@@ -118,8 +118,8 @@ export async function startImport(db: ContentDb, actor: Actor, file: ContentArch
       }
     })
     if (fields) {
-      const keepRecords = await keptEntries(client, session.mappings, fields, onConflict)
-      await startFieldsImport(fieldsOf(client), actor, { id, onConflict, file: fields.file, types: [fields.recordType], keepRecords, remap: remapOf(session.mappings, fields) }, fields.options)
+      const here = await entriesHere(client, session.mappings, fields, onConflict)
+      await startFieldsImport(fieldsOf(client), actor, { id, onConflict, file: fields.file, types: [fields.recordType], ...here, remap: remapOf(session.mappings, fields) }, fields.options)
     }
     return { id, state: 'applying' }
   })
@@ -279,12 +279,16 @@ function fieldsOptionsOf({ fields, sanitize }: ImportOptions): FieldsImportOptio
 /** Both packages have their tables in the same database. */
 const fieldsOf = (db: ContentDb) => db as unknown as FieldsDb
 
-/** With `keep`, an entry that is here stays as it is, also when it has no fields. Nothing of the import is among the entries yet. */
-async function keptEntries(
+/**
+ * With `keep`, an entry that is here stays as it is, also when it has no fields. With `replace`, it has only the fields and blocks of the file.
+ * Nothing of the import is among the entries yet.
+ */
+async function entriesHere(
   db: ContentDb, mappings: ContentImportSession['mappings'], { entryIds, recordType }: { entryIds: readonly string[]; recordType: string }, onConflict: StartImportOptions['onConflict'],
-) {
-  if (onConflict !== 'keep') return []
-  return [...await engine.entriesHere(db as Reader, entryIds.map((id) => mappings[`entry:${id}`] ?? id))].map((id) => ({ type: recordType, id }))
+): Promise<{ keepRecords?: RecordRef[]; replaceRecords?: RecordRef[] }> {
+  if (onConflict !== 'keep' && onConflict !== 'replace') return {}
+  const here = [...await engine.entriesHere(db as Reader, entryIds.map((id) => mappings[`entry:${id}`] ?? id))].map((id) => ({ type: recordType, id }))
+  return onConflict === 'keep' ? { keepRecords: here } : { replaceRecords: here }
 }
 
 /** An entry or term that is here already has another id than in the file, and so can a version. */

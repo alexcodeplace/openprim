@@ -1,4 +1,5 @@
 import { bigint, boolean, integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { cartSchema } from '@openprim/commerce-cart/store-db'
 import { marketplaceDocumentsSchema } from '@openprim/commerce-marketplace/documents'
 import type { InvoiceDocumentResult } from '@openprim/invoicing'
 
@@ -37,6 +38,6 @@ export const payoutReceipt = pgTable('blueprint_provider_payout', {
   payoutId: uuid('payout_id').primaryKey(), original: text('original').notNull(), providerRef: text('provider_ref').notNull().unique(),
   paid: boolean('paid').notNull().default(false),
 })
-export const blueprintSchema = { ...marketplaceDocumentsSchema, customer, registration, card,
+export const blueprintSchema = { ...marketplaceDocumentsSchema, ...cartSchema, customer, registration, card,
   chargeReceipt, refundReceipt, invoiceAccount, invoiceReceipt, payoutReceipt }
 export type BlueprintSchema = typeof blueprintSchema

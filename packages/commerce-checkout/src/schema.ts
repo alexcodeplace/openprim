@@ -14,6 +14,7 @@ export const checkoutRequest = pgTable('checkout_request', {
   idempotencyKey: text('idempotency_key').primaryKey(),
   buyerUserId: uuid('buyer_user_id').notNull(),
   requestHash: text('request_hash').notNull(),
+  /** Empty for a request that had to wait for the first order of its cart, or got that one. */
   orderId: uuid('order_id'),
   /** What the buyer typed, when the order used a promo code. */
   promoCode: text('promo_code'),

@@ -16,7 +16,7 @@ export async function quoteCheckout<S extends OrdersSchema>(
   input: Omit<CheckoutInput, 'idempotencyKey' | 'total'>,
 ): Promise<CheckoutQuote> {
   const copied = copyCheckoutInput({ ...input, idempotencyKey: 'quote', total: undefined })
-  const cartOf = deps.onePerCart && onePerCart(deps, deps.onePerCart, { buyerUserId: copied.buyerRef.userId, cartId: input.cart.id, idempotencyKey: '' })
+  const cartOf = deps.onePerCart && onePerCart(deps, deps.onePerCart, { buyerUserId: copied.buyerRef.userId, cartId: input.cart.id, idempotencyKey: '', requestHash: '', lines: [] })
   return deps.db.transaction(async (tx) => {
     const { quote } = await priceCheckout(deps, tx, copied, async (question) => {
       // The buyer went to pay and came back. A new order ends that one and gets its code, so its use doesn't count.

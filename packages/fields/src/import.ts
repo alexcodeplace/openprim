@@ -438,7 +438,7 @@ function versionsInUse(roots: readonly BlockNode[]) {
   return { blocks, groups }
 }
 async function remapBlockReusableIds(document:BlockDocument,remappers:FieldsImportRemappers,mappings:Record<string,string>,conflicts:FieldsImportConflict[],sourceKeyValue:string):Promise<BlockDocument>{
-  const walk=async(nodes:BlockDocument['roots']):Promise<BlockDocument['roots']>=>Object.freeze(await Promise.all(nodes.map(async(node)=>{if(node.kind==='reusable'){const mapped=await remappers.reusableBlock(node.reusableId);if(!mapped){conflicts.push(Object.freeze({section:'blockDocuments',sourceKey:sourceKeyValue,kind:'missingDependency'}));return node}mappings[mappingKey('reusable',node.reusableId)]=mapped;return Object.freeze({...node,reusableId:mapped})}return Object.freeze({...node,...(node.children?{children:await walk(node.children)}:{})})})))
+  const walk=async(nodes:BlockDocument['roots']):Promise<BlockDocument['roots']>=>Object.freeze(await Promise.all(nodes.map(async(node)=>{if(node.kind==='reusable'){const mapped=await remappers.reusableBlock(node.reusableId);if(!mapped){const sourceKey=`reusableBlock:${node.reusableId}`;if(!conflicts.some((conflict)=>conflict.sourceKey===sourceKey))conflicts.push(Object.freeze({section:'blockDocuments',sourceKey,kind:'missingDependency'}));return node}mappings[mappingKey('reusable',node.reusableId)]=mapped;return Object.freeze({...node,reusableId:mapped})}return Object.freeze({...node,...(node.children?{children:await walk(node.children)}:{})})})))
   return Object.freeze({version:1,roots:await walk(document.roots)})
 }
 
@@ -578,7 +578,48 @@ async function readValueCorpus(db: FieldsReader, scope: FieldsImportScope, compa
 async function hashValueCorpus(snapshot:FieldsValueCorpusSnapshot):Promise<string>{return fieldsRequestHash(snapshot)}
 async function valueCorpusVersion(db:FieldsReader,scope:FieldsImportScope):Promise<string>{return hashValueCorpus(await readValueCorpus(db,scope))}
 
-export async function planFieldsImport(db:FieldsReader,scopeInput:FieldsImportScope,parsed:ParsedFieldsImport,policy:FieldsImportConflictPolicy,remappers:FieldsImportRemappers,registry:FieldTypeRegistry,codeRegistry:CodeFieldsRegistrySnapshot,context:FieldsContext,keepRecords:readonly RecordRef[]=[]):Promise<FieldsImportPlan>{
+type ImportedEntity = NonNullable<FieldsExportManifest['entities']>[number]
+/** Records of this site that stay as they are with `keep`, or of which the file has everything with `replace`. */
+interface WholeRecords { readonly keep?: readonly RecordRef[]; readonly replace?: readonly RecordRef[] }
+/**
+ * What such a record has here and not in the file goes away: the values of groups that the file knows, and its blocks. A group with a password
+ * keeps the password, as when it is in the file.
+ */
+async function emptyWhatIsMissing(
+  db: FieldsReader, records: readonly RecordRef[], versions: readonly FieldDefinitionVersionExport[], entities: ImportedEntity[],
+  documents: NonNullable<FieldsExportManifest['blockDocuments']>[number][], context: FieldsContext,
+): Promise<void> {
+  if (records.length === 0) return
+  const types = sql.join([...new Set(records.map(({ type }) => type))].map((type) => sql`${type}`), sql`, `), nothing: EntityFieldValueMap[string] = Object.freeze({})
+  const wanted = new Map(records.map(({ type, id }) => [`${type}:${id}`, Object.freeze({ entityType: type, entityId: id })])), here = new Map<string, Set<string>>()
+  const placeOf = new Map(entities.map(({ sourceRef }, index) => [sourceKey(sourceRef), index])), withBlocks = new Set(documents.map(({ sourceRef }) => sourceKey(sourceRef))), lastOf = new Map<string, number>()
+  for (const { groupKey, revision } of versions) lastOf.set(groupKey, Math.max(revision, lastOf.get(groupKey) ?? 0))
+  for (const { type, id, groupKey } of await execRows<{ type: string; id: string; groupKey: string | null }>(db, sql`
+    SELECT DISTINCT entity_type AS type, entity_id AS id, group_key AS "groupKey" FROM field_value_nodes WHERE entity_type IN (${types})
+    UNION ALL SELECT entity_type, entity_id, NULL FROM field_block_documents WHERE entity_type IN (${types})`)) {
+    const at = `${type}:${id}`, sourceRef = wanted.get(at)
+    if (!sourceRef) continue
+    if (groupKey !== null) here.set(at, (here.get(at) ?? new Set()).add(groupKey))
+    else if (!withBlocks.has(at)) {
+      await assertFieldsAuthorized(context, 'write', sourceRef)
+      documents.push(Object.freeze({ sourceRef, document: Object.freeze({ version: 1, roots: Object.freeze([]) }), version: '1', definitionVersions: Object.freeze({}) }))
+    }
+  }
+  for (const [at, groups] of here) {
+    const sourceRef = wanted.get(at)!, index = placeOf.get(at), entity: ImportedEntity = index === undefined ? { sourceRef, values: {}, definitionVersions: {} } : entities[index]!
+    const gone = [...groups].filter((groupKey) => lastOf.has(groupKey) && !Object.hasOwn(entity.values, groupKey)).sort()
+    if (gone.length === 0) continue
+    await assertFieldsAuthorized(context, 'write', sourceRef)
+    const emptied: ImportedEntity = Object.freeze({
+      sourceRef, values: Object.freeze({ ...entity.values, ...Object.fromEntries(gone.map((groupKey) => [groupKey, nothing])) }),
+      definitionVersions: Object.freeze({ ...entity.definitionVersions, ...Object.fromEntries(gone.map((groupKey) => [groupKey, lastOf.get(groupKey)!])) }),
+    })
+    if (index === undefined) entities.push(emptied)
+    else entities[index] = emptied
+  }
+}
+
+export async function planFieldsImport(db:FieldsReader,scopeInput:FieldsImportScope,parsed:ParsedFieldsImport,policy:FieldsImportConflictPolicy,remappers:FieldsImportRemappers,registry:FieldTypeRegistry,codeRegistry:CodeFieldsRegistrySnapshot,context:FieldsContext,{keep:keepRecords=[],replace:replaceRecords=[]}:WholeRecords={}):Promise<FieldsImportPlan>{
   const scope=normalizeScope(scopeInput)
   if(!['reject','preserveDestination','replaceMapped'].includes(policy))fail('validation','invalid import conflict policy')
   const authorizationPolicyVersion=await assertScopeAuthorized(context,scope)
@@ -632,6 +673,8 @@ export async function planFieldsImport(db:FieldsReader,scopeInput:FieldsImportSc
   const blockOut:NonNullable<FieldsExportManifest['blockDocuments']>[number][]=[]
   for(const item of parsed.manifest.blockDocuments??[]){const mapped=await remappers.entity(item.sourceRef);if(!mapped){conflicts.push(Object.freeze({section:'blockDocuments',sourceKey:sourceKey(item.sourceRef),kind:'missingDependency'}));continue}if(!scope.entityTypes.includes(mapped.entityType))fail('access-denied','mapped block document falls outside import scope');await assertFieldsAuthorized(context,'write',mapped);if(await isKept(mapped)){conflicts.push(Object.freeze({section:'blockDocuments',sourceKey:sourceKey(mapped),kind:'exists'}));continue}blockOut.push(Object.freeze({...item,sourceRef:mapped,document:await remapBlockReusableIds(item.document,remappers,mappings,conflicts,sourceKey(item.sourceRef))}))}
 
+  if (policy === 'replaceMapped') await emptyWhatIsMissing(db, replaceRecords.filter(({ type }) => scope.entityTypes.includes(type)), parsed.manifest.definitions.versions, entityOut, blockOut, context)
+
   await authorizeImportedDefinitions(db,{manifest:parsed.manifest,policy},codeRegistry.optionsPages,context)
 
   // Destination lookups happen only after scope + concrete branch authorization above.
@@ -665,8 +708,8 @@ export async function planFieldsImport(db:FieldsReader,scopeInput:FieldsImportSc
       const match = matchOf(sourceVersion)
       const sourceKey = `${key}@${sourceVersion.revision}`
       const mapping = mappingKey('grouprev', sourceKey)
+      // With `keep`, the values come with their version of the group, and the one that is here stays the current one.
       if (reuses && match) mappings[mapping] = String(Number(match.revision))
-      else if (kept && !same) conflicts.push(Object.freeze({ section: 'definitions', sourceKey, kind: 'incompatibleVersion' }))
       else mappings[mapping] = String(maxRevision + ++allocated)
     }
   }
@@ -704,7 +747,6 @@ export async function planFieldsImport(db:FieldsReader,scopeInput:FieldsImportSc
     for (const version of sources) {
       const at = `${key}@${version.revision}`, match = matchOf(version)
       if (reuses && match) mappings[mappingKey('blockrev', at)] = String(Number(match.revision))
-      else if (kept && !same) conflicts.push(Object.freeze({ section: 'definitions', sourceKey: `block:${at}`, kind: 'incompatibleVersion' }))
       else mappings[mappingKey('blockrev', at)] = String(maxRevision + ++allocated)
     }
   }
@@ -748,7 +790,7 @@ function parsePersistedPayload(value:unknown):PersistedImportPayload{const raw=t
 function journalFromRow(row:ImportJournalRow,payload:PersistedImportPayload):FieldsImportJournal{return Object.freeze({importId:String(row.importId),version:String(row.version),planId:payload.plan.planId,manifestHash:String(row.manifestHash),codeRegistryVersion:payload.plan.codeRegistryVersion,codeRegistryHash:payload.plan.codeRegistryHash,staging:Object.freeze({hostSessionId:String(row.hostSessionId),visibility:'hiddenUntilPublish' as const}),scope:payload.plan.scope,authorizationPolicyVersion:payload.plan.authorizationPolicyVersion,state:row.state,nextSection:row.nextSection as FieldsImportSection|null,nextOffset:Number(row.nextOffset??0)})}
 export async function readJournal(db:FieldsReader,importId:string):Promise<{row:ImportJournalRow;payload:PersistedImportPayload;journal:FieldsImportJournal}|null>{const rows=await execRows<ImportJournalRow>(db,sql`SELECT import_id AS "importId",host_session_id AS "hostSessionId",manifest_hash AS "manifestHash",plan_hash AS "planHash",state,version,next_section AS "nextSection",next_offset AS "nextOffset",high_water_mark AS "highWaterMark",payload FROM fields_import_journal WHERE import_id=${importId} LIMIT 1`),row=rows[0];if(!row)return null;const payload=parsePersistedPayload(row.payload);return {row,payload,journal:journalFromRow(row,payload)}}
 function commandVersion(value:string|null,field:string):number|null{if(value===null)return null;const n=Number(value);if(!Number.isSafeInteger(n)||n<0)fail('validation',`${field} must be a nonnegative integer string`);return n}
-export async function planFieldsImportD1(db:FieldsReader,scopeInput:FieldsImportScope,parsed:ParsedFieldsImport,policy:FieldsImportConflictPolicy,remappers:FieldsImportRemappers,registry:FieldTypeRegistry,codeRegistry:CodeFieldsRegistrySnapshot,context:FieldsContext,keepRecords:readonly RecordRef[]=[]):Promise<FieldsImportPlan>{assertD1Scope(scopeInput);return planFieldsImport(db,scopeInput,parsed,policy,remappers,registry,codeRegistry,context,keepRecords)}
+export async function planFieldsImportD1(db:FieldsReader,scopeInput:FieldsImportScope,parsed:ParsedFieldsImport,policy:FieldsImportConflictPolicy,remappers:FieldsImportRemappers,registry:FieldTypeRegistry,codeRegistry:CodeFieldsRegistrySnapshot,context:FieldsContext,records:WholeRecords={}):Promise<FieldsImportPlan>{assertD1Scope(scopeInput);return planFieldsImport(db,scopeInput,parsed,policy,remappers,registry,codeRegistry,context,records)}
 
 function validateCommand(command:FieldsImportCommand,start=false):FieldsImportScope{boundedString(command.operationId,'command.operationId',512);boundedString(command.expectedPlanId,'command.expectedPlanId',128);boundedString(command.expectedManifestHash,'command.expectedManifestHash',128);const scope=normalizeScope(command.scope);if(command.expectedSection!==null&&!SECTIONS.includes(command.expectedSection))fail('validation','command.expectedSection is invalid');if(command.expectedOffset!==null&&(!Number.isSafeInteger(command.expectedOffset)||command.expectedOffset<0))fail('validation','command.expectedOffset is invalid');if(start&&(command.expectedJournalVersion!==null||command.expectedSection!==null||command.expectedOffset!==null))fail('validation','start command journal coordinates must all be null');if(!start)commandVersion(command.expectedJournalVersion,'command.expectedJournalVersion');return scope}
 async function authorizePlan(context:FieldsContext,plan:FieldsImportPlan):Promise<string>{const policy=await assertScopeAuthorized(context,plan.scope);for(const item of plan.manifest.entities??[])await assertFieldsAuthorized(context,'write',item.sourceRef);for(const item of plan.manifest.revisions??[])await assertFieldsAuthorized(context,'write',item.sourceRef);for(const item of plan.manifest.blockDocuments??[])await assertFieldsAuthorized(context,'write',item.sourceRef);for(const item of plan.manifest.options??[])await assertFieldsAuthorized(context,'write',{entityType:'options',entityId:item.pageKey});return policy}
@@ -1235,7 +1277,7 @@ function filterWritableValues(fields:readonly AnyFieldDefinition[],input:Readonl
 async function writeImportedGroupValues(tx:FieldsTransaction,plan:FieldsImportPlan,refValue:EntityRef,groupKey:string,sourceRevision:number,values:Readonly<Record<string,unknown>>,sessionId:string,registry:FieldTypeRegistry,context:FieldsContext):Promise<void>{
   const source=plan.manifest.definitions.versions.find((item)=>item.groupKey===groupKey&&item.revision===sourceRevision);if(!source)fail('integrity',`missing source group definition ${groupKey}@${sourceRevision}`)
   const destinationRevision=mappedRevision(plan,'grouprev',groupKey,sourceRevision),group=createPortableCloneProjector(plan.manifest.definitions.versions)(source.definition),writable=importWritableGroup(group),filtered=filterWritableValues(group.fields,values),runtimeContext=Object.freeze({...context,fieldTypeRegistry:registry})
-  const validated=await __fieldBlockLifecycleInternals.validateBlockFieldMap(writable.fields,filtered,runtimeContext as FieldsContext,`import.${refValue.entityType}.${refValue.entityId}.${groupKey}`,'stored-values')
+  const validated=isEmptied(filtered)?filtered:await __fieldBlockLifecycleInternals.validateBlockFieldMap(writable.fields,filtered,runtimeContext as FieldsContext,`import.${refValue.entityType}.${refValue.entityId}.${groupKey}`,'stored-values')
   const existing=await execRows<Record<string,unknown>>(tx,sql`SELECT node_id AS "nodeId",path,parent_node_id AS "parentNodeId",field_key AS "fieldKey" FROM field_value_nodes WHERE entity_type=${refValue.entityType} AND entity_id=${refValue.entityId} AND group_key=${groupKey} ORDER BY path`),byPath=new Map(existing.map((row)=>[String(row.path),String(row.nodeId)])),byId=new Map(existing.map((row)=>[String(row.nodeId),row])),protectedIds=new Set<string>(),sensitiveKeys=sensitiveFieldKeys(group.fields)
   for(const row of existing)if(sensitiveKeys.has(String(row.fieldKey))){let cursor:Record<string,unknown>|undefined=row;while(cursor){const id=String(cursor.nodeId);if(protectedIds.has(id))break;protectedIds.add(id);const parentId:unknown=cursor.parentNodeId;cursor=parentId===null||parentId===undefined?undefined:byId.get(String(parentId))}}
   if(protectedIds.size){const ids=[...protectedIds];await tx.execute(sql`UPDATE field_value_nodes SET definition_revision=${destinationRevision},host_session_id=${sessionId},updated_at=${new Date().toISOString()} WHERE node_id IN (${sql.join(ids.map((id)=>sql`${id}`),sql`, `)})`);await tx.execute(sql`DELETE FROM field_value_nodes WHERE entity_type=${refValue.entityType} AND entity_id=${refValue.entityId} AND group_key=${groupKey} AND node_id NOT IN (${sql.join(ids.map((id)=>sql`${id}`),sql`, `)})`)}else await tx.execute(sql`DELETE FROM field_value_nodes WHERE entity_type=${refValue.entityType} AND entity_id=${refValue.entityId} AND group_key=${groupKey}`)
@@ -1317,13 +1359,15 @@ async function validateImportedBlockDocument(tx:FieldsReader,document:BlockDocum
   const runtimeContext=Object.freeze({...context,fieldTypeRegistry:registry}),validated=await validateBlockDocument(document,await blocks(),createReusableBlockResolver(tx),runtimeContext,{...STORED_BLOCK_POLICY,allowUnknownPreserved:true})
   return serializeBlockDocument(validated)
 }
+/** The file has nothing for this group, so its required fields are empty, too. */
+const isEmptied=(values:Readonly<Record<string,unknown>>):boolean=>Object.keys(values).length===0
 async function normalizeStagedForPublish(tx:FieldsReader,plan:FieldsImportPlan,item:StagedItem,registry:FieldTypeRegistry,blocks:BlocksOfImport,context:FieldsContext,pinsMapped=false):Promise<StagedItem>{
   if(item.action==='skip')return item
   const after=plain(item.after,'staged.after')
   if(item.kind==='entity'||item.kind==='optionsValues'){
     const projectClones = createPortableCloneProjector(plan.manifest.definitions.versions)
     const values=plain(after.values,'staged.values'),versions=revisionsMap(after.definitionVersions,'staged.definitionVersions'),normalized:Record<string,unknown>={},refValue=item.kind==='entity'?ref(after.sourceRef,'staged.entity.sourceRef'):{entityType:'options',entityId:boundedString(after.pageKey,'staged.options.pageKey',128)},runtimeContext=Object.freeze({...context,fieldTypeRegistry:registry}) as FieldsContext
-    for(const [groupKey,value] of Object.entries(values)){const revision=versions[groupKey],source=plan.manifest.definitions.versions.find((entry)=>entry.groupKey===groupKey&&entry.revision===revision);if(!revision||!source)fail('integrity',`missing source group definition ${groupKey}`);const group=projectClones(source.definition),writable=importWritableGroup(group),filtered=filterWritableValues(group.fields,plain(value,`staged.values.${groupKey}`));normalized[groupKey]=await __fieldBlockLifecycleInternals.validateBlockFieldMap(writable.fields,filtered,runtimeContext,`import.${refValue.entityType}.${refValue.entityId}.${groupKey}`,'stored-values')}
+    for(const [groupKey,value] of Object.entries(values)){const revision=versions[groupKey],source=plan.manifest.definitions.versions.find((entry)=>entry.groupKey===groupKey&&entry.revision===revision);if(!revision||!source)fail('integrity',`missing source group definition ${groupKey}`);const group=projectClones(source.definition),writable=importWritableGroup(group),filtered=filterWritableValues(group.fields,plain(value,`staged.values.${groupKey}`));normalized[groupKey]=isEmptied(filtered)?filtered:await __fieldBlockLifecycleInternals.validateBlockFieldMap(writable.fields,filtered,runtimeContext,`import.${refValue.entityType}.${refValue.entityId}.${groupKey}`,'stored-values')}
     return Object.freeze({...item,after:snapshotStorage({...after,values:Object.freeze(normalized)},'staged.normalized')})
   }
   if(item.kind==='revision'){
