@@ -17,4 +17,11 @@ export * from './languages.js'
 export * from './store.js'
 export { getTranslations, getTranslationsFor } from './query.js'
 export * from './in-locale.js'
+export {
+  getEntityTranslationStatus,
+  getEntityTranslationStatusFor,
+  type EntityTranslationStatus,
+  type GetEntityTranslationStatusArgs,
+  type GetEntityTranslationStatusForArgs,
+} from './status.js'
 export { hashSource } from './hash.js'

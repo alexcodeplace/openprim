@@ -1069,8 +1069,7 @@
       "deps": [
         "@openprim/ai",
         "@openprim/db",
-        "@openprim/i18n-content",
-        "@openprim/jobs"
+        "@openprim/i18n-content"
       ],
       "peer": [
         "drizzle-orm"
@@ -1078,9 +1077,6 @@
       "subpaths": [
         {
           "name": "."
-        },
-        {
-          "name": "worker"
         }
       ]
     },

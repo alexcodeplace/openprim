@@ -1983,9 +1983,6 @@ importers:
       '@openprim/i18n-content':
         specifier: workspace:^
         version: link:../i18n-content
-      '@openprim/jobs':
-        specifier: workspace:^
-        version: link:../jobs
     devDependencies:
       '@embedded-postgres/linux-x64':
         specifier: 18.4.0-beta.17

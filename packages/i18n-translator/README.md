@@ -23,6 +23,22 @@ const { fields } = await translateTexts({
 })
 ```
 
-`translateTexts` hands you the translations. `translateEntity` translates a record and saves the result with [`@openprim/i18n-content`](https://www.npmjs.com/package/@openprim/i18n-content), and `createTranslationWorker` redoes out-of-date ones in a background job.
+`translateTexts` hands you the translations. `translateEntity` translates a record and saves the result with [`@openprim/i18n-content`](https://www.npmjs.com/package/@openprim/i18n-content). To keep all of them current, call `translateOutdated` from a timer:
 
-You pick the model and bring the API key. Have someone read the important texts before you publish them.
+```ts
+import { translateOutdated } from '@openprim/i18n-translator'
+
+await translateOutdated(db, {
+  fallbackChain,
+  source: {
+    async getSourceText({ entityId }) {
+      const { title, body } = await readPost(entityId)
+      return { locale: 'en', fields: { title, body } }
+    },
+  },
+}) // { translated: 12, failed: 0 }
+```
+
+It translates again what `sourceChanged` marked as out of date, up to 100 fields per call. What somebody wrote by hand stays. A translation that failed is tried again after a day.
+
+You pick the model and bring the API key. The first entry of `fallbackChain` is asked first, and the next one when it can't answer. Have someone read the important texts before you publish them.

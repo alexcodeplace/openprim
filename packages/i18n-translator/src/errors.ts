@@ -34,7 +34,7 @@ export class NoAdaptersConfiguredError extends I18nTranslatorError {
   constructor() {
     super(
       'NO_ADAPTERS_CONFIGURED',
-      'no AI adapters are configured; register at least one adapter via setAdapterFactories',
+      'fallbackChain is empty, or its first entry has no model',
     )
   }
 }
