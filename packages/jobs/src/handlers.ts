@@ -63,6 +63,13 @@ export async function checkJob(handlers: JobHandlers, type: string, payload: unk
   return { handler, data: checked.value }
 }
 
+/** Runs a job. A time that is no time is a mistake of the handler, and counts as a failed try. */
+export async function runJob(handler: JobHandler, data: unknown, job: Job): Promise<JobResult> {
+  const result = await handler.run(data, job)
+  if (result && !(result.again instanceof Date && !Number.isNaN(result.again.getTime()))) throw new TypeError('again has to be a valid Date')
+  return result
+}
+
 /** Data that does not fit will not fit next time. A type that nobody knows can, because a new version may be on its way. */
 export function isFinal(error: unknown): boolean {
   return error instanceof Error && (error.name === 'TerminalJobError' || (error as { code?: unknown }).code === 'JOB_PAYLOAD_INVALID')
