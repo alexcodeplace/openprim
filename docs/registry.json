@@ -150,6 +150,9 @@
           "name": "first-admin"
         },
         {
+          "name": "http"
+        },
+        {
           "name": "links"
         },
         {

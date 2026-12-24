@@ -10,6 +10,7 @@ npm install @openprim/auth @openprim/util @openprim/db drizzle-orm
 
 ```ts
 import { createCustomAuth, pushSchema } from '@openprim/auth/engine-custom'
+import { handleAuth } from '@openprim/auth/http'
 import { errorResponse } from '@openprim/util/errors'
 
 await pushSchema(db) // creates the tables, once
@@ -22,31 +23,27 @@ export const auth = createCustomAuth({
   pepper: env.PASSWORD_PEPPER,  // openssl rand -hex 32
 })
 
+// One address for the browser: who is signed in, sign in, sign out
+export const authRoute = (request: Request) => handleAuth(request, { auth, origin: 'https://app.example.com' })
+
 const texts = {
-  INVALID_CREDENTIALS: 'The email or the password is wrong.', INVALID_SESSION: 'Please sign in.', ROLE_DENIED: 'You may not do this.',
-  WRONG_ORIGIN: 'Please do this on our own website.', RATE_LIMITED: 'Please wait a moment.', INTERNAL: 'Please try again later.',
+  INVALID_SESSION: 'Please sign in.', ROLE_DENIED: 'You may not do this.', WRONG_ORIGIN: 'Please do this on our own website.',
+  INTERNAL: 'Please try again later.',
 }
 
-/** Every route: `answer` takes the cookies, and they reach the browser with an error, too. */
-async function route(run: (answer: Headers) => Promise<unknown>) {
-  const answer = new Headers()
+// Every other route
+export async function publishPost(request: Request) {
+  const answer = new Headers() // takes the cookies of a renewed session, and they reach the browser with an error, too
   try {
-    return Response.json(await run(answer) ?? null, { headers: answer })
+    const user = await auth.require(request, 'editor', answer) // or an error: 401, 403
+    return Response.json(await publish(db, user, await request.json()), { headers: answer })
   } catch (error) {
     return errorResponse(error, texts, { answer })
   }
 }
-
-export const signIn = (request: Request) => route(async (answer) => {
-  const { email, password } = await request.json()
-  return auth.signIn(request, { email, password }, answer)
-})
-export const signOut = (request: Request) => route((answer) => auth.signOut(request, answer))
-export const publishPost = (request: Request) => route(async (answer) => {
-  const user = await auth.require(request, 'editor', answer) // or an error: 401, 403
-  return publish(db, user, await request.json())
-})
 ```
+
+In React, `httpAuth('/api/auth')` of [`@openprim/auth-react`](https://www.npmjs.com/package/@openprim/auth-react) speaks to `authRoute`.
 
 `user` is `{ userId, capabilities, tenantId?, sessionId, roles }`. Every other package takes it as the one who does something, and
 `can(user, 'content.publish')` from `@openprim/util/actor` asks what they may do.
@@ -61,6 +58,48 @@ export const publishPost = (request: Request) => route(async (answer) => {
 - **Browsers say by themselves where a request comes from.** A client of your own or a test that signs in with cookies has to send the header
   `origin` with one of these addresses. A script with a [key](#keys-for-scripts) doesn't need it.
 - The cookies are `HttpOnly`, `SameSite=Lax` and `Secure`. On `http://localhost` they work without https.
+
+## One address for the browser
+
+`handleAuth` answers `GET` with `{ user }`, which is null when nobody is signed in, signs in with `POST`, and signs out with `DELETE`. It fits
+`createCustomAuth`, `createBetterAuth` and `createAuth`. Its texts are English, and `texts: { INVALID_CREDENTIALS: '…' }` replaces them one by one.
+
+New accounts and forgotten passwords go through a link by email. The email and the page behind the link stay yours:
+
+```ts
+const links = dbLinks(db) // from @openprim/auth/links
+
+async function sendLink(email: string, userId: string) {
+  const secret = await links.issue(db, { purpose: 'password', userId, minutes: 60 })
+  await mail.send({ from, to: email, subject: 'Your password', text: `https://app.example.com/password#secret=${secret}` })
+}
+
+handleAuth(request, {
+  auth, origin,
+  async signUp(email) {
+    const user = await auth.getUser({ email }) ?? await auth.createUser({ email }) // without a password, so nobody can sign in yet
+    await sendLink(email, user.userId)
+  },
+  async requestPasswordReset(email) {
+    const user = await auth.getUser({ email })
+    if (user?.status === 'active') await sendLink(email, user.userId)
+  },
+  async resetPassword(secret, password) {
+    const userId = await links.use(db, { purpose: 'password', secret })
+    if (userId) await auth.setPassword(userId, password)
+    return userId !== null
+  },
+  background: (work) => context.waitUntil(work), // on a server of your own: () => {}
+  rateLimit: env.EMAIL_LIMITER,
+  getIp: (request) => request.headers.get('cf-connecting-ip'),
+})
+```
+
+- **No answer says who has an account.** Both calls get the same answer at once, and the rest happens in `background`. So tell your visitors "We have sent
+  you an email if this address is right", and never more. A wrong password looks like an unknown email.
+- **Nobody types a password for a new account before the link.** The address could belong to somebody else.
+- A new password has at least 8 characters, or `minPasswordLength`. It ends all sessions of the user, so they sign in with it afterwards.
+- Leave out what you don't offer.
 
 ## Roles
 
@@ -83,8 +122,8 @@ They are `access_token` and `refresh_token` at `/` unless you say otherwise. Tak
 everybody stays signed in. **To change a path, change the name too:** a browser keeps the cookie at the old path beside the new
 one and sends its old token, and that looks like a stolen one and ends all sessions of the user.
 
-A session renews itself only where the browser sends the refresh cookie. With a path such as `/api/refresh`, keep a route there that calls
-`auth.getSession(request, answer)`, and let your pages ask it after a 401. With `/`, every route renews.
+A session renews itself only where the browser sends the refresh cookie. With a path such as `/api/refresh`, put `handleAuth` there, and
+let your pages ask it with `GET` after a 401. With `/`, every route renews.
 
 **Two apps on one host need different names,** also on two ports of `localhost`. Cookies don't know ports, so each app would replace those of
 the other.
@@ -112,7 +151,7 @@ const auth = createAuth(engine, { origin, roles, getRoles: async (userId) => rol
 
 ## What to install
 
-`createAuth`, `/otp-email` and `/oidc-client` work without a database. `/oidc-client` needs `openid-client`.
+`createAuth`, `/http`, `/otp-email` and `/oidc-client` work without a database. `/oidc-client` needs `openid-client`.
 These entries keep their data in your database through Drizzle, so your project needs `drizzle-orm` too. All but the first three
 also take a client of `@openprim/db`, because they need its transactions:
 
