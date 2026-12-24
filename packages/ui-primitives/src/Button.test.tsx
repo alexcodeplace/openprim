@@ -101,6 +101,14 @@ describe('Button', () => {
     await waitFor(() => expect(button).not.toHaveAttribute('aria-busy'))
   })
 
+  it('does not say that a form is saved when somebody has only sent it', () => {
+    render(<ToastProvider><Button done="Saved">Copy</Button><form onSubmit={(event) => event.preventDefault()}><Button type="submit" done="Sent">Send</Button></form></ToastProvider>)
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(screen.queryByText('Sent')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
+    expect(screen.getByText('Saved')).toBeTruthy()
+  })
+
   it('says at once that `done` needs a place for its message', () => {
     expect(() => render(<Button done="Saved">Save</Button>)).toThrow(/needs a <ToastProvider>/)
   })

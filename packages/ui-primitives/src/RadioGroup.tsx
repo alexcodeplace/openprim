@@ -31,7 +31,6 @@ function RadioGroupControl<V extends string | number>({
       value={current === undefined || current === null ? null : String(current)}
       onValueChange={(next) => change(options.find((option) => String(option.value) === next)?.value)}
       name={field?.name}
-      required={field?.required}
       aria-required={field?.required || undefined}
       disabled={disabled}
       className={cn('flex flex-col', className)}

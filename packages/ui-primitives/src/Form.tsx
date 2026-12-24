@@ -11,7 +11,7 @@ export interface FormProps extends Omit<React.FormHTMLAttributes<HTMLFormElement
   done?: string
 }
 
-const CONTROL = ['input:not([type="hidden"])', 'textarea', 'select', 'button', '[contenteditable="true"]'].map((control) => `${control}:not([aria-hidden="true"])`).join(',')
+const CONTROL = ['input:not([type="hidden"])', 'textarea', 'select', 'button', '[contenteditable="true"]'].map((control) => `${control}:not([aria-hidden="true"]):not(:disabled)`).join(',')
 const placesIn = (form: HTMLFormElement) => [...form.querySelectorAll<HTMLElement>('[data-field]')]
 
 interface Failure {
@@ -48,7 +48,9 @@ export const Form = React.forwardRef<HTMLFormElement, FormProps>(({ onSubmit, do
   React.useEffect(() => {
     if (!failure || !own.current) return
     const first = placesIn(own.current).find((place) => failure.errors[place.dataset.field ?? ''] !== undefined)
-    first?.querySelector<HTMLElement>(CONTROL)?.focus()
+    // Not the first button in it, which can be one that takes something out of a list.
+    const control = first?.querySelector<HTMLElement>('[aria-invalid="true"]:not(:disabled)') ?? first?.querySelector<HTMLElement>(CONTROL)
+    control?.focus()
   }, [failure])
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {

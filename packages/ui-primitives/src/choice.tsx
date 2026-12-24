@@ -9,6 +9,13 @@ export interface Choice<V extends string | number = string> {
   disabled?: boolean
 }
 
+/** What the app holds, or the control's own when the app has never held one. After that, `undefined` from the app means nothing. */
+export function useHeld<T>(value: T | undefined, own: T | undefined): T | undefined {
+  const held = React.useRef(false)
+  if (value !== undefined) held.current = true
+  return held.current ? value : own
+}
+
 /** The value that the app holds, or the control's own when the app doesn't hold one. */
 export function useValue<T>(value: T | undefined, start: T | undefined, onChange?: (value: T) => void) {
   const [own, setOwn] = React.useState(start)
@@ -16,7 +23,7 @@ export function useValue<T>(value: T | undefined, start: T | undefined, onChange
     setOwn(() => next)
     if (next !== undefined) onChange?.(next)
   }
-  return [value === undefined ? own : value, change] as const
+  return [useHeld(value, own), change] as const
 }
 
 /** A small control with its label beside it. A click on the label counts, too. */

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { axe } from 'vitest-axe'
+import { Field } from './Field'
 import { FontPicker } from './FontPicker'
 
 const fonts = [
@@ -22,6 +23,12 @@ describe('FontPicker', () => {
     await waitFor(() => {
       expect(onValueChange).toHaveBeenCalledWith('ui-monospace, monospace')
     })
+  })
+
+  it('takes the label of a field around it, and has a name without one', () => {
+    render(<><Field label="Heading font"><FontPicker fonts={fonts} /></Field><FontPicker fonts={fonts} /></>)
+    expect(screen.getByRole('combobox', { name: 'Heading font' })).toBeTruthy()
+    expect(screen.getByRole('combobox', { name: 'Font' })).toBeTruthy()
   })
 
   it('stays axe-clean through the select trigger path', async () => {

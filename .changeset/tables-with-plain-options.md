@@ -18,4 +18,4 @@ A table takes its options as plain props: `<DataTable caption="Errors" rows={err
 | `rows={rows} loading={loading} error={message} onRetry={reload}` | `query={{ items: rows, loading, error, reload }}`. `error` can be the `Error` itself. Old rows stay while it loads again |
 | the types `DataTableCapability`, `DataTableStaticCapability` and `DataTableSelectionCapability` | gone |
 
-An error now has the caption in its headline, for example "Orders couldn't load".
+An error now has the caption in its headline, for example "Orders couldn't load". `Table.Th` has `beside` for something that stands next to its button for sorting.

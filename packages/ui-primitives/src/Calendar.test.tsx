@@ -1,7 +1,8 @@
+import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { axe } from 'vitest-axe'
-import { Calendar } from './Calendar'
+import { Calendar, type DateRange } from './Calendar'
 
 describe('Calendar', () => {
   it('exposes grid role and gives back the day that was clicked', () => {
@@ -41,6 +42,19 @@ describe('Calendar', () => {
     expect(onValueChange).toHaveBeenCalledExactlyOnceWith({ from: june(10), to: june(12) })
     // The app has not taken it.
     expect(screen.getByRole('button', { name: /June 12\D/ })).not.toHaveAccessibleName(/selected/)
+  })
+
+  it('is empty when the app takes its range back', () => {
+    function Trip() {
+      const [trip, setTrip] = useState<DateRange>()
+      return <><Calendar mode="range" month={june(1)} value={trip} onValueChange={setTrip} /><button onClick={() => setTrip(undefined)}>Clear</button></>
+    }
+    render(<Trip />)
+    click(10)
+    click(12)
+    expect(screen.getAllByRole('button', { name: /selected/ }).length).toBeGreaterThan(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(screen.queryByRole('button', { name: /selected/ })).toBeNull()
   })
 
   it('gives back all days that somebody picked, and an empty list after the last one', () => {

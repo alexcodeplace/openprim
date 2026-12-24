@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { useList, type Page } from '@openprim/util/react'
 import { Button } from './Button'
+import { useHeld } from './choice'
 import { cn } from './cva'
 import { errorText } from './error-text'
 import { FieldContext, FieldFrame, useFieldControl, type LabelProps } from './Field'
@@ -86,7 +87,7 @@ function ComboboxControl<T extends ComboboxOption>({
   const input = React.useRef<HTMLInputElement>(null)
 
   const [own, setOwn] = React.useState(() => asList(defaultValue))
-  const chosen = value === undefined ? own : asList(value)
+  const chosen = asList(useHeld<T | readonly T[] | null>(value, own))
 
   const [open, setOpen] = React.useState(false)
   // `null` until somebody types. So the field shows the choice, and the list opens whole.
@@ -124,7 +125,7 @@ function ComboboxControl<T extends ComboboxOption>({
     if (!open) return
     // Before a dialog around it hears the key, which would close, too.
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || !root.current?.contains(event.target as Node)) return
+      if (event.key !== 'Escape' || event.isComposing || !root.current?.contains(event.target as Node)) return
       event.preventDefault()
       event.stopPropagation()
       close()
@@ -269,7 +270,8 @@ function ComboboxControl<T extends ComboboxOption>({
             {load && found.error ? (
               <div role="alert" className="flex flex-wrap items-center gap-3 p-2 text-danger">
                 <span>{errorText(found.error)}</span>
-                <Button size="sm" onClick={() => found.reload()}>{texts.retry}</Button>
+                {/* The button is gone then, so the field gets the focus. */}
+                <Button size="sm" onClick={() => { input.current?.focus(); found.reload() }}>{texts.retry}</Button>
               </div>
             ) : items.length === 0 ? (
               <p className="m-0 p-2 text-fg-muted">{busy ? texts.loading : texts.empty}</p>

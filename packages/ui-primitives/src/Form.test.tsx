@@ -3,9 +3,11 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { axe } from 'vitest-axe'
 import { Button } from './Button'
 import { Checkbox } from './Checkbox'
+import { Combobox } from './Combobox'
 import { Field } from './Field'
 import { Form, type FormProps } from './Form'
 import { Input } from './Input'
+import { RadioGroup } from './RadioGroup'
 import { Select } from './Select'
 import { ToastProvider } from './Toast'
 
@@ -59,6 +61,23 @@ describe('Form', () => {
     await save()
     expect(screen.queryByRole('alert')).toBeNull()
     expect(country).not.toHaveAttribute('aria-invalid')
+  })
+
+  it('gives the focus to the field itself, and in a group to what is chosen', async () => {
+    const onSubmit = vi.fn<() => Promise<void>>()
+      .mockRejectedValueOnce(refusal('Please check the form.', [{ field: 'authors', message: 'One is enough.' }]))
+      .mockRejectedValueOnce(refusal('Please check the form.', [{ field: 'plan', message: 'This one is gone.' }]))
+    const plans = [{ value: 'free', label: 'Free' }, { value: 'pro', label: 'Pro' }]
+    render(
+      <Form aria-label="Entry" onSubmit={onSubmit}>
+        <Combobox label="Authors" name="authors" multiple options={plans} defaultValue={plans} />
+        <RadioGroup label="Plan" name="plan" options={plans} defaultValue="pro" />
+      </Form>,
+    )
+    await save()
+    expect(screen.getByRole('combobox', { name: 'Authors' })).toHaveFocus()
+    await save()
+    expect(screen.getByRole('radio', { name: 'Pro' })).toHaveFocus()
   })
 
   it('shows an error without a field, and nothing when somebody stopped it', async () => {
