@@ -1,13 +1,16 @@
 import { startD1 } from '@tooling/vitest-config/d1'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Querier } from '@openprim/db'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
 import { createD1Client } from '../../db/src/sqlite/d1.js'
 import { formSubmissions, formsSchema, type FormsDb, type FormsSchema } from './schema.js'
-import { createDbSubmissionStore, forgetSenders, pushSchema, recordSubmission, type SubmissionStore } from './store.js'
+import { isPermissionDeniedError } from '@openprim/util/actor'
+import { createDbSubmissionStore, deleteSubmission, forgetSenders, getSubmission, listSubmissions, pushSchema, recordSubmission, type SubmissionStore } from './store.js'
 import { issueRenderToken } from './antispam.js'
 import type { FormDef } from './types.js'
+
+const admin = { userId: 'admin', capabilities: ['forms.read', 'forms.delete'] }
 
 const recForm: FormDef = {
   id: 'contact',
@@ -46,13 +49,13 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('submissions on %
       const rec = await store.record({ formId: 'contact', data: { email: 'a@b.co' } })
       expect(rec.id).toBeTruthy()
       expect(rec.createdAt).toMatch(/\d{4}-\d{2}-\d{2}T/)
-      const got = await store.get('contact', rec.id)
+      const got = await getSubmission(db, admin, 'contact', rec.id)
       expect(got?.data.email).toBe('a@b.co')
     })
 
     it('IDOR floor: get with the wrong formId returns null', async () => {
       const rec = await store.record({ formId: 'contact', data: { email: 'a@b.co' } })
-      const cross = await store.get('other-form', rec.id)
+      const cross = await getSubmission(db, admin, 'other-form', rec.id)
       expect(cross).toBeNull()
     })
 
@@ -60,9 +63,9 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('submissions on %
       await store.record({ formId: 'contact', data: { x: '1' } })
       await store.record({ formId: 'contact', data: { x: '2' }, spam: true })
       await store.record({ formId: 'survey', data: { x: '3' } })
-      const clean = await store.list('contact')
+      const clean = await listSubmissions(db, admin, 'contact')
       expect(clean.items).toHaveLength(1)
-      const withSpam = await store.list('contact', { includeSpam: true })
+      const withSpam = await listSubmissions(db, admin, 'contact', { includeSpam: true })
       expect(withSpam.items).toHaveLength(2)
     })
 
@@ -71,12 +74,12 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('submissions on %
       const [first, second] = await Promise.all([store.record(message), store.record({ ...message, data: { tags: ['a', 'b'], text: 'hi' } })])
       expect([first.id, second.id]).toEqual([id, id])
       expect([first.repeated, second.repeated].filter(Boolean)).toHaveLength(1)
-      expect((await store.list('contact')).items).toHaveLength(1)
+      expect((await listSubmissions(db, admin, 'contact')).items).toHaveLength(1)
 
       const changed = await store.record({ ...message, data: { text: 'hi again' } })
       expect(changed.id).not.toBe(id)
       expect((await store.record({ ...message, formId: 'survey' })).formId).toBe('survey')
-      expect((await store.get('contact', id))?.data.text).toBe('hi')
+      expect((await getSubmission(db, admin, 'contact', id))?.data.text).toBe('hi')
     })
 
     it('saves a message again that was taken for spam at first', async () => {
@@ -87,7 +90,7 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('submissions on %
       expect(results.map(({ id, spam }) => [id, spam])).toEqual([[message.id, false], [message.id, false]])
       expect(results.filter(({ repeated }) => repeated)).toHaveLength(1)
       expect(await store.record(message)).toMatchObject({ repeated: true, spam: false })
-      expect((await store.list('contact', { includeSpam: true })).items).toHaveLength(1)
+      expect((await listSubmissions(db, admin, 'contact', { includeSpam: true })).items).toHaveLength(1)
     })
 
     it('forgets who sent an old message, and keeps the message', async () => {
@@ -96,28 +99,41 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('submissions on %
       const recent = await store.record({ formId: 'contact', data: { text: 'new' }, meta })
       await db.update(formSubmissions).set({ createdAt: new Date(Date.now() - 31 * 86_400_000) }).where(eq(formSubmissions.id, id))
       await forgetSenders(db, { olderThanDays: 30 })
-      expect(await store.get('contact', id)).toMatchObject({ data: { text: 'old' }, meta: { ref: 'https://example.com/contact' } })
-      expect((await store.get('contact', id))?.meta).not.toHaveProperty('ip')
-      expect((await store.get('contact', recent.id))?.meta).toEqual(meta)
+      expect(await getSubmission(db, admin, 'contact', id)).toMatchObject({ data: { text: 'old' }, meta: { ref: 'https://example.com/contact' } })
+      expect((await getSubmission(db, admin, 'contact', id))?.meta).not.toHaveProperty('ip')
+      expect((await getSubmission(db, admin, 'contact', recent.id))?.meta).toEqual(meta)
       await expect(forgetSenders(db, { olderThanDays: Number.NaN })).rejects.toBeInstanceOf(RangeError)
     })
 
-    it('delete is scoped by formId', async () => {
-      const rec = await store.record({ formId: 'contact', data: { x: '1' } })
-      await store.delete('other-form', rec.id) // wrong form — no-op
-      expect(await store.get('contact', rec.id)).not.toBeNull()
-      await store.delete('contact', rec.id)
-      expect(await store.get('contact', rec.id)).toBeNull()
+    it('deletes a message of its own form, and tells you', async () => {
+      const { id } = await store.record({ formId: 'contact', data: { x: '1' } })
+      await deleteSubmission(db, admin, 'other-form', id) // another form, so nothing happens
+      expect(await getSubmission(db, admin, 'contact', id)).not.toBeNull()
+      await expect(deleteSubmission(db, admin, 'contact', id, { onChange: () => [sql`INSERT INTO no_such_table VALUES (1)`] })).rejects.toThrow()
+      expect(await getSubmission(db, admin, 'contact', id)).not.toBeNull()
+      await db.execute(sql`CREATE TABLE form_log (what text NOT NULL)`)
+      await deleteSubmission(db, admin, 'contact', id, { onChange: ({ action, userId }) => [sql`INSERT INTO form_log VALUES (${`${action} ${userId}`})`] })
+      expect(await getSubmission(db, admin, 'contact', id)).toBeNull()
+      const log = await db.execute(sql`SELECT what FROM form_log`) as unknown as { rows?: unknown[] } | unknown[]
+      expect(Array.isArray(log) ? log : log.rows).toEqual([{ what: 'submission.removed admin' }])
+    })
+
+    it('needs a right to read and to delete', async () => {
+      const nobody = { userId: 'x', capabilities: ['forms'] }
+      for (const attempt of [
+        () => listSubmissions(db, nobody, 'contact'), () => getSubmission(db, nobody, 'contact', 'x'),
+        () => deleteSubmission(db, { userId: 'x', capabilities: ['forms.read'] }, 'contact', 'x'),
+      ]) await expect(attempt()).rejects.toSatisfy(isPermissionDeniedError)
     })
   })
 
   describe('list paging', () => {
-    async function pageAll(s: SubmissionStore, limit: number) {
+    async function pageAll(limit: number) {
       const ids: string[] = []
-      let cursor: string | undefined
+      let cursor: string | null = null
       let pages = 0
       do {
-        const page = await s.list('contact', { limit, cursor })
+        const page = await listSubmissions(db, admin, 'contact', { limit, cursor })
         ids.push(...page.items.map((i) => i.id))
         cursor = page.nextCursor
         pages++
@@ -130,7 +146,7 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('submissions on %
       await db.insert(formSubmissions).values(
         Array.from({ length: 5 }, (_, i) => ({ formId: 'contact', data: { n: String(i) }, createdAt: at })),
       )
-      const { ids, pages } = await pageAll(store, 2)
+      const { ids, pages } = await pageAll(2)
       expect(pages).toBe(3)
       expect(ids).toHaveLength(5)
       expect(new Set(ids).size).toBe(5)
@@ -145,22 +161,16 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('submissions on %
           createdAt: new Date(base + offset),
         })),
       )
-      const { ids } = await pageAll(store, 2)
-      const rows = await Promise.all(ids.map((id) => store.get('contact', id)))
+      const { ids } = await pageAll(2)
+      const rows = await Promise.all(ids.map((id) => getSubmission(db, admin, 'contact', id)))
       const times = rows.map((r) => Date.parse(r!.createdAt))
       expect(times).toEqual([...times].sort((a, b) => b - a))
       expect(new Set(ids).size).toBe(5)
     })
 
-    it('still accepts a legacy createdAt ISO cursor', async () => {
-      await store.record({ formId: 'contact', data: { n: '1' } })
-      const page = await store.list('contact', { cursor: new Date(Date.now() + 60_000).toISOString() })
-      expect(page.items).toHaveLength(1)
-    })
-
     it('rejects a malformed cursor with RangeError', async () => {
-      for (const cursor of ['', 'not-a-cursor', '1', 'a'.repeat(129)]) {
-        await expect(store.list('contact', { cursor })).rejects.toBeInstanceOf(RangeError)
+      for (const cursor of ['', 'not-a-cursor', '1', 'a'.repeat(129), new Date().toISOString(), btoa('2026-01-01|x')]) {
+        await expect(listSubmissions(db, admin, 'contact', { cursor })).rejects.toBeInstanceOf(RangeError)
       }
     })
   })
@@ -174,7 +184,7 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('submissions on %
         antispam: { now: 5000, secret: 's', renderToken: await issueRenderToken('s', 0) },
       })
       expect(r.ok).toBe(false)
-      const list = await store.list('contact', { includeSpam: true })
+      const list = await listSubmissions(db, admin, 'contact', { includeSpam: true })
       expect(list.items).toHaveLength(0)
     })
 
@@ -204,7 +214,7 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('submissions on %
         antispam: { now: 5000, secret: 's', renderToken: await issueRenderToken('s', 0), userAgent: huge, ref: huge },
       })
       expect(r.ok).toBe(true)
-      const got = r.ok ? await store.get('contact', r.value.id) : null
+      const got = r.ok ? await getSubmission(db, admin, 'contact', r.value.id) : null
       expect(got?.meta?.userAgent?.length).toBe(2000)
       expect(got?.meta?.ref?.length).toBe(2000)
     })
@@ -219,9 +229,9 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('submissions on %
       expect(r.ok).toBe(true)
       if (r.ok) expect(r.value.spam).toBe(true)
       // data-loss floor: it IS in the store, flagged
-      const withSpam = await store.list('contact', { includeSpam: true })
+      const withSpam = await listSubmissions(db, admin, 'contact', { includeSpam: true })
       expect(withSpam.items).toHaveLength(1)
-      const cleanOnly = await store.list('contact')
+      const cleanOnly = await listSubmissions(db, admin, 'contact')
       expect(cleanOnly.items).toHaveLength(0)
     })
   })

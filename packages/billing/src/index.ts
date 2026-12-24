@@ -1,8 +1,7 @@
 /**
  * `@openprim/billing` — thin money-seam (provider axis + webhook ingest + settle/refund funnels).
  */
-import type { Querier, Schema } from '@openprim/db'
-import type { AppendEntryInput, AppendEntryResult } from '@openprim/ledger'
+import type { AppendEntryInput, Ledger } from '@openprim/ledger'
 import { isOutboundFetchError, readBoundedBytes } from '@openprim/util/outbound-fetch'
 import { sha256 } from '@openprim/util/crypto'
 import { morning } from './morning.js'
@@ -11,8 +10,6 @@ import {
   ChargeIntentPendingError,
   InvalidAmountError,
   InvalidRequestError,
-  isLedgerOutdatedError,
-  LedgerOutdatedError,
   RefundExceedsPaidError,
   WebhookVerificationError,
 } from './errors.js'
@@ -285,22 +282,9 @@ export interface IntentStore {
 
 // ── Ledger bag ───────────────────────────────────────────────────────────────
 
-/** Pass `{ appendEntry }` from `@openprim/ledger`. */
-export type LedgerSeam = {
-  appendEntry: {
-    // Your database has more tables than the ledger's, and each package names only its own. So this takes any.
-    (tx: Querier<any>, input: AppendEntryInput): Promise<AppendEntryResult>
-    /**
-     * `appendEntry` of `@openprim/ledger` has it. Without it, a payment or refund that may be booked under another key throws
-     * `LedgerOutdatedError`. A function of your own around `appendEntry` has to pass it on.
-     */
-    readonly knowsSameAs?: boolean
-  }
-}
-
-export type LedgerDbBag<S extends Schema = Schema> = {
-  ledger: LedgerSeam
-  db: Querier<S>
+export type LedgerDeps = {
+  /** `dbLedger(db)` from `@openprim/ledger`. In a transaction of yours it is `dbLedger(tx)`. */
+  ledger: Ledger
   /** Gets money that has to go back, see `PaymentProblem`. Without it, that is written to `console.error`. */
   onProblem?: ReportPaymentProblem | undefined
 }
@@ -330,12 +314,6 @@ export type PaymentProblem = {
 /** It can run more than once for a payment, so use `providerRef` in the key of a refund. When it throws, the webhook comes again. */
 export type ReportPaymentProblem = (problem: PaymentProblem) => void | Promise<void>
 
-/** An earlier ledger ignores the fields of `sameAs` that it doesn't know, and would book the money a second time. So this asks first. */
-async function append<S extends Schema>(ledger: LedgerSeam, db: Querier<S>, entry: AppendEntryInput): Promise<AppendEntryResult | undefined> {
-  if (entry.sameAs && ledger.appendEntry.knowsSameAs !== true) throw new LedgerOutdatedError()
-  return ledger.appendEntry(db, entry)
-}
-
 // ── Money helpers ────────────────────────────────────────────────────────────
 
 /**
@@ -343,7 +321,7 @@ async function append<S extends Schema>(ledger: LedgerSeam, db: Querier<S>, entr
  * Each part is percent-encoded before joining so a host-supplied part containing
  * the `:` separator cannot collide two distinct part-vectors onto one key
  * (e.g. `['refund','ord','1:r']` vs `['refund','ord:1','r']`) — that collision
- * would silently no-op the second `appendEntry` (`inserted:false`) and overstate
+ * would silently no-op the second `append` (`inserted:false`) and overstate
  * the ledger. Encoding keeps `join(':')` injective over arbitrary parts.
  */
 export function idempotencyKey(parts: readonly string[]): string {
@@ -403,10 +381,10 @@ function otherSettlement(key: string, { providerRef, subscriptionId, period, pai
  * so that its refund adds up to zero with it, and `onProblem` gets it. Any other ID can be the same payment under another name, so
  * that one is not booked, and `console.error` gets a note for a person.
  */
-export async function confirmSettlement<S extends Schema>(
+export async function confirmSettlement(
   chargeKey: string,
   settlement: SettlementInput,
-  { ledger, db, onProblem = logProblem }: LedgerDbBag<S>,
+  { ledger, onProblem = logProblem }: LedgerDeps,
 ): Promise<void> {
   // A negative one would take money out of the ledger without a word. Refunds go through `confirmRefund`.
   if (typeof settlement.amount !== 'bigint' || settlement.amount < 0n) {
@@ -421,8 +399,8 @@ export async function confirmSettlement<S extends Schema>(
     reason: `settlement:${chargeKey}`,
     ...(payment ? { ref: { payment } } : {}),
   }
-  const saved = await append(ledger, db, { key, ...entry, ...(sameAs ? { sameAs } : {}), ...(payment ? { returnExisting: true } : {}) })
-  const first = saved?.existing?.payment
+  const saved = await ledger.append({ key, ...entry, ...(sameAs ? { sameAs } : {}), ...(payment ? { returnExisting: true } : {}) })
+  const first = saved.existing?.payment
   const { providerRef, amount, currency } = settlement
   // An entry of an earlier version doesn't say which payment it is, so it counts as this one.
   if (!payment || !providerRef || typeof first !== 'string' || first === payment) return
@@ -431,7 +409,7 @@ export async function confirmSettlement<S extends Schema>(
     console.error(`Payment ${providerRef} (${amount} ${currency} in the smallest unit) came for ${chargeKey}, which ${paidBy} had paid. It is not booked, because it can be the same payment under another ID. Look at both at the provider`)
     return
   }
-  await append(ledger, db, { key: idempotencyKey(['charge', chargeKey, providerRef]), ...entry })
+  await ledger.append({ key: idempotencyKey(['charge', chargeKey, providerRef]), ...entry })
   await onProblem({
     kind: 'second_payment', chargeKey, providerRef, amount, currency, paidBy,
     message: `Payment ${providerRef} (${amount} ${currency} in the smallest unit) is a second one for ${chargeKey}, which ${paidBy} had paid. Look at both, and send one back`,
@@ -506,16 +484,16 @@ function otherBookings(refundKey: string, refund: RefundConfirmInput): AppendEnt
  * Books a refund in the ledger, once. You can call it for the result of the refund and for the webhook's event. Pass the whole
  * result or event as `refund`: its other fields help to find a refund that an earlier version booked under another key.
  */
-export async function confirmRefund<S extends Schema>(
+export async function confirmRefund(
   refundKey: string,
   refund: RefundConfirmInput,
-  { ledger, db }: LedgerDbBag<S>,
+  { ledger }: LedgerDeps,
 ): Promise<void> {
   // M8: reject only the violation billing can see WITHOUT reading ledger state —
   // an amount that is not positive, or no bigint. Settled-charge existence + the amount cap
   // are HOST preconditions (the host is the refundable-amount authority; it owns the
   // order record). Billing does NOT query ledger tables — reaching around the
-  // `appendEntry` seam to read `ledgerEntries` is a swap-survival break (spec floor #8).
+  // `Ledger` to read `ledgerEntries` is a swap-survival break (spec floor #8).
   if (typeof refund.amount !== 'bigint' || refund.amount <= 0n) {
     throw new RefundExceedsPaidError('a refund needs a positive bigint', {
       chargeKey: refund.chargeKey,
@@ -524,7 +502,7 @@ export async function confirmRefund<S extends Schema>(
   }
 
   const sameAs = otherBookings(refundKey, refund)
-  await append(ledger, db, {
+  await ledger.append({
     key: refundKey,
     delta: -refund.amount,
     currency: refund.currency,
@@ -537,13 +515,13 @@ export async function confirmRefund<S extends Schema>(
  * Books the money of a refund that failed at the bank back into the ledger, once. The refund and this entry add up to zero, also
  * when the refund wasn't booked before or its message comes later. Call it in a transaction, so that both are saved or neither.
  */
-export async function confirmRefundFailed<S extends Schema>(
+export async function confirmRefundFailed(
   refundKey: string,
   refund: RefundConfirmInput,
-  { ledger, db }: LedgerDbBag<S>,
+  { ledger }: LedgerDeps,
 ): Promise<void> {
-  await confirmRefund(refundKey, refund, { ledger, db })
-  await ledger.appendEntry(db, {
+  await confirmRefund(refundKey, refund, { ledger })
+  await ledger.append({
     key: idempotencyKey(['refund_failed', refundKey]),
     delta: refund.amount,
     currency: refund.currency,
@@ -553,7 +531,7 @@ export async function confirmRefundFailed<S extends Schema>(
 
 // ── Charge / refund orchestration ────────────────────────────────────────────
 
-export type SettleChargeDeps<S extends Schema = Schema> = LedgerDbBag<S> & {
+export type SettleChargeDeps = LedgerDeps & {
   provider: PaymentProvider
   /** Required (floor #6): the durable charge-intent claim that closes the charge→ledger window. */
   intentStore: IntentStore
@@ -574,9 +552,9 @@ export type SettleChargeDeps<S extends Schema = Schema> = LedgerDbBag<S> & {
  * recovery is `reconcileCharge`, driven by the host's `listUnsettledIntents`
  * sweep. The provider is called ONLY on a fresh `'won'` claim.
  */
-export async function settleCharge<S extends Schema>(
+export async function settleCharge(
   req: ChargeRequest,
-  { provider, ledger, db, intentStore, onProblem }: SettleChargeDeps<S>,
+  { provider, ledger, intentStore, onProblem }: SettleChargeDeps,
 ): Promise<ChargeResult> {
   // Before anything is saved, because no provider could take it, and the charge would stay open.
   if (typeof req.amount !== 'bigint') throw new InvalidAmountError('amounts are bigint, such as 5000n', { value: String(req.amount), field: 'amount' })
@@ -624,7 +602,7 @@ export async function settleCharge<S extends Schema>(
         providerRef: result.providerRef,
         documentUrls: result.documentUrls,
       },
-      { ledger, db, onProblem },
+      { ledger, onProblem },
     )
     await intentStore.markIntentSettled(result.chargeKey)
   }
@@ -647,7 +625,7 @@ export type ResolveChargeOutcome = (
   chargeKey: string,
 ) => Promise<{ settled: boolean; providerRef: string; amount: bigint; currency: string } | null>
 
-export type ReconcileChargeDeps<S extends Schema = Schema> = LedgerDbBag<S> & {
+export type ReconcileChargeDeps = LedgerDeps & {
   intentStore: IntentStore
   resolveChargeOutcome: ResolveChargeOutcome
 }
@@ -660,9 +638,9 @@ export type ReconcileChargeDeps<S extends Schema = Schema> = LedgerDbBag<S> & {
  * unknown (`null`) outcome leaves the intent `pending` for the next sweep.
  * Returns the action taken (for host observability).
  */
-export async function reconcileCharge<S extends Schema>(
+export async function reconcileCharge(
   chargeKey: string,
-  { intentStore, resolveChargeOutcome, ledger, db, onProblem }: ReconcileChargeDeps<S>,
+  { intentStore, resolveChargeOutcome, ledger, onProblem }: ReconcileChargeDeps,
 ): Promise<'settled' | 'unresolved'> {
   const outcome = await resolveChargeOutcome(chargeKey)
   if (!outcome || !outcome.settled) {
@@ -673,23 +651,23 @@ export async function reconcileCharge<S extends Schema>(
   await confirmSettlement(
     chargeKey,
     { amount: outcome.amount, currency: outcome.currency, providerRef: outcome.providerRef },
-    { ledger, db, onProblem },
+    { ledger, onProblem },
   )
   await intentStore.markIntentSettled(chargeKey)
   return 'settled'
 }
 
-export type RefundChargeDeps<S extends Schema = Schema> = LedgerDbBag<S> & {
+export type RefundChargeDeps = LedgerDeps & {
   provider: PaymentProvider
 }
 
-export async function refundCharge<S extends Schema>(
+export async function refundCharge(
   req: RefundRequest,
-  { provider, ledger, db }: RefundChargeDeps<S>,
+  { provider, ledger }: RefundChargeDeps,
 ): Promise<RefundResult> {
   const result = await provider.refund(req)
   if (result.kind === 'refunded') {
-    await confirmRefund(result.refundKey, result, { ledger, db })
+    await confirmRefund(result.refundKey, result, { ledger })
   }
   return result
 }
@@ -735,7 +713,7 @@ async function moneyClaim(provider: string, event: ProviderEvent): Promise<strin
 /** The messages of the providers have a few kilobytes. */
 const MAX_WEBHOOK_BYTES = 1024 * 1024
 
-export type IngestWebhookDeps<S extends Schema = Schema> = LedgerDbBag<S> & {
+export type IngestWebhookDeps = LedgerDeps & {
   provider: PaymentProvider
   dedupStore: DedupStore
   dispatch: WebhookDispatch
@@ -747,9 +725,9 @@ export type IngestWebhookDeps<S extends Schema = Schema> = LedgerDbBag<S> & {
   onProblem?: ReportPaymentProblem | undefined
 }
 
-export async function ingestWebhook<S extends Schema>(
+export async function ingestWebhook(
   req: Request,
-  { provider, dedupStore, dispatch, ledger, db, settlementPreflight, onProblem }: IngestWebhookDeps<S>,
+  { provider, dedupStore, dispatch, ledger, settlementPreflight, onProblem }: IngestWebhookDeps,
 ): Promise<Response> {
   if (req.bodyUsed) {
     // A host misconfiguration, not a forgery: 500 keeps the provider retrying so
@@ -857,21 +835,21 @@ export async function ingestWebhook<S extends Schema>(
         return new Response(null, { status: 200 })
       }
       await confirmSettlement(event.chargeKey, { ...event, provider: provider.provider }, {
-        ledger, db, ...(onProblem ? { onProblem: async (problem) => { await onProblem(problem); reported = true } } : {}),
+        ledger, ...(onProblem ? { onProblem: async (problem) => { await onProblem(problem); reported = true } } : {}),
       })
     }
-  } catch (error) {
+  } catch {
     // Any throw from the module-owned post ⇒ 500, the safe retryable default.
     await release()
-    return failed(error, 'webhook post failed')
+    return new Response('webhook post failed', { status: 500 })
   }
 
   try {
     if (!reported) await dispatch(event)
-  } catch (error) {
+  } catch {
     // M6: dispatch threw after its effect — leave the event unprocessed, so the next delivery runs it again.
     await release()
-    return failed(error, 'webhook handler failed after dispatch')
+    return new Response('webhook handler failed after dispatch', { status: 500 })
   }
 
   try {
@@ -887,13 +865,6 @@ export async function ingestWebhook<S extends Schema>(
     return new Response(null, { status: 200 })
   }
   return new Response(null, { status: 200 })
-}
-
-/** An outdated ledger fails every time until somebody updates it, so this one says why. */
-function failed(error: unknown, text: string): Response {
-  if (!isLedgerOutdatedError(error)) return new Response(text, { status: 500 })
-  console.error(error)
-  return new Response(error.message, { status: 500 })
 }
 
 // ── Provider factory ─────────────────────────────────────────────────────────
@@ -928,8 +899,6 @@ export {
   ChargeIntentPendingError,
   InvalidAmountError,
   InvalidRequestError,
-  isLedgerOutdatedError,
-  LedgerOutdatedError,
   RefundExceedsPaidError,
   RefundFailedError,
   WebhookVerificationError,

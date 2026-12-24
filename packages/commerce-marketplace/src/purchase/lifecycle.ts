@@ -9,7 +9,7 @@ import { createManualShipment } from '../manual.js'
 import { purchaseDelivery, type PurchaseDbSchema } from './schema.js'
 import { type Actor, system } from '@openprim/util/actor'
 import type { PurchaseChargeDispatch, PurchaseComposition, PurchaseOutcome, PurchaseView } from './types.js'
-import { clock, creditFunding, lockSession, snapshot, updateSession, view, type PurchaseSnapshot, type SessionRow } from './rows.js'
+import { clock, creditFunding, lockSession, snapshot, updateSession, view, type PurchaseSnapshot } from './rows.js'
 import { assertOriginalCreditReady, assertPromotionStillFits, lockOriginalReservations, stockReader } from './sources.js'
 import { composition } from './config.js'
 import { eligible } from './catalog.js'
@@ -60,8 +60,7 @@ async function cancel<S extends PurchaseDbSchema>(tx: PostgresTransaction<S>, de
   await reconcileHolds(tx, deps, { ...source, row })
   const funding = creditFunding(source)
   if (funding) await restoreAccountFunds(tx, { ...funding, operationId: creditCancellationKey(row.id), amountMinor: funding.amountMinor, currency: row.currency })
-  if (source.row.state === 'ready') await claimForCharge(tx, row.orderId!)
-  await failOrder(tx, row.orderId!, code)
+  integrity(await failOrder(tx, row.orderId!, code))
   return view(tx, row)
 }
 /**

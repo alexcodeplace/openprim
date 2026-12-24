@@ -87,13 +87,20 @@ describe('markPaid', () => {
     ).rejects.toSatisfy((e) => isOrderChargeConflictError(e))
   })
 
-  it('rejects markPaid on pending with OrderNotChargeableError', async () => {
+  it('takes money for an order whose payment was never started, such as a bank transfer', async () => {
     const db = await freshDb()
-    const created = await db.transaction((tx) => createOrder(tx, baseOrder()))
+    const { id } = await db.transaction((tx) => createOrder(tx, baseOrder()))
 
-    await expect(
-      db.transaction((tx) => markPaid(tx, created.id, CHARGE_REF)),
-    ).rejects.toSatisfy((e) => isOrderNotChargeableError(e))
+    const pay = () => db.transaction((tx) => markPaid(tx, id, CHARGE_REF))
+    expect([await pay(), await pay()]).toEqual([true, false])
+    expect(await db.select().from(order).where(eq(order.id, id))).toMatchObject([{ status: 'paid', chargeRef: CHARGE_REF, paidAt: expect.any(Date) }])
+  })
+
+  it.each(['failed', 'cancelled'] as const)('throws when money comes for an order that is %s', async (status) => {
+    const db = await freshDb()
+    const orderId = await chargingOrder(db)
+    await db.update(order).set({ status }).where(eq(order.id, orderId))
+    await expect(db.transaction((tx) => markPaid(tx, orderId, CHARGE_REF))).rejects.toSatisfy(isOrderNotChargeableError)
   })
 
   it('is idempotent when the same chargeRef replays after a refund (div 8 — provider redelivery window)', async () => {

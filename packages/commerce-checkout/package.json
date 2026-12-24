@@ -72,7 +72,8 @@
     "@openprim/commerce-orders": "workspace:^",
     "@openprim/db": "workspace:^",
     "@openprim/tax": "workspace:^",
-    "@openprim/util": "workspace:^"
+    "@openprim/util": "workspace:^",
+    "@openprim/ledger": "workspace:^"
   },
   "peerDependencies": {
     "@cloudflare/workers-types": ">=4 <6",
@@ -91,8 +92,5 @@
     "tsdown": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
-  },
-  "optionalDependencies": {
-    "@openprim/ledger": "workspace:^"
   }
 }

@@ -5,8 +5,8 @@ import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type TransactionalDatabase, withTransactionIdentity } from '@openprim/db'
-import { appendEntry, ledgerEntries, type LedgerSchema, ledgerSchema } from '@openprim/ledger'
-import type { DedupStore, LedgerSeam, WebhookClaim } from '../index.js'
+import { ledgerEntries, type LedgerSchema, ledgerSchema } from '@openprim/ledger'
+import type { DedupStore, WebhookClaim } from '../index.js'
 import { PaypalProvider } from './index.js'
 import { orders, payments, paypalShop } from './readme-example.js'
 
@@ -119,24 +119,16 @@ afterEach(() => {
 async function open() {
   await db.insert(orders).values(['a', 'b'].map((id) => ({ id, total: 1250n, currency: 'USD' })))
   const { server, provider } = fakePaypal()
-  const books = { crash: false }
-  const ledger = {
-    appendEntry: async (tx: never, input: never) => {
-      if (books.crash) throw new Error('crash')
-      return appendEntry(tx, input)
-    },
-  } as unknown as LedgerSeam
   const seen = new Set<string>()
   const dedupStore: DedupStore = {
     claim: async (id): Promise<WebhookClaim> => seen.has(id) ? 'processed' : 'won',
     markProcessed: async (id) => { seen.add(id) },
   }
-  const shop = paypalShop({ db, ledger, paypal: provider, dedupStore })
+  const shop = paypalShop({ db, paypal: provider, dedupStore })
   let events = 0
   return {
     ...shop,
     server,
-    books,
     /** Starts a payment and returns PayPal's order ID. */
     start: async (orderId: string) => {
       const result = await shop.startPayment(orderId)
@@ -298,10 +290,10 @@ describe('the PayPal example of the README', () => {
   it('the timer finishes a payment after a crash between the capture and the booking', async () => {
     const shop = await open()
     shop.server.approve(await shop.start('a'))
-    shop.books.crash = true
-    await expect(shop.finishOrder('a')).rejects.toThrow('crash')
+    await client.exec('ALTER TABLE ledger_entries RENAME TO ledger_away')
+    await expect(shop.finishOrder('a')).rejects.toThrow()
+    await client.exec('ALTER TABLE ledger_away RENAME TO ledger_entries')
     expect([await shop.status('a'), await shop.tries('a'), await shop.booked()]).toEqual(['waiting', ['waiting'], []])
-    shop.books.crash = false
     await shop.finishOpenPayments()
     expect([await shop.status('a'), await shop.tries('a'), await shop.booked()]).toEqual(['paid', ['paid'], ['1250 USD']])
   })

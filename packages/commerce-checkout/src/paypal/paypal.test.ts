@@ -140,6 +140,7 @@ describe('a checkout paid with PayPal', () => {
     db = started.db as unknown as Db
     pool = started.pool
     stop = started.stop
+    await pool.query('DROP TABLE ledger_entries')
     await expect(pushPaymentsSchema(db)).rejects.toMatchObject({ code: 'CHECKOUT_MIGRATE', message: expect.stringContaining('ledger_entries') })
     await pushAccountsSchema(db as unknown as Querier<AccountsDbSchema>)
     await pushPaymentsSchema(db)

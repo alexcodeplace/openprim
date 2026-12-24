@@ -1,11 +1,13 @@
 import { eq } from 'drizzle-orm'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { claimForCharge } from './claim-for-charge.js'
 import { createOrder } from './create-order.js'
 import { isOrderNotChargeableError } from './errors.js'
+import { failOrder } from './fail-order.js'
+import { markPaid } from './mark-paid.js'
 import { startPg } from './pg-harness.js'
 import { order } from './schema.js'
-import type { TransactionalDatabase } from '@openprim/db'
+import type { PostgresTransaction, TransactionalDatabase } from '@openprim/db'
 import type { OrdersSchema } from './schema.js'
 import type { NewOrder } from './types.js'
 
@@ -41,13 +43,15 @@ function baseOrder(): NewOrder {
   }
 }
 
-describe('claimForCharge concurrency (real Postgres)', () => {
+describe('two callers that change one order at once (real Postgres)', () => {
   let db: TransactionalDatabase<OrdersSchema>
+  let pool: Awaited<ReturnType<typeof startPg>>['pool']
   let stop: (() => Promise<void>) | undefined
 
   beforeAll(async () => {
     const pg = await startPg()
     db = pg.db
+    pool = pg.pool
     stop = pg.stop
   }, 120_000)
 
@@ -90,5 +94,46 @@ describe('claimForCharge concurrency (real Postgres)', () => {
 
     const [row] = await db.select().from(order).where(eq(order.id, orderId))
     expect(row?.status).toBe('charging')
+  })
+
+  type Step = (tx: PostgresTransaction<OrdersSchema>, id: string) => Promise<unknown>
+  const steps: Record<'claim' | 'fail' | 'pay', Step> = {
+    claim: async (tx, id) => (await claimForCharge(tx, id)).status,
+    fail: (tx, id) => failOrder(tx, id, 'abandoned'),
+    pay: (tx, id) => markPaid(tx, id, 'pi_1'),
+  }
+  const refused = (error: unknown) => { if (isOrderNotChargeableError(error)) return 'refused'; throw error }
+
+  it.each([
+    // An order that somebody started to pay can still end. Its payment is told that the order is over when it comes.
+    ['claim', 'fail', ['charging', true], 'failed'],
+    ['fail', 'claim', [true, 'refused'], 'failed'],
+    ['fail', 'pay', [true, 'refused'], 'failed'],
+    ['pay', 'fail', [true, false], 'paid'],
+    ['claim', 'pay', ['charging', true], 'paid'],
+    ['pay', 'claim', [true, 'refused'], 'paid'],
+    ['fail', 'fail', [true, false], 'failed'],
+    ['pay', 'pay', [true, false], 'paid'],
+  ] as const)('%s, and %s waits for it: %j', async (first, second, answers, status) => {
+    const { id } = await db.transaction((tx) => createOrder(tx, baseOrder()))
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    let done!: () => void
+    const inside = new Promise<void>((resolve) => { done = resolve })
+    const one = db.transaction(async (tx) => {
+      const answer = await steps[first](tx, id)
+      done()
+      await held
+      return answer
+    })
+    await inside
+    const two = db.transaction((tx) => steps[second](tx, id)).catch(refused)
+    await vi.waitFor(async () => {
+      expect((await pool.query("SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock'")).rows).toHaveLength(1)
+    }, { timeout: 30_000 })
+    release()
+
+    expect([await one, await two]).toEqual(answers)
+    expect(await db.select().from(order).where(eq(order.id, id))).toMatchObject([{ status, chargeRef: status === 'paid' ? 'pi_1' : null }])
   })
 })

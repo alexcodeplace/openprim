@@ -20,10 +20,8 @@ export type CheckoutInput = {
   idempotencyKey: string
 }
 
-export type CheckoutDeps<S extends OrdersSchema = OrdersSchema> = Omit<
-  SettleChargeDeps<S>,
-  'db'
-> & {
+export type CheckoutDeps<S extends OrdersSchema = OrdersSchema> = Omit<SettleChargeDeps, 'ledger'> & {
+  /** Orders, their payments in the ledger and everything else of the checkout are saved here. */
   db: TransactionalDatabase<S>
   fulfillment: FulfillmentPorts
   /** Runs once per order, in the transaction that marks it paid. */

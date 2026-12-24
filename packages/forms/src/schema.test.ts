@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
-import { createDbSubmissionStore } from './store.js'
+import { createDbSubmissionStore, getSubmission } from './store.js'
 import { formSubmissions, formsSchema, formsTableSql } from './schema.js'
 
 describe('forms drizzle table shape', () => {
@@ -48,7 +48,7 @@ describe('formsTableSql', () => {
     const store = createDbSubmissionStore(db)
     const rec = await store.record({ formId: 'contact', data: { email: 'a@b.co' } })
     expect(rec.id).toBeTruthy()
-    const got = await store.get('contact', rec.id)
+    const got = await getSubmission(db, { userId: 'admin', capabilities: ['forms.read'] }, 'contact', rec.id)
     expect(got?.data.email).toBe('a@b.co')
   })
 })

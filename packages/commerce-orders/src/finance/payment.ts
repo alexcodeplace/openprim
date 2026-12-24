@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
-import { confirmSettlement, idempotencyKey, type LedgerSeam } from '@openprim/billing'
-import { appendEntry } from '@openprim/ledger'
+import { confirmSettlement, idempotencyKey } from '@openprim/billing'
+import { dbLedger } from '@openprim/ledger'
 import { consumeAccountReservation } from '@openprim/ledger/accounts'
 import { markPaid } from '../mark-paid.js'
 import { orderFinance, type OrderFinanceSchema } from './schema.js'
@@ -19,11 +19,6 @@ export function accountFunding(row: FinanceRow): OrderAccountFunding | null {
   }
   integrity(row.creditMinor > 0n && row.creditAccountId !== null && row.creditOwnerRef !== null && row.creditReservationId !== null)
   return { accountId: row.creditAccountId, ownerRef: row.creditOwnerRef, reservationId: row.creditReservationId, amountMinor: row.creditMinor }
-}
-/** Keeps billing and ledger on the same transaction and preserves the actual append result. */
-export function ledgerSeam<S extends OrderFinanceSchema>(tx: PostgresTransaction<S>): LedgerSeam {
-  const append: LedgerSeam['appendEntry'] = (_database, entry) => appendEntry(tx, entry)
-  return { appendEntry: Object.assign(append, { knowsSameAs: appendEntry.knowsSameAs }) }
 }
 
 /** Consumes original account principal and confirms actual cash in the same order transaction. */
@@ -57,7 +52,7 @@ export async function recordOrderPayment<S extends OrderFinanceSchema>(tx: Postg
     if (finance.externalMinor > 0n) {
       integrity(finance.externalMinor <= validate.MAX_CASH && providerRef !== null)
       await confirmSettlement(finance.chargeKey, { amount: finance.externalMinor, currency: finance.currency, providerRef },
-        { db: scoped, ledger: ledgerSeam(scoped) })
+        { ledger: dbLedger(scoped) })
       await verifyCashJournal(scoped, idempotencyKey(['charge', finance.chargeKey]), finance.externalMinor, finance.currency)
     }
     await markPaid(scoped, orderId, chargeRef)

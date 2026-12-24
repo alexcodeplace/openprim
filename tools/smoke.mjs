@@ -337,6 +337,7 @@ console.log('SMOKE PASS: tenancy RLS structural floor + fk fail-closed + triad c
 // @openprim/ledger — both debit shapes + host-column target + double-spend-on-retry regression
 import {
   appendEntry,
+  dbLedger,
   debit,
   debitWithRead,
   getBalance,
@@ -1002,9 +1003,7 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
 {
   // Real ledger seam over the SAME pglite db → proves billing/dist → ledger/dist → pglite
   // composition through the packaged exports maps (the L2 pilot's whole point), not a fake.
-  const billingLedger = { appendEntry }
-  assert.equal(appendEntry.knowsSameAs, true) // billing refuses a ledger without it, so the build has to keep it
-  const billingDb = ledgerDb
+  const billingLedger = dbLedger(ledgerDb)
   const entriesByKey = (key) =>
     ledgerDb
       .select({ delta: ledgerEntries.delta })
@@ -1071,7 +1070,6 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
         },
       }),
       ledger: billingLedger,
-      db: billingDb,
       intentStore: makeIntentStore(),
     },
   )
@@ -1087,7 +1085,6 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
       },
     }),
     ledger: billingLedger,
-    db: billingDb,
     intentStore: makeIntentStore(), // ONE durable store across settle + replay (floor #6)
   }
   const chargeReq = { chargeKey: 'smoke-ord-1', amount: 10000n, currency: 'ils' }
@@ -1127,7 +1124,6 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
       wonDispatch += 1
     },
     ledger: billingLedger,
-    db: billingDb,
   })
   assert.equal(wonRes.status, 200)
   assert.equal(wonDispatch, 1)
@@ -1161,7 +1157,6 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
       crossPathDispatch += 1
     },
     ledger: billingLedger,
-    db: billingDb,
   })
   assert.equal(crossPathRes.status, 200)
   assert.equal(crossPathDispatch, 1) // claim won → dispatch ran (host dedups on eventId)
@@ -1193,7 +1188,6 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
       lostDispatch += 1
     },
     ledger: billingLedger,
-    db: billingDb,
   })
   assert.equal(lostRes.status, 200)
   assert.equal(lostDispatch, 0)
@@ -1214,7 +1208,6 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
     },
     dispatch: async () => {},
     ledger: billingLedger,
-    db: billingDb,
   })
   assert.equal(badSigRes.status, 400)
 
@@ -1232,7 +1225,6 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
       },
     }),
     ledger: billingLedger,
-    db: billingDb,
   }
   const refundReq = {
     refundKey: 'smoke-provcall-key',
@@ -1274,7 +1266,6 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
     },
     dispatch: async () => {},
     ledger: billingLedger,
-    db: billingDb,
   })
   assert.equal(refundWebhookRes.status, 200)
   const reversalAfterWebhook = await entriesByKey(refundKey)
@@ -1287,7 +1278,7 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
     await confirmRefund(
       idempotencyKey(['refund', 'smoke-ord-1', 're_bad']),
       { chargeKey: 'smoke-ord-1', amount: 0n },
-      { ledger: billingLedger, db: billingDb },
+      { ledger: billingLedger },
     )
   } catch (err) {
     m8Threw = true
@@ -1622,7 +1613,7 @@ console.log(
 // ── @openprim/forms — define/validate (drop undeclared) + antispam + store round-trip via packaged dist ──
 import { defineForm, validateSubmission } from '@openprim/forms'
 import { checkAntiSpam, issueRenderToken } from '@openprim/forms/antispam'
-import { createDbSubmissionStore, recordSubmission, formsSchema } from '@openprim/forms/store'
+import { createDbSubmissionStore, listSubmissions, recordSubmission, formsSchema } from '@openprim/forms/store'
 
 const smokeFormDef = {
   id: 'contact',
@@ -1698,9 +1689,9 @@ const smokeRecSpam = await recordSubmission({
 assert.equal(smokeRecSpam.ok, true)
 assert.equal(smokeRecSpam.ok && smokeRecSpam.value.spam, true) // quarantined, NOT dropped
 
-const smokeListClean = await formsStore.list('contact')
+const smokeListClean = await listSubmissions(formsDb, system, 'contact')
 assert.equal(smokeListClean.items.length, 1) // spam excluded by default
-const smokeListAll = await formsStore.list('contact', { includeSpam: true })
+const smokeListAll = await listSubmissions(formsDb, system, 'contact', { includeSpam: true })
 assert.equal(smokeListAll.items.length, 2) // data-loss floor: the spam submission IS stored
 
 console.log('SMOKE PASS: forms define/validate drop-undeclared + honeypot/time-trap + store quarantine round-trip')
@@ -2464,7 +2455,7 @@ async function checkoutStartPg() {
 
     const ledgerKeys = new Set()
     const checkoutLedger = {
-      async appendEntry(_db, input) {
+      async append(input) {
         if (ledgerKeys.has(input.key)) return { inserted: false, id: null }
         ledgerKeys.add(input.key)
         return { inserted: true, id: `le-${input.key}` }
@@ -2479,7 +2470,6 @@ async function checkoutStartPg() {
     const checkoutDeps = {
       db,
       provider,
-      ledger: checkoutLedger,
       intentStore: createFakeIntentStore(),
       fulfillment,
     }
@@ -2537,7 +2527,6 @@ async function checkoutStartPg() {
         dedupStore: dedup,
         dispatch,
         ledger: checkoutLedger,
-        db,
       },
     )
     assert.equal(firstWebhook.status, 200)
@@ -2561,7 +2550,6 @@ async function checkoutStartPg() {
         dedupStore: dedup,
         dispatch,
         ledger: checkoutLedger,
-        db,
       },
     )
     assert.equal(redelivery.status, 200)
