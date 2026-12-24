@@ -941,11 +941,11 @@ function parseDefinitionVersions(value: unknown): Readonly<Record<string, number
   for (const [name, raw] of Object.entries(source as Record<string, unknown>)) output[name] = positiveInt(raw, `definitionVersions.${name}`)
   return Object.freeze(output)
 }
-export function collectDefinitionVersions(document: BlockDocument): Readonly<Record<string, number>> {
+export function collectDefinitionVersions(document: BlockDocument, wrong: 'integrity' | 'validation' = 'integrity'): Readonly<Record<string, number>> {
   const output: Record<string, number> = {}
   const set = (name: string, revision: number) => {
     const previous = output[name]
-    if (previous !== undefined && previous !== revision) throw new FieldsLifecycleError('integrity', 'one current document cannot mix revisions for the same definition identity', name)
+    if (previous !== undefined && previous !== revision) throw new FieldsLifecycleError(wrong, 'one current document cannot mix revisions for the same definition identity', name)
     output[name] = revision
   }
   const walk = (nodes: readonly BlockNode[]) => {
@@ -984,7 +984,7 @@ async function blockDocumentRequest(ref: EntityRef, document: ValidatedBlockDocu
   if (!isValidatedDocument(document)) throw new FieldsLifecycleError('validation', 'block document has not passed validation')
   if (document[validatedRegistryVersion] !== registry.version) throw new FieldsLifecycleError('stale-version', 'block registry changed after document validation')
   if (!mutation.parentRevisionId || mutation.parentRevisionId.length > 256) throw new FieldsLifecycleError('validation', 'parentRevisionId is required', 'parentRevisionId')
-  const definitionVersions = collectDefinitionVersions(document)
+  const definitionVersions = collectDefinitionVersions(document, 'validation')
   const serialized = serializeBlockDocument(document)
   const requestHash = await fieldsRequestHash({ ref, expectedVersion: mutation.expectedVersion, document: JSON.parse(serialized), definitionVersions, parentRevisionId: mutation.parentRevisionId, registryVersion: registry.version })
   return { definitionVersions, serialized, requestHash }
@@ -1465,7 +1465,7 @@ type NativeBlockStrategy = FieldBlockChangeStrategy
 
 function nativeBlockStrategy(strategy: FieldBlockChangeStrategy): NativeBlockStrategy {
   if (strategy?.kind !== 'reject' && strategy?.kind !== 'retainUnknown' && strategy?.kind !== 'mapDefinition' && strategy?.kind !== 'purgeWithBackup') {
-    throw new FieldsLifecycleError('capability-unavailable', 'native D1 changes require a compatible, retaining, or mapping strategy')
+    throw new FieldsLifecycleError('validation', 'native D1 changes require a compatible, retaining, or mapping strategy', 'strategy')
   }
   const permitted = strategy.kind === 'mapDefinition' ? ['kind', 'replacementKey'] : strategy.kind === 'purgeWithBackup' ? ['kind', 'backupId'] : ['kind']
   if (Object.keys(strategy).some(property => !permitted.includes(property))) throw new FieldsLifecycleError('validation', 'unknown native block strategy property')
@@ -1522,7 +1522,7 @@ export async function previewFieldBlockChangeD1(db: D1BlockReader, context: Fiel
   const deleting = input.delete === true
   if ((deleting && (deactivate || strategy.kind !== 'purgeWithBackup')) ||
       (!deleting && !deactivate && (!input.patch || strategy.kind === 'retainUnknown'))) {
-    throw new FieldsLifecycleError('capability-unavailable', 'native D1 Block changes require a compatible patch or deactivation')
+    throw new FieldsLifecycleError('validation', 'native D1 Block changes require a compatible patch or deactivation', 'strategy')
   }
   if (input.patch !== undefined) assertBlockDefinitionProperties(input.patch, 'patch')
   const patch = { ...input.patch }
