@@ -52,7 +52,7 @@ describe.each([['Postgres', postgres], ['D1', d1]])('API keys on %s', (name, ope
 
   it('may do nothing when its capabilities can not be read', async () => {
     const { key } = await issue('acme')
-    for (const broken of ['{"name":"x"}', '{"name":"x","capabilities":"orders.read"}', '["orders.read",1]', 'null', '1', '']) {
+    for (const broken of ['{"name":"x"}', '{"capabilities":["orders.read"]}', '{"name":"x","capabilities":"orders.read"}', '["orders.read",1]', 'null', '1', '']) {
       await opened.db.update(apiKeys).set({ scopes: broken })
       expect(await keys.verify(key), broken).toBeNull()
       expect((await keys.list()).items[0]!.capabilities, broken).toEqual([])

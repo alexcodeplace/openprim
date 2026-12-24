@@ -58,6 +58,12 @@ onBothDatabases('logAudit', (createTestDb) => {
       .toEqual([{ action: 'change', metadata: { by: 'hand' } }, { action: 'post.publish', metadata: { by: 'hand' } }])
   })
 
+  it('gives a query that does not run by itself, also when somebody awaits it', async () => {
+    const db = await createTestDb()
+    await auditStatement(db, { action: 'post.publish', entityType: 'post', entityId: 'post-7' })
+    expect(await countAudit(db)).toBe(0)
+  })
+
   it('undoes the transaction when the entry can not be saved', async () => {
     const db = await createTestDb()
     await expect(recordAudit(db, { action: null as never, entityType: 'post', entityId: 'post-7' })).rejects.toThrow()

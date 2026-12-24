@@ -39,6 +39,14 @@ describe('requestActor', () => {
     expect(user).not.toHaveBeenCalled()
   })
 
+  it('looks at no cookie beside a key, also with an engine that knows only cookies', async () => {
+    const ann = { userId: 'ann', sessionId: 's', roles: ['user'], capabilities: ['notes.read'] }
+    const onlyCookies = { getSession: async ({ headers }: { headers: Headers }) => (headers.get('cookie') === 'session=ann' ? ann : null) }
+    expect(await ask({ cookie: 'session=ann' }, { auth: onlyCookies })).toEqual(ann)
+    expect(await ask({ cookie: 'session=ann', authorization: 'Bearer wrong.key' }, { auth: onlyCookies })).toBeNull()
+    expect(await ask({ cookie: 'session=ann', authorization: 'Bearer good.key' }, { auth: onlyCookies })).toEqual(program)
+  })
+
   it('refuses a change that comes from another website with a cookie', async () => {
     for (const authorization of ['', 'Basic YW5uOnB3', 'Bearer']) {
       await expect(ask({ authorization, cookie: 'access_token=ann', origin: 'https://evil.example' })).rejects.toMatchObject({ name: 'WrongOriginError' })

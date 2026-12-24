@@ -91,7 +91,9 @@ const items = await notes.read<Note[]>('notes')
   still for your function to ask, with `assertCan`.
 - **A `write` from another website is refused,** and never runs by `GET`.
 - **Programs can call, too.** With `key: (key) => keyActor(keys, key)` a request with `Authorization: Bearer <key>` belongs to that API key.
-  It may come from anywhere, and its cookies count for nothing. `keyActor` is from `@openprim/auth`, or write your own function.
+  It may come from anywhere, and its cookies count for nothing. So take who it is from the `actor` that your function gets, and never from the
+  cookies of the request. `keyActor` is from `@openprim/auth`, or write your own function. It gets everything that comes as `Bearer`, also a
+  key of `auth.keys` or a session token, if your app takes those.
 - **Every value is checked:** `text`, `number`, `flag`, `date`, `oneOf('a', 'b')`, `listOf(text)`, `shape({ … })`, `maybe(…)` for what can be left out and
   `orNull(…)`. What you did not name does not reach your function. `object` lets everything in it through, so check it yourself.
 - **`actor` gets the headers of the answer,** so that a renewed sign-in reaches the browser, also with an error.

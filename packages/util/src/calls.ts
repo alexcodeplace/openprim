@@ -15,7 +15,8 @@ export interface CallOptions {
    * Who has this API key, for the programs of your customers: `(key) => keyActor(keys, key)` with `@openprim/auth`. Null when it does not work.
    *
    * A request with `Authorization: Bearer <key>` then belongs to the key alone. `actor` is not asked, so its cookies count for nothing, and it may
-   * come from anywhere. Without `key`, and for every request without that header, a change has to come from your own website.
+   * come from anywhere: take who it is from the actor that your call gets, and never from the cookies. Without `key`, and for every request
+   * without that header, a change has to come from your own website.
    */
   key?(key: string): Actor | null | Promise<Actor | null>
   /** What people read, by the code of the error. English unless you say otherwise. */

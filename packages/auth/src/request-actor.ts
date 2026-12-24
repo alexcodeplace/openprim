@@ -28,6 +28,12 @@ export type RequestActorOptions = {
   user?(user: Principal): Actor | null | Promise<Actor | null>
 }
 
+function withoutCookies({ method, headers: given }: AuthRequest): AuthRequest {
+  const headers = new Headers(given)
+  headers.delete('cookie')
+  return { method, headers }
+}
+
 /**
  * Who sent a request: somebody with a session, or a program with an API key in `Authorization: Bearer <key>`. Null for nobody.
  *
@@ -38,7 +44,7 @@ export async function requestActor(request: AuthRequest, answer: Headers, { auth
   const bearer = /^Bearer +(\S+)$/i.exec(request.headers.get('authorization')?.trim() ?? '')?.[1]
   const program = bearer ? await keyActor(keys, bearer) : null
   if (program) return program
-  // With another `Bearer`, this looks for a key of `auth.keys` or a session token, and at no cookie.
-  const signedIn = await auth.getSession(request, answer)
+  // Another `Bearer` can be a key of `auth.keys` or a session token. Never the cookies: Better Auth looks only at them.
+  const signedIn = await auth.getSession(bearer ? withoutCookies(request) : request, answer)
   return signedIn && user ? user(signedIn) : signedIn
 }

@@ -30,7 +30,8 @@ export async function recordAudit<S extends AuditSchema>(tx: PortableQuerier<S>,
 
 /** The query that saves an entry. It has not run yet: `db.batch([db.prepare(change), db.prepare(auditStatement(db, event))])` on D1. */
 export function auditStatement<S extends AuditSchema>(db: PortableQuerier<S>, event: AuditEvent): SQLWrapper {
-  return (db as Querier<S>).insert(auditLog).values(rowOf(event))
+  // Only the SQL: the query of Drizzle would run as soon as somebody awaits it.
+  return (db as Querier<S>).insert(auditLog).values(rowOf(event)).getSQL()
 }
 
 /**

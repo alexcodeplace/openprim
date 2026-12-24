@@ -31,7 +31,8 @@ export type ApiKey = {
 export type ApiKeys = {
   /**
    * Show `key` once: the database keeps only its hash. Check first that the signed-in user may do all of this themselves. With a `name` of up
-   * to 100 characters, people know later which key they can revoke.
+   * to 100 characters, people know later which key they can revoke. A version of this package whose `issue` takes no `name` refuses such a
+   * key, so update every server before the first one, and don't go back after it.
    */
   issue(input: { owner: string; name?: string; capabilities: readonly string[]; expiresAt?: Date | null }): Promise<{ id: string; key: string }>
   /** Whose key this is and what it may do. Null when it is wrong, revoked or too old. */
@@ -53,14 +54,17 @@ type Scopes = { capabilities: string[]; name?: string }
 
 /**
  * What the column `scopes` has: a list of capabilities, or `{ name, capabilities }` for a key with a name. A column for the name would be a
- * migration for every app, also for those that name no key. An earlier version of this package refuses a key with a name.
+ * migration for every app, also for those that name no key. It is not in the list, because every text in there is a capability. A version
+ * that knows no names refuses such a key.
  */
 function parseScopes(raw: string): Scopes | null {
   try {
     const parsed = JSON.parse(raw) as unknown
-    const { name, capabilities } = (Array.isArray(parsed) ? { capabilities: parsed } : parsed) as { name?: unknown; capabilities?: unknown }
+    const isList = Array.isArray(parsed)
+    const { name, capabilities } = (isList ? { capabilities: parsed } : parsed) as { name?: unknown; capabilities?: unknown }
     if (!Array.isArray(capabilities) || !capabilities.every((each): each is string => typeof each === 'string')) return null
-    return { capabilities, ...(typeof name === 'string' ? { name } : {}) }
+    if (isList) return { capabilities }
+    return typeof name === 'string' ? { capabilities, name } : null
   } catch {
     return null
   }

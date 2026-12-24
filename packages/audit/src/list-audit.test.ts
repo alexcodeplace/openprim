@@ -64,6 +64,7 @@ onBothDatabases('listAudit', (createTestDb) => {
     expect(await listAudit(db)).toEqual(all)
     expect((await listAudit(db, { tenantId: 'tenant-2' })).items).toHaveLength(1)
     await expect(listAudit(db, { allTenants: true, tenantId: 'tenant-1' })).rejects.toBeInstanceOf(TypeError)
+    await expect(listAudit(db, { allTenants: false as never })).rejects.toBeInstanceOf(TypeError)
   })
 
   it('returns rows in created_at DESC order', async () => {
