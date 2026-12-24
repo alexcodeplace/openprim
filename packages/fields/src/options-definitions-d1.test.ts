@@ -310,7 +310,7 @@ describe('native Options Page deactivation', () => {
     const scopeHash = await fieldsRequestHash({ definitionKind: 'optionsPage', definitionKey: 'site', strategy,
       authorizationPolicyVersion: 'v1', corpusVersion: impact.valueCorpusVersion, corpusHash: impact.valueCorpusHash,
       previewToken: impact.token, affectedCounts })
-    const expected = { operationId: 'purge', principalId: 'administrator', definitionKind: 'optionsPage', definitionKey: 'site', strategy,
+    const expected = { operationId: 'purge', userId: 'administrator', definitionKind: 'optionsPage', definitionKey: 'site', strategy,
       authorizationPolicyVersion: 'v1', corpusVersion: impact.valueCorpusVersion, corpusHash: impact.valueCorpusHash,
       previewToken: impact.token, affectedCounts, backup: { id: 'backup-a', scopeHash, immutable: true, byteCount: 42,
         corpusVersion: impact.valueCorpusVersion, corpusHash: impact.valueCorpusHash, itemCounts: affectedCounts } }

@@ -15,7 +15,7 @@ const INSIDE = [
   ['commerce-reviews', ['ReviewsConfigError']],
   ['db', ['NeonServerlessConfigurationError', 'NodePgConfigurationError', 'SetBasedError']],
   ['entitlements', ['EntitlementTierError', 'EntitlementFeatureError', 'EntitlementExpiryError']],
-  ['fields', ['FieldsLifecycleError', 'FieldsHeadlessError', 'FieldsImportError', 'FieldDefinitionVersionError']],
+  ['fields', ['FieldsHeadlessError', 'FieldDefinitionVersionError']],
   ['i18n-translator', ['UnknownLocaleError', 'SourceUnavailableError', 'NoAdaptersConfiguredError']],
   ['comments', ['CommentSanitizationError']],
   ['content', ['ContentRouteError', 'ContentHeadlessError']],

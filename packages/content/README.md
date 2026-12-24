@@ -64,7 +64,7 @@ A call that can come twice, from a queue or a double click, takes an `operationI
 `registerContentTypes` is enough for the types in your code. When people make types in your admin page, `createContentType` and `createContentStatus` save them. For a change that touches entries, ask first what it would do, then do it:
 
 ```ts
-const options = { authorization, onChange: (event) => [sql`INSERT INTO audit (what, who) VALUES (${event.kind}, ${event.principalId})`] }
+const options = { authorization, onChange: (event) => [sql`INSERT INTO audit (what, who) VALUES (${event.kind}, ${event.userId})`] }
 const strategies = [{ kind: 'detachTaxonomies', taxonomyKeys: ['tag'] }] as const
 
 const impact = await previewContentTypeChange(db, actor, { key: 'post', expectedVersion: 1, patch: { taxonomies: [] }, strategies }, options)

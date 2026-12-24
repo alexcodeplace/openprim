@@ -70,7 +70,7 @@ async function change<T extends FieldsDefinitionChange['after']>(
   d1: (db: Client, told: Told) => Promise<D1PreparedContribution<T>>, pg: (tx: FieldsTransaction, told: Told) => Promise<T>,
 ): Promise<T> {
   const queriesFor = (after: T, { event }: Told, repeated: boolean): readonly SQLWrapper[] => {
-    const key = after && 'key' in after ? after.key : what.key
+    const key = after && 'key' in after ? after.key : event && 'definitionKey' in event ? event.definitionKey : what.key
     if (key !== what.key && !what.action.endsWith('.created')) throw new FieldsLifecycleError('validation', 'the preview is of another definition', 'key')
     return repeated ? [] : onChange?.({ ...what, key, userId: actor.userId, at: new Date(), after, ...(event ? { detail: event } : {}) }) ?? []
   }
@@ -107,10 +107,12 @@ const notedOnPostgres = (told: Told) => ({
 })
 const deletionOnD1 = (client: Client, told: Told, backups: FieldsBackupStore | undefined) => backups && {
   ...notedOnD1(told),
-  prepareBackup: async (db: Pick<D1Client, 'prepare'>, input: FieldsBackupVerificationInput) => ({
-    manifest: await backups.verify(client, input.backupId, input.expectedScopeHash, input.corpusVersion, input.corpusHash, input.counts),
-    items: nothing(db),
-  }),
+  // What it reads is checked again in the batch that deletes the values. Without anything read, the deletion is refused.
+  prepareBackup: async (_db: Pick<D1Client, 'prepare'>, input: FieldsBackupVerificationInput) => {
+    const { reader, prepareGuards } = groups.observeBackupRestoreD1(client)
+    const manifest = await backups.verify(reader, input.backupId, input.expectedScopeHash, input.corpusVersion, input.corpusHash, input.counts)
+    return { manifest, items: prepareGuards() }
+  },
 }
 const deletionOnPostgres = (told: Told, backups: FieldsBackupStore | undefined) => backups && { backups, effects: notedOnPostgres(told) }
 

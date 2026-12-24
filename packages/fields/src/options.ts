@@ -586,7 +586,7 @@ export async function applyOptionsPageDeactivation(tx: FieldsTransaction, impact
     if (!destructive) throw new FieldsLifecycleError('backup-invalid', 'destructive dependencies are required')
     const scopeHash = await fieldsRequestHash({ definitionKind: 'optionsPage', definitionKey: key, strategy, authorizationPolicyVersion: migration.policyVersion, corpusVersion: corpus.version, corpusHash: corpus.hash, previewToken: impactToken, affectedCounts: corpus.counts })
     const backup = await verifyFieldsBackup(tx, { backupId: strategy.backupId, expectedScopeHash: scopeHash, corpusVersion: corpus.version, corpusHash: corpus.hash, counts: corpus.counts }, destructive.backups)
-    const event = Object.freeze({ operationId, principalId: authorized.actor.userId, definitionKind: 'optionsPage' as const, definitionKey: key, strategy: Object.freeze({ ...strategy }) as unknown as FieldStorageValue, authorizationPolicyVersion: migration.policyVersion, corpusVersion: corpus.version, corpusHash: corpus.hash, previewToken: impactToken, affectedCounts: corpus.counts, backup })
+    const event = Object.freeze({ operationId, userId: authorized.actor.userId, definitionKind: 'optionsPage' as const, definitionKey: key, strategy: Object.freeze({ ...strategy }) as unknown as FieldStorageValue, authorizationPolicyVersion: migration.policyVersion, corpusVersion: corpus.version, corpusHash: corpus.hash, previewToken: impactToken, affectedCounts: corpus.counts, backup })
     await destructive.effects.audit.record(tx, event)
     await destructive.effects.outbox.enqueue(tx, event)
     await tx.execute(sql`DELETE FROM field_value_nodes WHERE entity_type = 'options' AND entity_id = ${key}`)
@@ -699,7 +699,7 @@ async function prepareOptionsPurgeD1(db: D1OptionsDb, key: string, command: D1Op
   const backup = verifyFieldsBackupManifest(verification, prepared?.manifest)
   if (!Array.isArray(prepared.items) || prepared.items.length === 0) throw new FieldsLifecycleError('backup-invalid', 'prepared backup evidence is required')
   const event: FieldsDestructiveEvent = Object.freeze({ ...scope, operationId: command.operationId,
-    principalId: command.authorized.actor.userId, backup })
+    userId: command.authorized.actor.userId, backup })
   const [audit, outbox] = await Promise.all([destructive.prepareAudit(preparer, event), destructive.prepareOutbox(preparer, event)])
   if (!Array.isArray(audit) || audit.length < 1 || !Array.isArray(outbox) || outbox.length < 1) {
     throw new FieldsLifecycleError('capability-unavailable', 'options purge requires bounded prepared audit and outbox effects')
