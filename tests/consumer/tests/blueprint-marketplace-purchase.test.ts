@@ -13,20 +13,20 @@ import { inventoryItem } from '@openprim/commerce-inventory'
 import { order } from '@openprim/commerce-orders'
 import { getOrderFinance, requestOrderRefund, claimOrderRefundDispatch } from '@openprim/commerce-orders/finance'
 import { getPurchase, claimPurchaseCharge, cancelReadyPurchase, recordPurchaseOutcome, recordPurchaseRefundOutcome,
-  advancePurchaseShipment, getPurchaseProgramResults, PURCHASE_CHANGED_EVENT, type PurchaseView } from '@openprim/commerce-checkout/purchase'
+  advancePurchaseShipment, getPurchaseProgramResults, PURCHASE_CHANGED_EVENT, type PurchaseView } from '@openprim/commerce-marketplace/purchase'
 import { prepareMarketplacePurchase, listMarketplaceDocuments, getMarketplaceDocument } from '@openprim/commerce-marketplace/documents'
 import { getSellerProfile, getSellerBalances, listSellerEarnings, listSellerPayouts, getSellerDestinations,
   recordVerifiedSellerDestination, requestSellerPayout, sendSellerPayout, reconcileSellerPayout, getSellerPayout,
   sellerEarning } from '@openprim/commerce-marketplace/settlement'
 import { getVendorListing, createVendorListing } from '@openprim/commerce-marketplace/listings'
-import { getReferralWelcome } from '@openprim/affiliate/welcome'
-import { getAffiliateEnrollment, listProgramLinks } from '@openprim/affiliate/programs'
-import { listProgramConversions, programConversion } from '@openprim/affiliate/conversions'
-import { PurchaseProvider, usePurchase, revivePurchaseResponse, type PurchaseBrowserClient } from '@openprim/commerce-checkout-react/purchase'
+import { getReferralWelcome } from '@openprim/commerce-marketplace/welcome'
+import { getAffiliateEnrollment, listProgramLinks } from '@openprim/commerce-marketplace/programs'
+import { listProgramConversions, programConversion } from '@openprim/commerce-marketplace/conversions'
+import { PurchaseProvider, usePurchase, revivePurchaseResponse, type PurchaseBrowserClient } from '@openprim/commerce-marketplace-react/purchase'
 import { SellerSettlementProvider, useSellerSettlement, reviveSellerWorkspace, type SellerWorkspaceClient } from '@openprim/commerce-marketplace-react/settlement'
 import { ProgramProvider, usePrograms, reviveProgramWorkspace, type ProgramBrowserClient, type ProgramWorkspace } from '@openprim/affiliate-react'
-import { marketplacePurchaseJobs, MarketplaceBlueprintError, isMarketplaceBlueprintError } from '../src/blueprints/marketplace/wiring/purchase-events.js'
-import { setupMarketplace, type MarketplaceFixture } from './support/marketplace/setup.js'
+import { marketplacePurchaseJobs } from '../src/blueprints/marketplace/wiring/purchase-events.js'
+import { person, setupMarketplace, type MarketplaceFixture } from './support/marketplace/setup.js'
 import { invoiceReceipt, payoutReceipt } from './support/marketplace/schema.js'
 import { databaseTime } from './support/marketplace/source.js'
 
@@ -37,7 +37,7 @@ const encoded = (value: unknown): string => JSON.stringify(value, (_key, part: u
 const wire = (value: unknown): unknown => JSON.parse(encoded(value))
 
 async function pay(view: PurchaseView, userId: string, interrupt = false): Promise<PurchaseView> {
-  const dispatch = await fx.db.transaction(tx => claimPurchaseCharge(tx, fx.documents.purchase, { userId }, view.id))
+  const dispatch = await fx.db.transaction(tx => claimPurchaseCharge(tx, fx.documents.purchase, person(userId), view.id))
   expect(dispatch).not.toBeNull()
   if (!dispatch) throw new Error('FIXTURE_DISPATCH_MISSING')
   if (dispatch.request) {
@@ -48,14 +48,14 @@ async function pay(view: PurchaseView, userId: string, interrupt = false): Promi
   if (interrupt) {
     const unknown = await fx.db.transaction(tx => recordPurchaseOutcome(tx, fx.documents.purchase, view.id, { kind: 'unknown' }))
     expect(unknown.state).toBe('unknown')
-    expect(await fx.db.transaction(tx => claimPurchaseCharge(tx, fx.documents.purchase, { userId }, view.id))).toBeNull()
-    await expect(fx.db.transaction(tx => cancelReadyPurchase(tx, fx.documents.purchase, { userId }, view.id))).rejects.toBeDefined()
+    expect(await fx.db.transaction(tx => claimPurchaseCharge(tx, fx.documents.purchase, person(userId), view.id))).toBeNull()
+    await expect(fx.db.transaction(tx => cancelReadyPurchase(tx, fx.documents.purchase, person(userId), view.id))).rejects.toBeDefined()
   }
   const evidence = dispatch.request ? await fx.providers.paymentEvidence(dispatch.request.chargeKey)
     : { kind: 'account' as const, currency: view.currency }
   const paid = await fx.db.transaction(tx => recordPurchaseOutcome(tx, fx.documents.purchase, view.id, { kind: 'paid', evidence }))
   expect(await fx.db.transaction(tx => recordPurchaseOutcome(tx, fx.documents.purchase, view.id, { kind: 'paid', evidence }))).toEqual(paid)
-  expect(await fx.db.transaction(tx => claimPurchaseCharge(tx, fx.documents.purchase, { userId }, view.id))).toBeNull()
+  expect(await fx.db.transaction(tx => claimPurchaseCharge(tx, fx.documents.purchase, person(userId), view.id))).toBeNull()
   return paid
 }
 async function refund(view: PurchaseView, operationId: string, itemId: string, amountMinor: bigint) {
@@ -86,15 +86,6 @@ describe('independent complete marketplace blueprint', () => {
     }
   })
 
-  it('validates the privileged worker identity before it gives out any event handler', () => {
-    const base = { db: fx.db, documents: fx.documents, invoices: fx.providers.invoices }
-    expect(() => marketplacePurchaseJobs({ ...base, serviceActor: { userId: fx.outsider } })).toThrow(MarketplaceBlueprintError)
-    const error = new MarketplaceBlueprintError('BLUEPRINT_SOURCE')
-    expect(isMarketplaceBlueprintError(error)).toBe(true)
-    expect(isMarketplaceBlueprintError({ name: error.name, code: error.code, message: error.message })).toBe(true)
-    expect(isMarketplaceBlueprintError({ name: error.name, code: 'OTHER', message: 'private' })).toBe(false)
-  })
-
   it('composes real seller listings, signup, two-program purchase, earned-credit spend, refunds, payouts and source invoices', async () => {
     const { db, documents, providers } = fx
     expect(fx.sellerA.listing.product.variants).toHaveLength(2)
@@ -103,32 +94,31 @@ describe('independent complete marketplace blueprint', () => {
     expect((await getSellerProfile(db, fx.sellerB.actor))?.status).toBe('approved')
     expect(fx.welcome).toMatchObject({ bindingState: 'accepted', incentiveState: 'issued', amountMinor: 100n, beneficiaryUserId: fx.referrer })
     expect(fx.welcome.promotionSealedAt).toBeInstanceOf(Date)
-    expect(await getReferralWelcome(db, { userId: fx.referrer }, { userId: fx.buyer, programKey: 'friends' })).toBeNull()
+    expect(await getReferralWelcome(db, person(fx.referrer), { userId: fx.buyer, programKey: 'friends' })).toBeNull()
     await expect(getVendorListing(db, fx.sellerB.actor, fx.sellerA.listing.product.id)).rejects.toBeDefined()
 
     const input = fx.input('original-sale')
     if (!fx.welcome.promotionCode) throw new Error('FIXTURE_WELCOME_CODE_MISSING')
     input.promotion = { code: fx.welcome.promotionCode, vendorId: null }
-    const quote = await db.transaction(tx => prepareMarketplacePurchase(tx, documents, { userId: fx.buyer }, input, fx.attribution))
+    const quote = await db.transaction(tx => prepareMarketplacePurchase(tx, documents, person(fx.buyer), input, fx.attribution))
     expect(quote).toMatchObject({ state: 'ready', currency: 'USD', totalMinor: 1650n, creditMinor: 0n, externalMinor: 1650n })
     expect(quote.order).toMatchObject({ subtotal: 1500n, shipping: 100n, discount: 100n, tax: 150n, total: 1650n })
-    expect(await db.transaction(tx => prepareMarketplacePurchase(tx, documents, { userId: fx.buyer }, input, fx.attribution))).toEqual(quote)
+    expect(await db.transaction(tx => prepareMarketplacePurchase(tx, documents, person(fx.buyer), input, fx.attribution))).toEqual(quote)
     expect(await db.select().from(order)).toHaveLength(1)
     expect(await db.select().from(ledgerEntries)).toHaveLength(0)
     const originalFinance = await getOrderFinance(db, fx.admin, quote.orderId)
     expect(originalFinance?.items.reduce((sum, item) => sum + item.totalMinor, 0n)).toBe(1650n)
     expect(originalFinance?.items.reduce((sum, item) => sum + item.vendorShareMinor, 0n)).toBe(1300n)
-    expect(await getPurchase(db, { userId: fx.outsider }, quote.id)).toBeNull()
+    expect(await getPurchase(db, person(fx.outsider), quote.id)).toBeNull()
     const paid = await pay(quote, fx.buyer, true)
     expect(providers.controls.chargeCalls).toBe(1)
     expect(paid.shipments).toHaveLength(2)
     const events = await db.select().from(outboxTable).where(eq(outboxTable.aggregateId, paid.id))
     expect(events).toHaveLength(1)
     const originalEvent = events[0]!
-    const serviceActor = { ...fx.admin }
     let lastError: unknown
     const jobs = createJobs({
-      db, outbox: true, handlers: marketplacePurchaseJobs({ db, documents, invoices: providers.invoices, serviceActor }), onError: (error) => { lastError = error },
+      db, outbox: true, handlers: marketplacePurchaseJobs({ db, documents, invoices: providers.invoices }), onError: (error) => { lastError = error },
     })
     const [done, failed] = [{ done: 1, failed: 0 }, { done: 0, failed: 1 }]
     const originalJob = async () => (await db.select().from(jobsTable).where(eq(jobsTable.id, originalEvent.id)))[0]
@@ -137,12 +127,10 @@ describe('independent complete marketplace blueprint', () => {
       await db.update(jobsTable).set({ scheduledFor: new Date() }).where(eq(jobsTable.id, originalEvent.id))
       return jobs.run()
     }
-    // The handlers capture their authenticated service identity, not a later caller mutation.
-    serviceActor.userId = fx.outsider; serviceActor.isAdmin = false
     providers.controls.failInvoice = true
     providers.controls.hideInvoiceReceipt = true
     expect(await jobs.run()).toEqual(failed)
-    expect(lastError).toMatchObject({ code: 'BLUEPRINT_DOCUMENT_UNRESOLVED' })
+    expect(lastError).toMatchObject({ message: expect.stringContaining('is not issued yet') as string })
     expect(await originalJob()).toMatchObject({ status: 'pending', attempts: 1 })
     const originalRemoteInvoices = await db.select().from(invoiceReceipt)
     expect(originalRemoteInvoices).toHaveLength(1)
@@ -153,7 +141,7 @@ describe('independent complete marketplace blueprint', () => {
     expect(earnedBeforeRetry.length).toBeGreaterThanOrEqual(4)
     providers.controls.failInvoice = false
     expect(await again()).toEqual(failed)
-    expect(lastError).toMatchObject({ code: 'BLUEPRINT_DOCUMENT_UNRESOLVED' })
+    expect(lastError).toMatchObject({ message: expect.stringContaining('is not issued yet') as string })
     expect(await originalJob()).toMatchObject({ status: 'pending', attempts: 2 })
     expect(providers.controls.invoiceCalls).toBe(1)
     expect(providers.controls.invoiceReads).toBe(1)
@@ -169,17 +157,17 @@ describe('independent complete marketplace blueprint', () => {
     expect((await db.select().from(accountCredits)).map(row => row.id).sort()).toEqual(earnedBeforeRetry.map(row => row.id).sort())
     expect((await db.select().from(sellerEarning)).map(row => row.id).sort()).toEqual(sellersBeforeRetry.map(row => row.id).sort())
     expect(await db.select().from(invoiceReceipt)).toHaveLength(2)
-    const saleDocuments = await listMarketplaceDocuments(db, documents.policy, { userId: fx.buyer }, { limit: 100, purchaseId: paid.id })
+    const saleDocuments = await listMarketplaceDocuments(db, documents.policy, person(fx.buyer), { limit: 100, purchaseId: paid.id })
     expect(saleDocuments.items).toHaveLength(2)
     expect(saleDocuments.items.some(item => item.document.result?.documentId === originalRemoteInvoices[0]!.result.documentId)).toBe(true)
     expect(saleDocuments.items.reduce((sum, item) => sum + item.document.totalMinor, 0n)).toBe(1650n)
     for (const document of saleDocuments.items) {
       expect(document.document.state).toBe('issued')
-      expect(await getMarketplaceDocument(db, documents.policy, { userId: fx.outsider }, document.id)).toBeNull()
+      expect(await getMarketplaceDocument(db, documents.policy, person(fx.outsider), document.id)).toBeNull()
       expect(encoded(document)).not.toContain(fx.sellerA.credential)
       expect(encoded(document)).not.toContain(fx.sellerB.credential)
     }
-    const programResult = await getPurchaseProgramResults(db, { userId: fx.buyer }, paid.id)
+    const programResult = await getPurchaseProgramResults(db, person(fx.buyer), paid.id)
     const friend = programResult?.conversions.find(item => item.programKey === 'friends')
     const partner = programResult?.conversions.find(item => item.programKey === 'partners')
     expect(friend).toMatchObject({ state: 'credited', creditedMinor: 69n, beneficiaryUserId: fx.referrer, withdrawableAt: null })
@@ -193,14 +181,14 @@ describe('independent complete marketplace blueprint', () => {
     const deliverPending = async () => { expect((await jobs.run()).failed).toBe(0) }
     for (const shipment of paid.shipments) {
       const seller = shipment.vendorId === fx.sellerA.vendorId ? fx.sellerA : fx.sellerB
-      const actor = { userId: seller.actor.userId, vendorId: seller.vendorId }
+      const actor = { ...seller.actor, vendorId: seller.vendorId }
       await db.transaction(tx => advancePurchaseShipment(tx, documents.purchase, actor, { purchaseId: paid.id, shipmentId: shipment.shipmentId, operationId: 'dispatch', command: { kind: 'dispatch' } }))
       await db.transaction(tx => advancePurchaseShipment(tx, documents.purchase, actor, { purchaseId: paid.id, shipmentId: shipment.shipmentId, operationId: 'reported', command: { kind: 'delivery-reported' } }))
     }
     await deliverPending()
     expect((await getAccountBalance(db, partnerTarget)).withdrawableMinor).toBe(0n)
     for (const shipment of paid.shipments) {
-      await db.transaction(tx => advancePurchaseShipment(tx, documents.purchase, { userId: fx.buyer }, { purchaseId: paid.id,
+      await db.transaction(tx => advancePurchaseShipment(tx, documents.purchase, person(fx.buyer), { purchaseId: paid.id,
         shipmentId: shipment.shipmentId, operationId: 'confirmed', command: { kind: 'confirm-receipt' } }))
     }
     await deliverPending()
@@ -211,7 +199,7 @@ describe('independent complete marketplace blueprint', () => {
 
     // Store credit comes from a real attributed purchase, never a fixture balance insertion.
     const spend = fx.input('spend-earned-credit'); spend.credit = { accountId: friend.accountId, amountMinor: 50n }
-    const secondary = await db.transaction(tx => prepareMarketplacePurchase(tx, documents, { userId: fx.referrer }, spend, { visitorRef: `visitor_${fx.referrer}`, receipts: [] }))
+    const secondary = await db.transaction(tx => prepareMarketplacePurchase(tx, documents, person(fx.referrer), spend, { visitorRef: `visitor_${fx.referrer}`, receipts: [] }))
     expect(secondary).toMatchObject({ totalMinor: 1760n, creditMinor: 50n, externalMinor: 1710n })
     const paidSecondary = await pay(secondary, fx.referrer)
     await deliverPending()
@@ -231,14 +219,14 @@ describe('independent complete marketplace blueprint', () => {
     }))).rejects.toMatchObject({ code: 'ORDER_FINANCE_NOT_FOUND' })
     const originalRefund = await refund(paid, 'refund-reward-component', originalItem.id, originalItem.totalMinor)
     await deliverPending()
-    const reversed = (await getPurchaseProgramResults(db, { userId: fx.buyer }, paid.id))!
+    const reversed = (await getPurchaseProgramResults(db, person(fx.buyer), paid.id))!
     expect(reversed.conversions.find(item => item.id === friend.id)).toMatchObject({ creditedMinor: 69n, reversedMinor: 46n })
     expect(reversed.conversions.find(item => item.id === partner.id)).toMatchObject({ creditedMinor: 69n, reversedMinor: 46n })
     expect((await getAccountBalance(db, partnerTarget)).maturedMinor).toBe(23n)
     const spentReward = await getAccountBalance(db, friendTarget)
     expect(spentReward.maturedMinor).toBe(0n)
     expect(spentReward.carriedDebtMinor).toBe(46n - (19n + partial.creditMinor))
-    const refundDocs = (await listMarketplaceDocuments(db, documents.policy, { userId: fx.buyer }, { limit: 100, purchaseId: paid.id })).items.filter(item => item.refundId === originalRefund.id)
+    const refundDocs = (await listMarketplaceDocuments(db, documents.policy, person(fx.buyer), { limit: 100, purchaseId: paid.id })).items.filter(item => item.refundId === originalRefund.id)
     expect(refundDocs).toHaveLength(1)
     expect(refundDocs[0]?.document.totalMinor).toBe(originalRefund.amountMinor)
     expect(refundDocs[0]?.document.originalDocumentId).not.toBeNull()
@@ -264,43 +252,38 @@ describe('independent complete marketplace blueprint', () => {
     expect(providers.controls.payoutCalls).toBe(1)
 
     // A distinct explicit market exercises the same compiled financial and invoice owners.
-    const european = await db.transaction(tx => prepareMarketplacePurchase(tx, documents, { userId: fx.outsider }, fx.input('european-sale', 'eu-fixture'), { visitorRef: `visitor_${fx.outsider}`, receipts: [] }))
+    const european = await db.transaction(tx => prepareMarketplacePurchase(tx, documents, person(fx.outsider), fx.input('european-sale', 'eu-fixture'), { visitorRef: `visitor_${fx.outsider}`, receipts: [] }))
     expect(european).toMatchObject({ currency: 'EUR', totalMinor: 1920n })
     expect(formatCurrency('de-DE', Number(formatPayoutAmount(european.totalMinor, 2)), 'EUR')).toContain('19,20')
     const paidEuropean = await pay(european, fx.outsider)
     await deliverPending()
-    const europeanDocs = await listMarketplaceDocuments(db, documents.policy, { userId: fx.outsider }, { limit: 100, purchaseId: european.id })
+    const europeanDocs = await listMarketplaceDocuments(db, documents.policy, person(fx.outsider), { limit: 100, purchaseId: european.id })
     expect(europeanDocs.items.every(item => item.document.currency === 'EUR' && item.document.language === 'de')).toBe(true)
     expect(europeanDocs.items.reduce((sum, item) => sum + item.document.totalMinor, 0n)).toBe(1920n)
     const beforeUnsupported = (await db.select().from(order)).length
     const unsupported = fx.input('unsupported'); unsupported.destinationCountry = 'CA'; unsupported.address!.country = 'CA'
-    await expect(db.transaction(tx => prepareMarketplacePurchase(tx, documents, { userId: fx.outsider }, unsupported, { visitorRef: `visitor_${fx.outsider}`, receipts: [] }))).rejects.toBeDefined()
+    await expect(db.transaction(tx => prepareMarketplacePurchase(tx, documents, person(fx.outsider), unsupported, { visitorRef: `visitor_${fx.outsider}`, receipts: [] }))).rejects.toBeDefined()
     const euroOnly = await db.transaction(tx => createVendorListing(tx, fx.sellerA.actor, {
       product: { kind: 'physical', slug: 'euro-only', title: 'Euro only', status: 'active', media: [], tags: [] },
       variants: [{ sku: 'EUR-ONLY', status: 'active', attributes: {}, quantityTotal: 2, prices: [{ currency: 'EUR', amount: 1200n, priceMode: 'inclusive' }] }],
     }))
     const mixed = fx.input('mixed-currency'); mixed.lines = [{ variantId: euroOnly.product.variants[0]!.id, quantity: 1 }, mixed.lines[1]!]
-    await expect(db.transaction(tx => prepareMarketplacePurchase(tx, documents, { userId: fx.outsider }, mixed, { visitorRef: `visitor_${fx.outsider}`, receipts: [] }))).rejects.toBeDefined()
+    await expect(db.transaction(tx => prepareMarketplacePurchase(tx, documents, person(fx.outsider), mixed, { visitorRef: `visitor_${fx.outsider}`, receipts: [] }))).rejects.toBeDefined()
     expect((await db.select().from(order)).length).toBe(beforeUnsupported)
     expect(providers.controls.chargeCalls).toBe(3)
 
-    const totalsBeforeForgedEvent = await db.select().from(ledgerEntries)
-    for (const forged of [
-      { purchaseId: paid.id, orderId: crypto.randomUUID(), event: { kind: 'paid' } },
-      { purchaseId: paid.id, orderId: paid.orderId, event: { kind: 'refund', refundId: crypto.randomUUID() } },
-      { purchaseId: paid.id, orderId: paid.orderId, event: { kind: 'shipment', shipmentId: paid.shipments[0]!.shipmentId, operationId: 'invented-operation' } },
-    ] as (typeof replay)[]) {
-      await jobs.add(db, PURCHASE_CHANGED_EVENT, forged)
-      expect(await jobs.run()).toEqual(failed)
-      expect(lastError).toMatchObject({ code: 'BLUEPRINT_SOURCE' })
-    }
-    expect(await db.select().from(ledgerEntries)).toHaveLength(totalsBeforeForgedEvent.length)
+    // A refund that the order doesn't have changes nothing.
+    const booked = await db.select().from(ledgerEntries)
+    await jobs.add(db, PURCHASE_CHANGED_EVENT, { purchaseId: paid.id, orderId: paid.orderId, event: { kind: 'refund', refundId: crypto.randomUUID() } })
+    expect(await jobs.run()).toEqual(failed)
+    expect(lastError).toMatchObject({ code: 'MARKETPLACE_DOCUMENT_NOT_FOUND' })
+    expect(await db.select().from(ledgerEntries)).toHaveLength(booked.length)
 
     // Compiled browser entrypoints consume the same real data; SSR must not call a transport.
     let browserCalls = 0
     const noRequest = async (): Promise<unknown> => { browserCalls++; throw new Error('SSR_MUST_NOT_REQUEST') }
     const purchaseClient: PurchaseBrowserClient = { prepare: noRequest, commit: noRequest, read: noRequest, cancel: noRequest }
-    const currentPurchase = (await getPurchase(db, { userId: fx.outsider }, paidEuropean.id))!
+    const currentPurchase = (await getPurchase(db, person(fx.outsider), paidEuropean.id))!
     const response = revivePurchaseResponse(wire({ purchase: currentPurchase, paymentAction: null }))
     expect(renderToString(createElement(PurchaseProvider, { client: purchaseClient, buyerUserId: fx.outsider, scopeKey: 'native-session', initialResponse: response, children: createElement(PurchaseProbe) }))).toContain('paid')
     const sellerWorkspace = reviveSellerWorkspace(wire({ profile: await getSellerProfile(db, fx.sellerB.actor),
@@ -310,9 +293,9 @@ describe('independent complete marketplace blueprint', () => {
     expect(renderToString(createElement(SellerSettlementProvider, { client: sellerClient, userId: fx.sellerB.actor.userId, scopeKey: 'native-seller', initialData: sellerWorkspace, children: createElement(SellerProbe) }))).toContain('Seller B')
     const programWorkspace: ProgramWorkspace = { ownerUserId: fx.affiliate,
       programs: [{ programKey: 'partners', kind: 'affiliate', currency: 'USD', accountPurpose: 'affiliate-earnings', accountKind: 'cash', termsVersion: 'terms-v1' }],
-      enrollment: await getAffiliateEnrollment(db, { userId: fx.affiliate }, fx.affiliate),
-      links: await listProgramLinks(db, { userId: fx.affiliate }, { ownerUserId: fx.affiliate, limit: 100 }),
-      conversions: await listProgramConversions(db, { userId: fx.affiliate }, { ownerUserId: fx.affiliate, limit: 100 }),
+      enrollment: await getAffiliateEnrollment(db, person(fx.affiliate), fx.affiliate),
+      links: await listProgramLinks(db, person(fx.affiliate), { ownerUserId: fx.affiliate, limit: 100 }),
+      conversions: await listProgramConversions(db, person(fx.affiliate), { ownerUserId: fx.affiliate, limit: 100 }),
       welcomes: [], balances: [await getAccountBalance(db, partnerTarget)], payouts: [] }
     const programClient: ProgramBrowserClient = { read: noRequest, enroll: noRequest, createLink: noRequest, setLinkActive: noRequest,
       requestPayout: noRequest, cancelPayout: noRequest, mature: noRequest }

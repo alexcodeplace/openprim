@@ -3207,9 +3207,6 @@ importers:
       '@openprim/commerce-checkout':
         specifier: workspace:*
         version: link:../../packages/commerce-checkout
-      '@openprim/commerce-checkout-react':
-        specifier: workspace:^
-        version: link:../../packages/commerce-checkout-react
       '@openprim/commerce-fulfillment':
         specifier: workspace:*
         version: link:../../packages/commerce-fulfillment

@@ -1,15 +1,15 @@
-import { and, asc, count, eq, gte, inArray, lt, ne, sql } from 'drizzle-orm'
+import { and, count, eq, gte, inArray, lt, sql } from 'drizzle-orm'
 import type { PostgresTransaction, Querier, TransactionalDatabase } from '@openprim/db'
 import { order } from '@openprim/commerce-orders'
 import { canonicalizeEmail } from '@openprim/affiliate/fraud'
-import { programClick } from '@openprim/affiliate/programs'
-import { programConversion, type ProgramFraudHostStore, type ProgramRewardPolicy } from '@openprim/affiliate/conversions'
-import { referralLinksTable, referralsTable } from '@openprim/affiliate/schema'
-import type { WelcomeDependencies, ReferralWelcomePolicy } from '@openprim/affiliate/welcome'
-import type { PurchaseComposition } from '@openprim/commerce-checkout/purchase'
+import { programClick } from '@openprim/commerce-marketplace/programs'
+import { programConversion, type ProgramFraudHostStore, type ProgramRewardPolicy } from '@openprim/commerce-marketplace/conversions'
+import { referralLinksTable } from '@openprim/affiliate/schema'
+import type { WelcomeDependencies, ReferralWelcomePolicy } from '@openprim/commerce-marketplace/welcome'
+import type { PurchaseComposition } from '@openprim/commerce-marketplace/purchase'
 import { createMarketplaceVendorReader } from '@openprim/commerce-marketplace/settlement'
 import type { MarketplaceDocumentDependencies } from '@openprim/commerce-marketplace/documents'
-import { customer, registration, card, fraudSettings, type BlueprintSchema } from './schema.js'
+import { customer, registration, card, type BlueprintSchema } from './schema.js'
 
 export type BlueprintDb = TransactionalDatabase<BlueprintSchema>
 export async function databaseTime(q: Querier<BlueprintSchema>): Promise<Date> {
@@ -30,41 +30,36 @@ export async function addCustomer(db: BlueprintDb, name: string, proof: { receip
   })
   return id
 }
-function checkedCount(value: number): number {
-  if (!Number.isSafeInteger(value) || value < 0) throw new Error('FIXTURE_INVALID_COUNT')
-  return value
-}
-/** Actual source queries; detectors and their decisions remain affiliate-owned. */
+/** What the fraud checks ask. The checks themselves are in `@openprim/affiliate`. */
 export function fraudHost(tx: PostgresTransaction<BlueprintSchema>): ProgramFraudHostStore {
   return {
-    async findExistingUserIdByEmailCanonical(canonical) { return (await tx.select({ id: customer.id }).from(customer).where(eq(customer.emailIndex, canonical)).limit(1))[0]?.id },
-    async listReferrerCardFingerprints(userId) { return (await tx.select({ fingerprint: card.fingerprint }).from(card).where(eq(card.userId, userId))).map(row => row.fingerprint) },
-    async getUserCardFingerprint(userId) { return (await tx.select({ fingerprint: card.fingerprint }).from(card).where(eq(card.userId, userId)).orderBy(asc(card.fingerprint)).limit(1))[0]?.fingerprint ?? null },
-    async countDistinctReferrersForRefereeCardFingerprint(fingerprint, excluded) {
-      const [row] = await tx.select({ n: sql<number>`count(distinct ${referralsTable.referrerUserId})`.mapWith(Number) }).from(referralsTable)
-        .innerJoin(card, eq(card.userId, referralsTable.refereeUserId)).where(and(eq(card.fingerprint, fingerprint), ne(card.userId, excluded)))
-      return checkedCount(row?.n ?? 0)
+    async users(ids) {
+      const found = await tx.select().from(customer).where(inArray(customer.id, ids))
+      const cards = await tx.select().from(card).where(inArray(card.userId, ids))
+      return found.map(({ id, phoneIndex, emailIndex, visitorRef }) => ({
+        id, phoneIndex, emailIndex, visitorRef, cardFingerprints: cards.filter(row => row.userId === id).map(row => row.fingerprint),
+      }))
     },
-    async getPurchaseCreatedAt(id) { return (await tx.select({ createdAt: order.createdAt }).from(order).where(eq(order.id, id)).limit(1))[0]?.createdAt ?? null },
-    async getUserIdentityRingFields(id) { return (await tx.select({ phoneIndex: customer.phoneIndex, emailCanonicalIndex: customer.emailIndex }).from(customer).where(eq(customer.id, id)).limit(1))[0] ?? null },
-    async getUserPhoneIndex(id) { return (await tx.select({ phone: customer.phoneIndex }).from(customer).where(eq(customer.id, id)).limit(1))[0]?.phone ?? null },
-    async countSignupsByEmailDomainInWindow(domain, hours) {
+    async userIdsWithEmail(email) {
+      return (await tx.select({ id: customer.id }).from(customer).where(eq(customer.emailIndex, email))).map(row => row.id)
+    },
+    async userIdsWithCard(fingerprint) {
+      return (await tx.select({ id: card.userId }).from(card).where(eq(card.fingerprint, fingerprint))).map(row => row.id)
+    },
+    async signupsByDomain(domain, hours) {
       const [row] = await tx.select({ n: count() }).from(customer).where(and(
         sql`split_part(${customer.emailIndex}, '@', 2) = ${domain}`,
         gte(customer.createdAt, sql`clock_timestamp() - ${hours} * interval '1 hour'`)))
-      return checkedCount(row?.n ?? 0)
+      return row?.n ?? 0
     },
-    async getLinkConversionStats(referrer, days) {
-      // The detector's documented population is settled days, never this unrolled current day.
+    async purchasedAt(id) { return (await tx.select({ at: order.createdAt }).from(order).where(eq(order.id, id)))[0]?.at ?? null },
+    async linkStats(userId, days) {
       const [clicks] = await tx.select({ n: count() }).from(programClick).innerJoin(referralLinksTable, eq(referralLinksTable.id, programClick.linkId))
-        .where(and(eq(referralLinksTable.ownerUserId, referrer), gte(programClick.createdAt, sql`current_date - ${days} * interval '1 day'`), lt(programClick.createdAt, sql`current_date`)))
-      const [conversions] = await tx.select({ n: count() }).from(programConversion).where(and(eq(programConversion.beneficiaryUserId, referrer),
+        .where(and(eq(referralLinksTable.ownerUserId, userId), gte(programClick.createdAt, sql`current_date - ${days} * interval '1 day'`), lt(programClick.createdAt, sql`current_date`)))
+      const [conversions] = await tx.select({ n: count() }).from(programConversion).where(and(eq(programConversion.beneficiaryUserId, userId),
         gte(programConversion.createdAt, sql`current_date - ${days} * interval '1 day'`), lt(programConversion.createdAt, sql`current_date`)))
-      return { clicks: checkedCount(clicks?.n ?? 0), conversions: checkedCount(conversions?.n ?? 0) }
+      return { clicks: clicks?.n ?? 0, conversions: conversions?.n ?? 0 }
     },
-    async getPhoneBlindIndexes(ids) { return tx.select({ userId: customer.id, phoneBlindIndex: customer.phoneIndex }).from(customer).where(inArray(customer.id, ids)) },
-    async getFraudConfig() { return (await tx.select({ config: fraudSettings.config }).from(fraudSettings).where(eq(fraudSettings.id, 1)).limit(1))[0]?.config ?? null },
-    async getUserVisitorReference(id) { return (await tx.select({ visitorRef: customer.visitorRef }).from(customer).where(eq(customer.id, id)).limit(1))[0]?.visitorRef ?? null },
   }
 }
 export const referralReward: ProgramRewardPolicy = {
@@ -83,6 +78,7 @@ export const welcomePolicy: ReferralWelcomePolicy = {
 }
 export const welcomeSource: WelcomeDependencies<BlueprintSchema> = {
   fraudHost,
+  fraudConfig: {},
   source: { async readSignup(tx, userId) {
     const [user] = await tx.select().from(customer).where(eq(customer.id, userId)).for('update')
     if (!user) return null
@@ -119,7 +115,7 @@ export function purchaseComposition(): PurchaseComposition<BlueprintSchema> {
       if ((input.context.programKey === 'friends' && input.context.policyVersion === 'friends-v1')
         || (input.context.programKey === 'partners' && input.context.policyVersion === 'partners-v1')) return input.amountPaidMinor * 5n / 100n
       throw new Error('FIXTURE_UNKNOWN_COMMISSION_POLICY')
-    } }, fraudHost,
+    } }, fraudHost, fraudConfig: {},
   }
 }
 export function documentDependencies(): MarketplaceDocumentDependencies<BlueprintSchema> {

@@ -3,13 +3,17 @@ import { startNativeProofDatabase } from '../../../../../tools/native-financial-
 import { applySeller, configureSellerShipping, configureSellerTerms, reviewSeller } from '@openprim/commerce-marketplace/settlement'
 import { createVendorListing } from '@openprim/commerce-marketplace/listings'
 import { connectMarketplaceInvoiceIssuer, selectSellerInvoiceIssuer } from '@openprim/commerce-marketplace/documents'
-import { createProgramLink, enrollAffiliate, recordProgramClick, type ProgramLink } from '@openprim/affiliate/programs'
-import { issueReferralWelcome } from '@openprim/affiliate/welcome'
-import type { PreparePurchaseInput } from '@openprim/commerce-checkout/purchase'
+import { createProgramLink, enrollAffiliate, recordProgramClick, type ProgramLink } from '@openprim/commerce-marketplace/programs'
+import { issueReferralWelcome } from '@openprim/commerce-marketplace/welcome'
+import type { PreparePurchaseInput } from '@openprim/commerce-marketplace/purchase'
+import type { Actor } from '@openprim/util/actor'
 import { blueprintSchema, customer, invoiceAccount } from './schema.js'
 import { prepareDatabase } from './migrate.js'
 import { addCustomer, documentDependencies, welcomePolicy, welcomeSource, type BlueprintDb } from './source.js'
 import { createProviders } from './providers.js'
+
+/** Somebody who is signed in and has no permissions. */
+export const person = (userId: string): Actor => ({ userId, capabilities: [] })
 
 export async function protectedClick(db: BlueprintDb, link: ProgramLink, visitorRef: string, operationId: string): Promise<string> {
   const result = await db.transaction(tx => recordProgramClick(tx, { code: link.code, visitorRef, operationId, windowSeconds: 86400,
@@ -25,9 +29,9 @@ export async function setupMarketplace() {
   try {
     const adminId = await addCustomer(db, 'Administrator'), ownerA = await addCustomer(db, 'Seller A'), ownerB = await addCustomer(db, 'Seller B')
     const referrer = await addCustomer(db, 'Customer referrer'), affiliate = await addCustomer(db, 'Affiliate publisher'), outsider = await addCustomer(db, 'Unrelated customer')
-    const admin = { userId: adminId, isAdmin: true }, providers = createProviders(db), documents = documentDependencies()
+    const admin: Actor = { userId: adminId, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }, providers = createProviders(db), documents = documentDependencies()
     const createSeller = async (userId: string, suffix: string, prices: Array<{ usd: bigint; eur: bigint }>) => {
-      const actor = { userId }
+      const actor = person(userId)
       const profile = await db.transaction(tx => applySeller(tx, actor, { operationId: 'application', name: `Seller ${suffix}` }))
       await db.transaction(tx => configureSellerTerms(tx, admin, { vendorId: profile.vendorId, operationId: 'initial-terms',
         merchandiseFeeBasisPoints: 2000, shippingFeeBasisPoints: 0,
@@ -57,13 +61,13 @@ export async function setupMarketplace() {
       return { actor, vendorId: profile.vendorId, listing, selected, issuer, credential }
     }
     const sellerA = await createSeller(ownerA, 'A', [{ usd: 1000n, eur: 1200n }, { usd: 1500n, eur: 1800n }]), sellerB = await createSeller(ownerB, 'B', [{ usd: 500n, eur: 600n }])
-    const enrollment = await db.transaction(tx => enrollAffiliate(tx, { userId: affiliate }, { accepted: true, termsVersion: 'terms-v1' }))
-    const referralLink = await db.transaction(tx => createProgramLink(tx, { userId: referrer }, { operationId: 'invite', programKey: 'friends', kind: 'referral', targetPath: '/catalog' }))
-    const partnerLink = await db.transaction(tx => createProgramLink(tx, { userId: affiliate }, { operationId: 'partner', programKey: 'partners', kind: 'affiliate', targetPath: '/catalog' }))
+    const enrollment = await db.transaction(tx => enrollAffiliate(tx, person(affiliate), { accepted: true, termsVersion: 'terms-v1' }))
+    const referralLink = await db.transaction(tx => createProgramLink(tx, person(referrer), { operationId: 'invite', programKey: 'friends', kind: 'referral', targetPath: '/catalog' }))
+    const partnerLink = await db.transaction(tx => createProgramLink(tx, person(affiliate), { operationId: 'partner', programKey: 'partners', kind: 'affiliate', targetPath: '/catalog' }))
     const visitorRef = `authenticated_visitor_${crypto.randomUUID()}`
     const referralReceipt = await protectedClick(db, referralLink, visitorRef, 'original-referral-click')
     const buyer = await addCustomer(db, 'New customer', { receiptId: referralReceipt, visitorRef })
-    const welcome = await db.transaction(tx => issueReferralWelcome(tx, welcomeSource, { userId: buyer }, { userId: buyer, policy: welcomePolicy }))
+    const welcome = await db.transaction(tx => issueReferralWelcome(tx, welcomeSource, person(buyer), { userId: buyer, policy: welcomePolicy }))
     const partnerReceipt = await protectedClick(db, partnerLink, visitorRef, 'original-partner-click')
     const attribution = { visitorRef, receipts: [{ programKey: 'partners', receiptId: partnerReceipt }] }
     const input = (operationId: string, market: 'us-fixture' | 'eu-fixture' = 'us-fixture'): PreparePurchaseInput => ({
