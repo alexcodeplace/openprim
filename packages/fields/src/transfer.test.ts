@@ -225,6 +225,8 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
     await saveBlocks(to.db, admin, { ref: other, document: pageBlocks, version: EMPTY_BLOCK_DOCUMENT_VERSION, parentRevisionId: 'v1' }, { codeBlocks: [hero] })
     const seen = async () => [(await getValues(to.db, other)).values, (await getBlockDocument(to.db, admin, { ref: other }, options))?.document.roots]
     const file = await exportFields(from.db, admin, { records: [other], blocks: true }, options), id = crypto.randomUUID()
+    const { conflicts } = await previewFieldsImport(to.db, admin, { file, onConflict: 'replace', replaceRecords: [other] }, options)
+    for (const section of ['entities', 'blockDocuments']) expect(conflicts).toContainEqual({ section, sourceKey: 'content:whole', kind: 'exists' })
     let job = await startFieldsImport(to.db, admin, { file, id, onConflict: 'replace', replaceRecords: [other] }, options)
     while (job.state === 'applying') job = await continueFieldsImport(to.db, admin, { id }, options)
     expect(await seen()).toEqual([{ must: { headline: 'Here' } }, pageBlocks.roots])

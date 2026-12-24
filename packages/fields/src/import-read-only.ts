@@ -7,7 +7,7 @@ import type { EntityRef } from './model.js'
 import { rowsOf, type Reader } from './one-write.js'
 import { createPortableCloneProjector } from './portable-clones.js'
 import { asOfToday, changedReadOnly, inlineBlocks, withoutEmpty } from './read-only.js'
-import type { FieldGroup } from './schema.js'
+import type { AnyFieldDefinition, FieldGroup, FlexibleLayout } from './schema.js'
 import type { FieldTypeRegistry } from './types.js'
 import type { CloneDefinitionResolver, FieldValueMap } from './values.js'
 
@@ -16,6 +16,19 @@ const parse = (definition: unknown) => (typeof definition === 'string' ? JSON.pa
 const groupsOfToday = async (db: Reader) => new Map(rowsOf<{ key: string; definition: unknown }>(await db.execute(sql`SELECT key, definition FROM field_group_definitions
   WHERE active = true AND ${fieldsImportSessionIsVisible(sql`field_group_definitions.host_session_id`)}`)).map(({ key, definition }) => [key, parse(definition)]))
 const hasReadOnly = (group: FieldGroup | undefined): boolean => group !== undefined && JSON.stringify(group).includes('"readOnly":true')
+
+const hasClone = (group: FieldGroup | undefined): boolean => group !== undefined && JSON.stringify(group).includes('"type":"clone"')
+
+const cloneKeys = (fields: readonly AnyFieldDefinition[]): string[] => fields.flatMap((field) => {
+  const inside = field.settings as { fields?: readonly AnyFieldDefinition[]; layouts?: readonly FlexibleLayout[] }
+  return field.type === 'clone' ? [field.key] : cloneKeys([...inside.fields ?? [], ...inside.layouts?.flatMap((layout) => layout.fields) ?? []])
+})
+interface Row { readonly groupKey: string; readonly fieldKey: string; readonly nodeKind: string; readonly path: string; readonly definitionRevision: number | string }
+/** Only a `cloneResolver` knows what is in a clone. The values of a clone are not in a file, and an import leaves them alone. */
+function withoutClones(rows: readonly Row[], fieldsOf: (row: Row) => readonly AnyFieldDefinition[]): readonly Row[] {
+  const clones = rows.filter((row) => row.nodeKind === 'group' && cloneKeys(fieldsOf(row)).includes(row.fieldKey))
+  return rows.filter(({ groupKey, path }) => !clones.some((clone) => clone.groupKey === groupKey && (clone.path === path || path.startsWith(`${clone.path}/`))))
+}
 
 /** Most sites have no read-only fields, and then there is nothing to compare. */
 export const anyReadOnly = async (db: Reader, file: readonly FieldDefinitionVersionExport[]): Promise<boolean> =>
@@ -67,11 +80,13 @@ export async function readOnlyFieldsChanged(
         const now = today.get(key)
         return { key, own: expandedInFile(known(inFile.get(nameOf(key, values.versions[key]!)), key)), now: now && expandedHere(now) }
       }).filter(({ own, now }) => hasReadOnly(own) || hasReadOnly(now))
-      const rows = (values.before as readonly { groupKey: string }[]).filter(({ groupKey }) => groups.some(({ key }) => key === groupKey))
-      const before = await exportEntityValues(rows as never, ref, registry, async (key, revision) => expandedHere(known(here.get(nameOf(key, revision)), key)), [])
+      const storedAs = (key: string, revision: number | string) => expandedHere(known(here.get(nameOf(key, revision)), key))
+      const rows = (values.before as readonly Row[]).filter(({ groupKey }) => groups.some(({ key }) => key === groupKey))
+      const readable = clones ? rows : withoutClones(rows, ({ groupKey, definitionRevision }) => storedAs(groupKey, definitionRevision).fields)
+      const before = await exportEntityValues(readable as never, ref, registry, async (key, revision) => storedAs(key, revision), [], clones as never)
       for (const { key, own, now } of groups) {
         const was = before.values[key]
-        const stays = was ? withoutEmpty(expandedHere(known(here.get(nameOf(key, before.definitionVersions[key]!)), key)).fields, was as FieldValueMap, clones) : {}
+        const stays = was ? withoutEmpty(storedAs(key, before.definitionVersions[key]!).fields, was as FieldValueMap, clones) : {}
         add(await firstChange(own, now, stays, values.after[key] as FieldValueMap, key))
       }
     }
@@ -82,7 +97,8 @@ export async function readOnlyFieldsChanged(
       const same = old.get(block.id)
       for (const { groupKey, definitionRevision, values: after } of block.fieldGroups) {
         const own = fieldsOf(groupKey, definitionRevision), now = today.get(groupKey)
-        if (!hasReadOnly(own) && !hasReadOnly(now)) continue
+        // A clone can have read-only fields that are not named here.
+        if (![own, now].some((group) => hasReadOnly(group) || hasClone(group))) continue
         const was = same?.type === block.type ? same.fieldGroups.find((group) => group.groupKey === groupKey) : undefined
         const stays = was ? withoutEmpty(fieldsOf(groupKey, was.definitionRevision).fields, was.values, clones) : null
         add(await firstChange(own, now, stays, after, `${at}.fieldGroups.${groupKey}`))

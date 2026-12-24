@@ -230,6 +230,7 @@ export async function exportEntityValues(
   registry: FieldTypeRegistry,
   resolve: ResolveGroupVersion,
   omissions: ExportOmission[],
+  cloneResolver?: FieldsContext['cloneResolver'],
 ) {
   const buckets = new Map<string, NodeRow[]>()
   for (const row of rows) {
@@ -244,7 +245,7 @@ export async function exportEntityValues(
     if (revisions.size !== 1) throw new Error(`entity group mixes immutable revisions: ${key}`)
     const revision = revisions.values().next().value!
     const definition = await resolve(key, revision)
-    const decoded = decodeFieldValueNodes(definition, bucket.map(node), { definitionRevision: revision })
+    const decoded = decodeFieldValueNodes(definition, bucket.map(node), { definitionRevision: revision, ...(cloneResolver ? { cloneResolver } : {}) })
     values[key] = redactedGroupValues(definition, decoded, registry, ref, Object.freeze([key]) as FieldPath, omissions)
     definitionVersions[key] = revision
   }
