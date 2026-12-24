@@ -1,6 +1,6 @@
 import { entityKind, sql, type SQL } from 'drizzle-orm'
 import type { PgTransactionConfig } from 'drizzle-orm/pg-core'
-import type { Querier, Schema, Transaction } from './index.js'
+import type { PostgresTransaction, Querier, Schema, Transaction } from './index.js'
 import type { D1Client, PortableQuerier } from './sqlite/d1.js'
 import { isDrizzleTransaction, isMarkedTransactional, TransactionCapabilityError } from './transaction.js'
 
@@ -8,7 +8,7 @@ import { isDrizzleTransaction, isMarkedTransactional, TransactionCapabilityError
 export function supportsPostgresTransactions<S extends Schema>(
   db: Querier<S>,
 ): db is Querier<S> & {
-  transaction<T>(fn: (db: Querier<S>) => Promise<T>, config?: PgTransactionConfig): Promise<T>
+  transaction<T>(fn: (tx: PostgresTransaction<S>) => Promise<T>, config?: PgTransactionConfig): Promise<T>
 } {
   if (typeof Reflect.get(db, 'transaction') !== 'function') return false
   if (isMarkedTransactional(db)) return true

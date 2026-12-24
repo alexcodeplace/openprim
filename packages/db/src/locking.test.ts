@@ -2,7 +2,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { sql, type SQL } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import { describe, it, expect } from 'vitest'
-import { fromDrizzle, type Transaction } from './index.js'
+import { fromDrizzle, type Executes, type Transaction } from './index.js'
 import { createInTurn, isD1Client, lock, supportsPostgresTransactions } from './locking.js'
 import { neon } from './postgres/neon.js'
 import { createPgliteClient } from './postgres/pglite.js'
@@ -65,7 +65,6 @@ describe('isD1Client', () => {
 })
 
 describe('lock', () => {
-  type Executes = { execute<Row extends Record<string, unknown>>(query: SQL): PromiseLike<readonly Row[]> }
   const keys = async (db: Executes, query: SQL) => (await db.execute<{ key: string }>(query)).map(({ key }) => key)
   /** The numbers of the locks that are held, as the server lists them. */
   const held = (db: Executes) => keys(db, sql`SELECT ((classid::bigint << 32) | objid::bigint)::text AS key FROM pg_locks WHERE locktype = 'advisory' ORDER BY 1`)
@@ -84,8 +83,9 @@ describe('lock', () => {
         expect(await held(tx)).toHaveLength(2)
       })
       expect(await held(db)).toEqual([])
-      await plain.transaction(async (tx) => {
-        await lock(fromDrizzle(tx), 'number:a')
+      await plain.transaction(async (own) => {
+        const tx = fromDrizzle(own)
+        await lock(tx, 'number:a')
         expect(await held(tx)).toHaveLength(1)
       })
     } finally {

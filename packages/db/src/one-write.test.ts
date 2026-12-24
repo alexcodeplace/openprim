@@ -3,6 +3,7 @@ import { startD1 } from '@tooling/vitest-config/d1'
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import { drizzle as drizzleNeonHttp } from 'drizzle-orm/neon-http'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fromDrizzle } from './index.js'
 import { batchOnce, together, writeOnce } from './one-write.js'
 import { createPgliteClient } from './postgres/pglite.js'
 import { createD1Client, isD1BatchError, type D1Client } from './sqlite/d1.js'
@@ -64,7 +65,7 @@ describe('writeOnce on PostgreSQL', () => {
 
   it('refuses a client that has no transactions, before anything is read', async () => {
     const plan = vi.fn(take())
-    await expect(writeOnce(drizzleNeonHttp(neonHttp('postgresql://user:pass@db.example.test/app')), {}, plan)).rejects.toThrow('has no transactions')
+    await expect(writeOnce(fromDrizzle(drizzleNeonHttp(neonHttp('postgresql://user:pass@db.example.test/app'))), {}, plan)).rejects.toThrow('has no transactions')
     expect(plan).not.toHaveBeenCalled()
   })
 })
