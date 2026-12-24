@@ -6,6 +6,7 @@ import { registerFieldGroups } from './groups.js'
 import { pushSchema } from './migrate.js'
 import { makePgHarness } from './pg-harness.js'
 import type { FieldsChange } from './record-change.js'
+import { saveBlocks } from './record-options.js'
 import { canonicalFieldGroupHash, type FieldGroup } from './schema.js'
 import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
@@ -107,6 +108,26 @@ describe.each(await bothDatabases())('the blocks of a record on %s', (_name, { d
     await deleteBlockDocument(db, actor, removal, heard)
     expect(await getBlockDocument(db, actor, { ref: entry }, options)).toBeNull()
     expect(seen).toEqual(['blocks.saved entry-1', 'blocks.removed entry-1'])
+  })
+
+  it('asks for required fields of blocks that are new or changed, and leaves the others alone', async () => {
+    const writer = { userId: 'writer', capabilities: ['fields.edit'] }, ref = { type: 'content', id: 'entry-2' }
+    const settings = { codeBlocks: [defineFieldBlock({ ...hero, supports: { innerBlocks: true } }), defineFieldBlock(card)] }
+    const block = (id: string, heading: string, more: object = {}): InlineBlockNode =>
+      ({ ...heroDocument().roots[0] as InlineBlockNode, id, fieldGroups: [{ groupKey: 'block_fields', definitionRevision: 1, values: { heading } }], ...more })
+    const save = (version: string, ...roots: InlineBlockNode[]) => saveBlocks(db, writer, { ref, document: { version: 1, roots }, version, parentRevisionId: 'r' }, settings)
+    const refused = (field: string) => ({ code: 'validation', field, detail: expect.stringContaining('heading of the block hero') })
+    await expect(save(EMPTY_BLOCK_DOCUMENT_VERSION, block('a', ''))).rejects.toMatchObject(refused('roots.0.fieldGroups.block_fields.heading'))
+
+    // Stored without this check, as by an import.
+    const { options } = person(), registry = await resolveFieldBlocks(db, settings)
+    const document = await validateBlockDocument({ version: 1, roots: [block('a', '')] }, registry, noReusable, context(), DEFAULT_BLOCK_POLICY)
+    const stored = await setBlockDocument(db, writer, { ref, document, registry, expectedVersion: EMPTY_BLOCK_DOCUMENT_VERSION, operationId: 'stored', parentRevisionId: 'r' }, options)
+    const more = await save(stored.version, block('b', 'New'), block('a', '', { children: [block('c', 'Inside')] }))
+    expect(more.document.roots.map(({ id }) => id)).toEqual(['b', 'a'])
+    await expect(save(more.version, block('a', '', { children: [block('c', '')] }))).rejects.toMatchObject(refused('roots.0.children.0.fieldGroups.block_fields.heading'))
+    await expect(save(more.version, block('b', ''), block('a', ''))).rejects.toMatchObject(refused('roots.0.fieldGroups.block_fields.heading'))
+    expect((await save(more.version, block('a', 'Now'))).document.roots).toHaveLength(1)
   })
 })
 

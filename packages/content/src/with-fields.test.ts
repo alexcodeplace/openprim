@@ -71,6 +71,7 @@ describe.each(await bothDatabases())('an entry with its fields on %s', (_databas
       saveEntry(db, actor, id, { title: 'Two', fields: { about: { lead: 'Second' } }, blocks: heroes('Bye'), ...more }, { ...options, version: before.version, ...settings })
     await expect(change({ fields: { about: { lead: 'far too long for this field' } } })).rejects.toSatisfy(isFieldValidationError)
     await expect(change({ blocks: heroes(tooLong) })).rejects.toSatisfy(isFieldValidationError)
+    await expect(change({ blocks: heroes('Hello', '') })).rejects.toMatchObject({ code: 'validation', field: 'roots.1.fieldGroups.teaser.heading' })
     await expect(change({}, writer, { onChange: () => [sql`INSERT INTO no_such_table VALUES (1)`] })).rejects.toThrow()
     await expect(change({}, onlyText)).rejects.toSatisfy(isPermissionDeniedError)
     await expect(change({}, customer)).rejects.toMatchObject(denied)
