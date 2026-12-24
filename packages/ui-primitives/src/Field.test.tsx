@@ -2,21 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { Field } from './Field'
 import { Input } from './Input'
-import { Radio, RadioGroup } from './RadioGroup'
-import { Select, SelectTrigger, SelectValue } from './Select'
+import { RadioGroup } from './RadioGroup'
+import { Select } from './Select'
 
-const country = (props?: { id?: string; 'aria-label'?: string }) => (
-  <Select>
-    <SelectTrigger {...props}>
-      <SelectValue placeholder="Pick one" />
-    </SelectTrigger>
-  </Select>
-)
-const plans = (props?: { 'aria-label'?: string; 'aria-labelledby'?: string }) => (
-  <RadioGroup {...props}>
-    <Radio value="free" aria-label="Free" />
-  </RadioGroup>
-)
+const country = (props?: { id?: string; 'aria-label'?: string }) => <Select options={[{ value: 'fr', label: 'France' }]} placeholder="Pick one" {...props} />
+const plans = (props?: { 'aria-label'?: string }) => <RadioGroup options={[{ value: 'free', label: 'Free' }]} {...props} />
 
 describe('Field', () => {
   it('wires label htmlFor to the control id for an accessible name', () => {
@@ -67,6 +57,17 @@ describe('Field', () => {
     render(<><Field label="Country">{country({ id: 'land', 'aria-label': 'Land' })}</Field><Field label="Plan">{plans({ 'aria-label': 'Tariff' })}</Field></>)
     expect(screen.getByRole('combobox', { name: 'Land' })).toHaveAttribute('id', 'land')
     expect(screen.getByRole('radiogroup', { name: 'Tariff' })).toBeTruthy()
+  })
+
+  it('gives its name to the control, and joins the texts of both', () => {
+    render(
+      <form data-testid="form">
+        <Field label="Email" name="email"><Input defaultValue="ada@example.com" /></Field>
+        <Field label="Country" name="country" hint="Where you live.">{<Select options={[{ value: 'fr', label: 'France' }]} defaultValue="fr" error="We don't send there." />}</Field>
+      </form>,
+    )
+    expect(Object.fromEntries(new FormData(screen.getByTestId<HTMLFormElement>('form')))).toEqual({ email: 'ada@example.com', country: 'fr' })
+    expect(screen.getByRole('combobox', { name: 'Country' })).toHaveAccessibleDescription("Where you live. We don't send there.")
   })
 
   it('connects hint text via aria-describedby', () => {

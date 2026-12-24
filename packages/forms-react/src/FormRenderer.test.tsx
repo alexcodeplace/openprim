@@ -38,6 +38,15 @@ describe('FormRenderer', () => {
     expect(token).toBeTruthy()
   })
 
+  it('sends what somebody chose', async () => {
+    const submit = vi.fn<SubmitFn>(async () => ({ ok: true, id: '1' }))
+    render(<FormRenderer form={form} submit={submit} />)
+    for (const choice of ['Y', 'Q', 'Agree']) fireEvent.click(screen.getByLabelText(choice))
+    fireEvent.click(screen.getByRole('button', { name: /submit/i }))
+    await waitFor(() => expect(submit).toHaveBeenCalled())
+    expect(submit.mock.calls[0]?.[1]).toMatchObject({ topic: '', tags: ['y'], pick: 'q', agree: true })
+  })
+
   it('calls onSuccess with the id on a successful submit', async () => {
     const onSuccess = vi.fn()
     const submit = vi.fn<SubmitFn>(async () => ({ ok: true, id: 's9' }))

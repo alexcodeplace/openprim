@@ -25,6 +25,46 @@ export function SaveButton() {
 }
 ```
 
+## Fields
+
+A control with choices takes its label, its choices, a hint and an error. It needs nothing around it.
+
+```tsx
+import { useState } from 'react'
+import { Checkbox, CheckboxGroup, Field, Input, RadioGroup, Select } from '@openprim/ui-primitives'
+
+const PLANS = [
+  { value: 'free', label: 'Free' },
+  { value: 'pro', label: 'Pro', description: 'With support by email.' },
+]
+const PAGES = [{ value: '', label: 'Latest articles' }, { value: 'about', label: 'About us' }]
+const NEWS = [{ value: 'offers', label: 'Offers' }, { value: 'tips', label: 'Tips' }]
+
+export function Settings() {
+  const [name, setName] = useState('')
+  const [home, setHome] = useState('')
+  const [plan, setPlan] = useState('free')
+  const [news, setNews] = useState<string[]>([])
+  const [terms, setTerms] = useState(false)
+  return (
+    <>
+      <Field label="Name" hint="Shown to visitors." required>
+        <Input value={name} onValueChange={setName} />
+      </Field>
+      <Select label="Home page" options={PAGES} value={home} onValueChange={setHome} />
+      <RadioGroup label="Plan" options={PLANS} value={plan} onValueChange={setPlan} />
+      <CheckboxGroup label="News" options={NEWS} value={news} onValueChange={setNews} />
+      <Checkbox label="I accept the terms" checked={terms} onCheckedChange={setTerms} error={terms ? undefined : 'Please accept the terms.'} />
+    </>
+  )
+}
+```
+
+- The IDs, and what screen readers need, come by themselves.
+- A value can be a text, also an empty one, or a number. You get back the type of your `options`.
+- Give a control a `name`, and a form sends its value.
+- `Field` puts the same texts around an `Input`, a `Textarea` or a control of your own. In your control, `useFieldControl()` has the ID and the rest.
+
 ## Reading direction
 
 Set `dir="rtl"` on the document, so the direction also applies to menus and dialogs. Pass the same direction to the provider in each React island.

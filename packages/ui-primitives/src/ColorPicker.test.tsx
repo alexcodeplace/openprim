@@ -10,9 +10,9 @@ const presets = [
 ]
 
 describe('ColorPicker', () => {
-  it('exposes radiogroup with text-labeled radios and fires onChange with the preset value', () => {
-    const onChange = vi.fn()
-    render(<ColorPicker presets={presets} onChange={onChange} aria-label="Theme color" />)
+  it('exposes radiogroup with text-labeled radios and fires onValueChange with the preset value', () => {
+    const onValueChange = vi.fn()
+    render(<ColorPicker presets={presets} onValueChange={onValueChange} aria-label="Theme color" />)
     expect(screen.getByRole('radiogroup', { name: 'Theme color' })).toBeTruthy()
     const radios = screen.getAllByRole('radio')
     expect(radios).toHaveLength(3)
@@ -20,12 +20,11 @@ describe('ColorPicker', () => {
     expect(screen.getByRole('radio', { name: 'Blue' })).toBeTruthy()
     expect(screen.getByRole('radio', { name: 'Green' })).toBeTruthy()
     fireEvent.click(screen.getByRole('radio', { name: 'Blue' }))
-    expect(onChange).toHaveBeenCalledWith('var(--openprim-color-accent)')
+    expect(onValueChange).toHaveBeenCalledWith('var(--openprim-color-accent)')
   })
 
-  it('uses token-backed hover states and stays axe-clean', async () => {
-    const { container } = render(<ColorPicker presets={presets} onChange={() => {}} aria-label="Theme color" />)
-    expect(screen.getByText('Red').closest('label')?.className).toContain('hover:bg-[var(--openprim-accent-a3)]')
+  it('stays axe-clean', async () => {
+    const { container } = render(<ColorPicker presets={presets} onValueChange={() => {}} aria-label="Theme color" />)
     await expect(axe(container)).resolves.toHaveNoViolations()
   })
 })

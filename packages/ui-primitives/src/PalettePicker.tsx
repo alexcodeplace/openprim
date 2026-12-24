@@ -1,5 +1,5 @@
 import { cn } from './cva'
-import { RadioGroup, Radio } from './RadioGroup'
+import { RadioGroup, type RadioGroupProps } from './RadioGroup'
 
 /** Color bag for the live preview card (already resolved to the active mode). */
 export interface PalettePreview {
@@ -21,23 +21,13 @@ export interface PaletteOption {
   preview: PalettePreview
 }
 
-export interface PalettePickerProps {
-  /** Selected palette id. Caller passes a valid id (fails closed caller-side). */
+export interface PalettePickerProps extends Omit<RadioGroupProps, 'options' | 'value' | 'defaultValue'> {
+  /** The ID of the chosen palette. */
   value?: string
-  onChange(id: string): void
   options: PaletteOption[]
-  'aria-label'?: string
-  'aria-labelledby'?: string
-  className?: string
 }
 
-export function PalettePicker({
-  value,
-  onChange,
-  options,
-  className,
-  ...aria
-}: PalettePickerProps) {
+export function PalettePicker({ value, options, className, ...props }: PalettePickerProps) {
   if (options.length === 0) return null
 
   const selected = options.find((o) => o.id === value) ?? options[0]!
@@ -46,30 +36,26 @@ export function PalettePicker({
     <div className={cn('@container', className)}>
       <div className="flex flex-col gap-4 @md:flex-row @md:items-start">
       <RadioGroup
+        {...props}
         value={value}
-        onValueChange={onChange}
-        className="flex flex-col gap-2"
-        {...aria}
-      >
-        {options.map((option) => (
-          <label
-            key={option.id}
-            className="flex cursor-pointer items-center gap-3 text-sm text-fg"
-          >
-            <Radio value={option.id} aria-label={option.label} />
-            <span className="flex flex-row flex-wrap gap-1" aria-hidden>
-              {option.swatches.map((color, i) => (
-                <span
-                  key={i}
-                  className="h-4 w-4 shrink-0 rounded-full border border-border bg-[var(--swatch)]"
-                  style={{ ['--swatch' as string]: color }}
-                />
-              ))}
+        options={options.map((option) => ({
+          value: option.id,
+          label: (
+            <span className="flex items-center gap-3">
+              <span className="flex flex-row flex-wrap gap-1" aria-hidden>
+                {option.swatches.map((color, index) => (
+                  <span
+                    key={index}
+                    className="h-4 w-4 shrink-0 rounded-full border border-border bg-[var(--swatch)]"
+                    style={{ ['--swatch' as string]: color }}
+                  />
+                ))}
+              </span>
+              {option.label}
             </span>
-            <span>{option.label}</span>
-          </label>
-        ))}
-      </RadioGroup>
+          ),
+        }))}
+      />
 
       <div
         data-testid="palette-preview"
