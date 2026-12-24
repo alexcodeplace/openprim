@@ -57,6 +57,15 @@ onBothDatabases('listAudit', (createTestDb) => {
     return { db, ids }
   }
 
+  it('gives the entries of everybody when somebody says so, and as before when nobody says anything', async () => {
+    const { db } = await seedFixture()
+    const all = await listAudit(db, { allTenants: true })
+    expect(new Set(all.items.map(({ tenantId }) => tenantId))).toEqual(new Set(['tenant-1', 'tenant-2']))
+    expect(await listAudit(db)).toEqual(all)
+    expect((await listAudit(db, { tenantId: 'tenant-2' })).items).toHaveLength(1)
+    await expect(listAudit(db, { allTenants: true, tenantId: 'tenant-1' })).rejects.toBeInstanceOf(TypeError)
+  })
+
   it('returns rows in created_at DESC order', async () => {
     const { db } = await seedFixture()
     const result = await listAudit(db, { tenantId: 'tenant-1' })
