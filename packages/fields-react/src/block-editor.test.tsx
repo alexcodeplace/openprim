@@ -76,6 +76,19 @@ describe('Block React surfaces',()=>{
     expect(screen.getByRole('alert').textContent).toMatch(/missing field groups profile/i)
   })
 
+  it('adds the new version of a block to a page with an older one, with the defaults of its fields', () => {
+    const onChange = vi.fn(), value: BlockDocument = { version: 1, roots: [{
+      kind: 'inline', id: 'old-hero', type: 'hero', blockDefinitionRevision: 1, fieldGroups: [{ groupKey: 'profile', definitionRevision: 2, values: { headline: 'Old' } }],
+    }] }
+    const now = { ...group, fields: [{ ...group.fields[0]!, defaultValue: 'Hello', readOnly: true }] } as FieldGroup
+    render(<BlockDocumentEditor value={value} onChange={onChange} adapters={{ createNodeId: () => 'new-hero' }}
+      blocks={[{ block: hero, revision: 3 }, { block: hero, revision: 1, insertable: false }]} groups={[{ group: now, revision: 5 }, { group, revision: 2, insertable: false }]} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Add Hero to document' }))
+    expect(onChange).toHaveBeenCalledWith({ version: 1, roots: [value.roots[0], {
+      kind: 'inline', id: 'new-hero', type: 'hero', blockDefinitionRevision: 3, fieldGroups: [{ groupKey: 'profile', definitionRevision: 5, values: { headline: 'Hello' } }],
+    }] })
+  })
+
   it('displays exact historical bindings and preserves read-only group values during edits', () => {
     const historicalGroup = { ...group, fields: group.fields.map((field) => ({ ...field, label: 'Original headline' })) }
     const onChange = vi.fn()
@@ -89,8 +102,8 @@ describe('Block React surfaces',()=>{
         { block: hero, revision: 3 }, { block: { ...hero, key: 'card', title: 'Card' }, revision: 1 }]}
       groups={[{ group: historicalGroup, revision: 2, insertable: false, readOnly: true }, { group, revision: 5 }]} />)
 
-    expect(screen.queryByRole('button', { name: /add .*hero to document/i })).toBeNull()
-    expect((screen.getByRole('button', { name: 'Add Card to document' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getAllByRole('button', { name: /add .*hero to document/i }).map((button) => button.textContent)).toEqual(['Add Hero'])
+    expect((screen.getByRole('button', { name: 'Add Card to document' }) as HTMLButtonElement).disabled).toBe(false)
     expect((screen.getByLabelText('Original headline') as HTMLInputElement).readOnly).toBe(true)
     expect((screen.getByLabelText('Original headline') as HTMLInputElement).value).toBe('Original')
     expect(screen.queryByLabelText('Block attributes JSON')).toBeNull()

@@ -10,7 +10,9 @@ import type { SimpleFieldGroup } from './model.js'
 import { inTurn, rowsOf } from './one-write.js'
 import { makePgHarness } from './pg-harness.js'
 import { queryEntities } from './query.js'
+import { recordOptions } from './record-options.js'
 import { getValues, removeValues, setValues } from './record-values.js'
+import { captureFieldsRevision, restoreFieldsRevision } from './revisions.js'
 import { fieldGroups, fieldsSchema, fieldValues, type FieldGroup } from './schema.js'
 
 const editor: Actor = { userId: 'u1', capabilities: ['fields.edit'] }
@@ -224,6 +226,33 @@ describe.each(await bothDatabases())('values of a record on %s', (_name, { db, t
     await expect(setValues(db, editor, ref, { sale: { lines: [{ rowId: 'a', values: { price: 1 } }] } })).rejects.toMatchObject({ field: 'sale.lines.0.price' })
     const next = { ...sale, lines: [{ rowId: 'a', values: { price: 5, note: 'y' } }] }
     expect((await setValues(db, editor, ref, { sale: next })).values).toEqual({ sale: next })
+  })
+
+  it('goes back to a version with the read-only values of today', async () => {
+    const ref = { type: 'order', id: 'o2' }, next = async () => ({ ref, expectedVersion: (await getValues(db, ref)).version, operationId: crypto.randomUUID(), parentRevisionId: 'p' })
+    const keep = async () => (await captureFieldsRevision(db, editor, await next(), recordOptions())).id
+    const back = async (revisionId: string, actor = editor) => restoreFieldsRevision(db, actor, { ...await next(), revisionId }, recordOptions())
+    const line = (values: object) => ({ lines: [{ rowId: 'a', values }] }), values = async () => (await getValues(db, ref)).values
+    const nothing = await keep()
+    await setValues(db, editor, ref, { sale: line({ note: 'x' }) })
+    const unpriced = await keep()
+    await setValues(db, system, ref, { sale: { price: 5, ...line({ note: 'x', price: 5 }) } })
+    const priced = await keep()
+
+    await setValues(db, editor, ref, { sale: line({ note: 'y', price: 5 }) })
+    await back(priced)
+    expect(await values()).toEqual({ sale: { price: 5, ...line({ note: 'x', price: 5 }) } })
+    await setValues(db, system, ref, { sale: { price: 7 } })
+    await expect(back(priced)).rejects.toMatchObject({ field: 'sale.price', detail: 'is read-only' })
+    expect(await values()).toMatchObject({ sale: { price: 7 } })
+    await back(priced, system)
+    await setValues(db, editor, ref, { sale: line({ note: 'z', price: 5 }) })
+    await back(unpriced)
+    expect(await values()).toEqual({ sale: { price: 5, ...line({ note: 'x', price: 5 }) } })
+    await back(nothing)
+    expect(await values()).toEqual({ sale: { price: 5 } })
+    await back(nothing, system)
+    expect(await values()).toEqual({})
   })
 
   it('hides what an unfinished import brought in, and does not mix with it', async () => {

@@ -40,11 +40,12 @@ export async function findUseOutside(db: Reader, versions: readonly VersionName[
     const quoted = (names: readonly string[]) => names.map((name) => JSON.stringify(name)), keys = quoted([...new Set(some.map((pin) => pin.slice(pin.indexOf(':') + 1)))])
     const names = (column: string, any = keys) => sql`(${sql.join(any.map((key) => sql`replace(CAST(${sql.identifier(column)} AS text), ${key}, '') <> CAST(${sql.identifier(column)} AS text)`), sql` OR `)})`
     const documents = [
-      ...await read(sql`SELECT entity_type AS type, entity_id AS id, definition_versions AS versions FROM field_block_documents WHERE ${names('definition_versions', quoted(some))}`),
-      ...await read(sql`SELECT 'shared block' AS type, id, definition_versions AS versions FROM field_reusable_blocks WHERE ${names('definition_versions', quoted(some))}`),
+      ...await read(sql`SELECT entity_type AS type, entity_id AS id, document, definition_versions AS versions FROM field_block_documents WHERE ${names('definition_versions', quoted(some))}`),
+      ...await read(sql`SELECT 'shared block' AS type, id, document, definition_versions AS versions FROM field_reusable_blocks WHERE ${names('definition_versions', quoted(some))}`),
     ]
     for (const row of documents) {
-      const version = pinned(row.versions).find((name) => wanted.has(name))
+      // The document can have two versions of a block. What is pinned names the newest one.
+      const version = [...pinned(row.versions), ...namedIn((fromJson(row.document) as Stored | null)?.roots)].find((name) => wanted.has(name))
       if (version) return found(version, row)
     }
     const kept = await read(sql`SELECT entity_type AS type, entity_id AS id, definition_versions AS versions, block_document AS document

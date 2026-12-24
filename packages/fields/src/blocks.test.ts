@@ -28,7 +28,8 @@ import {
   type ReusableBlockResolver,
 } from './blocks.js'
 import type { FieldsAuthorization, FieldsContext } from './types.js'
-import type { Actor } from '@openprim/util/actor'
+import { system, type Actor } from '@openprim/util/actor'
+import { fieldsRequestHash } from './definition-lifecycle.js'
 
 const group: FieldGroup = Object.freeze({
   key: 'block_fields',
@@ -128,6 +129,42 @@ describe.each(await bothDatabases())('the blocks of a record on %s', (_name, { d
     await expect(save(more.version, block('a', '', { children: [block('c', '')] }))).rejects.toMatchObject(refused('roots.0.children.0.fieldGroups.block_fields.heading'))
     await expect(save(more.version, block('b', ''), block('a', ''))).rejects.toMatchObject(refused('roots.0.fieldGroups.block_fields.heading'))
     expect((await save(more.version, block('a', 'Now'))).document.roots).toHaveLength(1)
+  })
+
+  it('has an old and a new version of a block on one page, and changes a read-only field only for your own code', async () => {
+    const writer = { userId: 'writer', capabilities: ['fields.edit'] }, ref = { type: 'content', id: 'entry-3' }, now = new Date().toISOString()
+    const prices = (readOnly: boolean): FieldGroup => {
+      const price = { key: 'price', name: 'price', label: 'Price', type: 'number', defaultValue: 10, ...(readOnly ? { readOnly } : {}), settings: {} } as const
+      const note = { key: 'note', name: 'note', label: 'Note', type: 'text', settings: {} } as const
+      return { ...group, key: 'block_prices', title: 'Prices', fields: [price, note, { key: 'rows', name: 'rows', label: 'Rows', type: 'repeater', settings: { fields: [price, note] } }] }
+    }
+    const offer = (id: string, revision: number, values: object, ...children: InlineBlockNode[]): InlineBlockNode =>
+      ({ kind: 'inline', id, type: 'offer', blockDefinitionRevision: revision, fieldGroups: [{ groupKey: 'block_prices', definitionRevision: revision, values: { ...values } }], children })
+    const save = (version: string, roots: InlineBlockNode[], actor: Actor = writer) => saveBlocks(db, actor, { ref, document: { version: 1, roots }, version, parentRevisionId: 'r' })
+    const refused = (field: string) => ({ field, detail: 'is read-only' })
+
+    await registerFieldGroups(db, [prices(false)])
+    for (const [revision, title] of [[1, 'Offer'], [2, 'New offer']] as const) {
+      const definition = { key: 'offer', title, fieldGroupKeys: ['block_prices'], supports: { innerBlocks: true } }, hash = await fieldsRequestHash(definition)
+      await db.execute(sql`INSERT INTO field_block_definition_versions (block_key, revision, canonical_hash, definition, origin, created_at)
+        VALUES ('offer', ${revision}, ${hash}, ${JSON.stringify(definition)}, 'db', ${now})`)
+      if (revision === 2) await db.execute(sql`INSERT INTO field_block_definitions (key, origin, version, active, current_revision, canonical_hash, definition, created_at, updated_at)
+        VALUES ('offer', 'db', 2, true, 2, ${hash}, ${JSON.stringify(definition)}, ${now}, ${now})`)
+    }
+    const old = offer('a', 1, { price: 5, rows: [{ rowId: 'x', values: { price: 5 } }] }), first = await save(EMPTY_BLOCK_DOCUMENT_VERSION, [old])
+    await registerFieldGroups(db, [prices(true)])
+
+    const added = offer('b', 2, { price: 10, note: 'New' }), page = await save(first.version, [old, added])
+    expect(page).toMatchObject({ document: { roots: [old, added] }, definitionVersions: { 'block:offer': 2, 'group:block_prices': 2 } })
+    const at = 'fieldGroups.block_prices'
+    await expect(save(page.version, [offer('a', 1, { price: 6 }), added])).rejects.toMatchObject(refused(`roots.0.${at}.price`))
+    await expect(save(page.version, [offer('a', 1, { note: 'No price' }), added])).rejects.toMatchObject(refused(`roots.0.${at}.price`))
+    await expect(save(page.version, [offer('a', 1, { price: 5, rows: [{ rowId: 'x', values: { price: 6 } }] }), added])).rejects.toMatchObject(refused(`roots.0.${at}.rows.0.price`))
+    await expect(save(page.version, [old, offer('b', 1, { price: 11 })])).rejects.toMatchObject(refused(`roots.1.${at}.price`))
+    await expect(save(page.version, [old, offer('b', 2, { price: 10 }, offer('c', 2, { price: 99 }))])).rejects.toMatchObject(refused(`roots.1.children.0.${at}.price`))
+
+    const changed = await save(page.version, [offer('b', 2, { price: 10, note: 'Moved' }, offer('c', 2, {})), offer('a', 2, { price: 5, note: 'Up to date' })])
+    expect((await save(changed.version, [offer('a', 2, { price: 6 })], system)).document.roots).toMatchObject([{ id: 'a', fieldGroups: [{ values: { price: 6 } }] }])
   })
 })
 

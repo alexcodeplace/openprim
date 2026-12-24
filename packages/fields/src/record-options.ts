@@ -1,14 +1,15 @@
 import { assertCan, type Actor } from '@openprim/util/actor'
 import {
   createReusableBlockResolver, DEFAULT_BLOCK_POLICY, EMPTY_BLOCK_DOCUMENT_VERSION, getBlockDocument, resolveFieldBlocks, setBlockDocument, validateBlockDocument,
-  type BlockDocument, type BlockNode, type BlockPolicy, type CodeFieldBlock, type CurrentBlockDocument, type InlineBlockNode,
+  type BlockDocument, type BlockPolicy, type CodeFieldBlock, type CurrentBlockDocument, type InlineBlockNode,
 } from './blocks.js'
 import { FieldsLifecycleError, fieldsRequestHash } from './definition-lifecycle.js'
 import { resolveFieldDefinitionVersion } from './definitions.js'
 import type { RecordRef } from './model.js'
 import type { FieldsDb } from './one-write.js'
+import { emptyRequired, inlineBlocks, withoutEmpty } from './read-only.js'
 import type { FieldsRecordOptions } from './record-change.js'
-import { emptyRequired, withoutEmpty, type SetValuesOptions } from './record-values.js'
+import type { SetValuesOptions } from './record-values.js'
 
 export type RecordSettings = Pick<SetValuesOptions, 'sanitize' | 'mayLink' | 'media' | 'fieldTypes' | 'cloneResolver' | 'onChange'>
 
@@ -42,7 +43,7 @@ export interface SaveBlocksOptions extends RecordSettings {
  * `version` is what `getBlockDocument` gave, or `EMPTY_BLOCK_DOCUMENT_VERSION`, and `parentRevisionId` your own version of the record.
  *
  * A required field needs something in it, as in `setValues`. That counts for blocks that are new or changed, so a stored one that nobody
- * touched can stay as it is.
+ * touched can stay as it is. A read-only field changes only with the right `fields.editReadOnly`.
  */
 export async function saveBlocks(
   db: FieldsDb, actor: Actor, input: { ref: RecordRef; document: BlockDocument; version: string; parentRevisionId: string; operationId?: string },
@@ -71,6 +72,3 @@ async function assertFilled(db: FieldsDb, next: BlockDocument, stored: BlockDocu
     }
   }
 }
-
-const inlineBlocks = (nodes: readonly BlockNode[], path = 'roots'): { block: InlineBlockNode; at: string }[] => nodes.flatMap((node, index) =>
-  node.kind === 'inline' ? [{ block: node, at: `${path}.${index}` }, ...inlineBlocks(node.children ?? [], `${path}.${index}.children`)] : [])

@@ -80,11 +80,25 @@ describe.each(await bothDatabases())('the file with all content on %s', (name, {
     expect(file.types).toHaveLength(3)
   })
 
+  it('has the statuses that the versions had', async () => {
+    await registerContentTypes(db, [...types, { key: 'notice', name: 'Notice', public: true }])
+    const { id } = await entry('notice')
+    await updateEntry(db, system, id, { title: 'Two' }, options)
+    await publish(db, system, id)
+    const file = await exportContent(db, system, { types: ['notice'], revisions: true })
+    expect(file.statuses!.map((status) => (status as { key: string }).key)).toEqual(expect.arrayContaining(['draft', 'published']))
+  })
+
   it('never has something that looks like a password', async () => {
     const { id } = await entry('page')
     await updateEntry(db, system, id, { title: 'Two' }, options)
     await db.execute(sql`UPDATE content_revisions SET snapshot = ${JSON.stringify({ metadata: { credential: 'blocked' } })} WHERE entry_id = ${id}`)
     await expect(exportContent(db, system, { types: ['page'], revisions: true })).rejects.toMatchObject({ detail: expect.stringContaining('snapshot.metadata.credential') })
+  })
+
+  it('says so when there is no such type, and when no type is chosen', async () => {
+    await expect(exportContent(db, system, { types: ['page', 'pages'] })).rejects.toMatchObject({ code: 'invalid', detail: expect.stringMatching(/ pages$/) })
+    await expect(exportContent(db, system, { types: [] })).rejects.toMatchObject({ code: 'invalid' })
   })
 
   it('has entries of a type that is not registered here, or that names no rights, and asks for the rights that it would get', async () => {

@@ -68,6 +68,10 @@ describe.each(await bothDatabases())('handleContent on %s', (_name, { db, stop }
     expect((await ask(editor, 'list', { includeIds: [id] })).answer.list.items).toMatchObject([{ passwordProtected: true, body: '' }])
     expect((await ask(editor, 'list', { includeIds: [id], search: 'secret' })).answer.list.items).toEqual([])
     expect((await ask(editor, 'update', { id, patch: { title: 'New' }, version })).answer.update).toMatchObject({ title: 'New', body: '' })
+    for (const body of ['', 'mine']) {
+      const { updatedAt } = (await getEntry(db, editor, { id }))!
+      expect(await ask(editor, 'update', { id, patch: { body }, version: updatedAt })).toMatchObject({ status: 422, answer: { error: { code: 'CONTENT_TEXT_HIDDEN', message: expect.stringContaining('has a password'), fields: [{ field: 'body', message: expect.stringContaining('has a password') }] } } })
+    }
     for (const call of ['publish', 'publish', 'unpublish', 'trash', 'restore']) expect((await ask(editor, call, { id })).answer[call], call).toMatchObject({ title: 'New', body: '' })
   })
 

@@ -41,7 +41,7 @@ The same calls work on Postgres and on Cloudflare D1. The example runs on PGlite
 - `setValues` keeps the fields that you leave out, and `null` removes one. With `version`, it does not overwrite what somebody else saved in the meantime.
 - `onChange` returns queries of yours, for example for an audit log. They are saved together with the values.
 - `removeValues` deletes all fields of a record that you delete.
-- A field with `readOnly` changes only when `actor` has the right `fields.editReadOnly`, or is `system` from `@openprim/util/actor`.
+- A field with `readOnly` changes only when `actor` has the right `fields.editReadOnly`, or is `system` from `@openprim/util/actor`. That goes for blocks and for going back to a version, too. A new block or row can have the `defaultValue` of the field.
 - Rich text needs `sanitize`, a function that cleans HTML.
 
 You check whether someone may see or change a record. `setValues` and `removeValues` only ask for the right `fields.edit`, and `getValues` asks for nothing.
@@ -58,7 +58,7 @@ await setOptionsValues(db, actor, { key: 'site', values: { footer: { text: 'Hell
 
 `getBlockDocument`, `setBlockDocument`, `deleteBlockDocument`, `captureFieldsRevision` and `restoreFieldsRevision` work the same way. They refuse when somebody else saved in the meantime, and the same `operationId` changes nothing the second time.
 
-`saveBlocks(db, actor, { ref, document, version, parentRevisionId }, { codeBlocks, sanitize })` checks the blocks that somebody entered and saves them. A required field needs something in it, except in a stored block that nobody touched. Like `setValues`, it needs the right `fields.edit`, and you check whether this person may change the record. `recordOptions({ sanitize, mayLink })` gives the `options` for the other calls on the same terms.
+`saveBlocks(db, actor, { ref, document, version, parentRevisionId }, { codeBlocks, sanitize })` checks the blocks that somebody entered and saves them. A required field needs something in it, except in a stored block that nobody touched. Like `setValues`, it needs the right `fields.edit`, and you check whether this person may change the record. A page can have older and newer versions of the same block, and each is checked with its own definition. `recordOptions({ sanitize, mayLink })` gives the `options` for the other calls on the same terms.
 
 For an entry of `@openprim/content`, `saveEntry` of `@openprim/content/fields` saves the entry, its fields and its blocks in one go. For a record of your own, put the calls in [`together`](https://www.npmjs.com/package/@openprim/db).
 
