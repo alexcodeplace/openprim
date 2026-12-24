@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
 import { backWithErrors, formToken, readBack, receiveForm, type ReceivedForm } from './receive.js'
 import { formSubmissions, formsSchema } from './schema.js'
-import { createDbSubmissionStore, pushSchema } from './store.js'
+import { createDbSubmissionStore, listSubmissions, pushSchema } from './store.js'
 import type { FormDef } from './types.js'
 
 const db = createPgliteClient({ schema: formsSchema }), store = createDbSubmissionStore(db), secret = 'a-long-secret-for-tests'
@@ -46,7 +46,7 @@ it('saves a double click once', async () => {
   const fields = { ...await hidden(), email: 'ada@example.com' }
   const results = await Promise.all([receive(posted(fields)), receive(posted(fields))]) as Extract<ReceivedForm, { ok: true }>[]
   expect(results.map(({ repeated }) => repeated).sort()).toEqual([false, true])
-  expect((await store.list('contact')).items).toHaveLength(1)
+  expect((await listSubmissions(db, { userId: 'admin', capabilities: ['forms.read'] }, 'contact')).items).toHaveLength(1)
 })
 
 it('takes no id from somebody else', async () => {
@@ -66,7 +66,7 @@ it('keeps a form for review that was filled in too fast', async () => {
 it('says what is wrong, with what was typed in the fields of the form', async () => {
   const result = await receive(posted({ ...await hidden(), email: 'ada', tags: ['a'], message: 'Hello', other: 'x' }))
   expect(result).toMatchObject({ ok: false, errors: [{ field: 'email', code: 'type' }], values: { email: 'ada', message: 'Hello' } })
-  expect((await store.list('contact')).items).toEqual([])
+  expect((await listSubmissions(db, { userId: 'admin', capabilities: ['forms.read'] }, 'contact')).items).toEqual([])
   const empty = new Request('https://example.com/contact', { method: 'POST', body: 'no form', headers: { 'content-type': 'text/plain' } })
   expect(await receive(empty)).toMatchObject({ ok: false, errors: [{ code: 'type' }], values: {} })
 })

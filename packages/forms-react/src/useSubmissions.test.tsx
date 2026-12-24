@@ -7,7 +7,7 @@ function sub(id: string, spam = false): StoredSubmission {
   return { id, formId: 'f1', data: {}, createdAt: '2026-01-01T00:00:00.000Z', spam }
 }
 function fakeClient(over: Partial<SubmissionClient> = {}): SubmissionClient {
-  return { list: vi.fn(async () => ({ items: [sub('a'), sub('b')] })), get: vi.fn(async () => null), delete: vi.fn(async () => {}), ...over }
+  return { list: vi.fn(async () => ({ items: [sub('a'), sub('b')], nextCursor: null })), delete: vi.fn(async () => {}), ...over }
 }
 
 describe('useSubmissions', () => {
@@ -17,7 +17,7 @@ describe('useSubmissions', () => {
     expect(result.current.items.map((i) => i.id)).toEqual(['a', 'b'])
   })
   it('hasMore reflects nextCursor and loadMore appends', async () => {
-    const list = vi.fn().mockResolvedValueOnce({ items: [sub('a')], nextCursor: 'c1' }).mockResolvedValueOnce({ items: [sub('b')] })
+    const list = vi.fn().mockResolvedValueOnce({ items: [sub('a')], nextCursor: 'c1' }).mockResolvedValueOnce({ items: [sub('b')], nextCursor: null })
     const { result } = renderHook(() => useSubmissions(fakeClient({ list }), 'f1'))
     await waitFor(() => expect(result.current.hasMore).toBe(true))
     await act(async () => { await result.current.loadMore() })
@@ -35,14 +35,14 @@ describe('useSubmissions', () => {
     expect(result.current.error).not.toBeNull()
   })
   it('captures list error without rejecting; reload retries', async () => {
-    const list = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValue({ items: [sub('a')] })
+    const list = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValue({ items: [sub('a')], nextCursor: null })
     const { result } = renderHook(() => useSubmissions(fakeClient({ list }), 'f1'))
     await waitFor(() => expect(result.current.error).not.toBeNull())
     act(() => result.current.reload())
     await waitFor(() => expect(result.current.error).toBeNull())
   })
   it('passes includeSpam through to the client', async () => {
-    const list = vi.fn(async () => ({ items: [sub('a', true)] }))
+    const list = vi.fn(async () => ({ items: [sub('a', true)], nextCursor: null }))
     renderHook(() => useSubmissions(fakeClient({ list }), 'f1', { includeSpam: true }))
     await waitFor(() => expect(list).toHaveBeenCalledWith('f1', expect.objectContaining({ includeSpam: true })))
   })

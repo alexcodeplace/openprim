@@ -1,6 +1,7 @@
-import { and, desc, eq, lt, sql } from 'drizzle-orm'
+import { and, desc, eq, lt, sql, type SQLWrapper } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
-import { isD1Client } from '@openprim/db/locking'
+import { isD1Client, supportsPostgresTransactions } from '@openprim/db/locking'
+import { assertCan, type Actor } from '@openprim/util/actor'
 import { validateSubmission, toRecord } from './validate.js'
 import { checkAntiSpam } from './antispam.js'
 import { formSubmissions } from './schema.js'
@@ -16,19 +17,13 @@ export { pushSchema } from './migrate.js'
 
 export type SavedSubmission = StoredSubmission & { repeated?: true }
 
+/** Where `receiveForm` and `recordSubmission` save a message. */
 export interface SubmissionStore {
   /**
    * With an `id` that has the same message already, it saves nothing and gives that message with `repeated`. A changed
    * message gets an id of its own.
    */
   record(s: Omit<StoredSubmission, 'id' | 'createdAt'> & { id?: string }): Promise<SavedSubmission>
-  get(formId: string, id: string): Promise<StoredSubmission | null>
-  /** `cursor` is the opaque `nextCursor` of the previous page; a malformed cursor rejects with RangeError. */
-  list(
-    formId: string,
-    opts?: { limit?: number; cursor?: string; includeSpam?: boolean },
-  ): Promise<{ items: StoredSubmission[]; nextCursor?: string }>
-  delete(formId: string, id: string): Promise<void>
 }
 
 /**
@@ -41,7 +36,6 @@ const capMeta = (v: string | undefined): string | undefined =>
   v === undefined ? undefined : v.length > META_MAX ? v.slice(0, META_MAX) : v
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const ISO_CURSOR_DATE = /^(?:\d{4}|[+-]\d{6})-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$/
 const MAX_CURSOR_LENGTH = 128
 
 /** Opaque keyset cursor: base64url of `createdAt|id` of the last row on the page. */
@@ -49,26 +43,21 @@ function encodeCursor(last: StoredSubmission): string {
   return btoa(`${last.createdAt}|${last.id}`).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
-function decodeCursor(cursor: string): { at: string; id?: string } {
-  if (typeof cursor !== 'string' || cursor.length > MAX_CURSOR_LENGTH) {
-    throw new RangeError('invalid submissions cursor')
+class InvalidCursorError extends RangeError {
+  get publicError() { return { code: 'FORMS_INVALID_CURSOR', status: 400 } }
+  override readonly name = 'InvalidCursorError'
+}
+
+function decodeCursor(cursor: string): { at: string; id: string } {
+  if (typeof cursor === 'string' && cursor.length <= MAX_CURSOR_LENGTH) {
+    try {
+      const [at = '', id = '', ...rest] = atob(cursor.replace(/-/g, '+').replace(/_/g, '/')).split('|')
+      if (rest.length === 0 && UUID_RE.test(id) && new Date(at).toISOString() === at) return { at, id }
+    } catch {
+      // Not from us. It ends below.
+    }
   }
-  // Legacy cursors use an ISO timestamp. Date.parse also interprets unrelated strings as dates.
-  if (ISO_CURSOR_DATE.test(cursor) && !Number.isNaN(Date.parse(cursor))) {
-    return { at: new Date(cursor).toISOString() }
-  }
-  let decoded: string | undefined
-  try {
-    decoded = atob(cursor.replace(/-/g, '+').replace(/_/g, '/'))
-  } catch {
-    decoded = undefined
-  }
-  const [at, id, ...rest] = decoded?.split('|') ?? []
-  if (at && id && rest.length === 0 && UUID_RE.test(id) && ISO_CURSOR_DATE.test(at) && !Number.isNaN(Date.parse(at))) {
-    const canonical = new Date(at).toISOString()
-    if (at === canonical) return { at, id }
-  }
-  throw new RangeError('invalid submissions cursor')
+  throw new InvalidCursorError('the cursor is not from a list of submissions')
 }
 
 function sameData(a: CleanSubmission, b: CleanSubmission): boolean {
@@ -87,31 +76,25 @@ function rowToSubmission(row: typeof formSubmissions.$inferSelect): StoredSubmis
   }
 }
 
-/**
- * Reference adapter over the `db` type-contract. All reads/writes are SCOPED by formId (IDOR floor):
- * a submission read MUST be authorized by the host before calling list/get; the store never
- * exposes a cross-form global read. Keyset paging by (created_at desc, id desc): the opaque cursor
- * names the last row's (createdAt, id), so rows sharing a millisecond are neither skipped nor repeated.
- */
+// The queries mean the same on both databases, so they are written once, with the types of PostgreSQL.
+const on = (client: FormsDb) => client as Querier<FormsSchema>
+const isMessage = (formId: string, id: string) => and(eq(formSubmissions.id, id), eq(formSubmissions.formId, formId))
+
+async function find(client: FormsDb, formId: string, id: string): Promise<StoredSubmission | null> {
+  const [row] = await on(client).select().from(formSubmissions).where(isMessage(formId, id)).limit(1)
+  return row ? rowToSubmission(row) : null
+}
+
+/** Saves messages in your database. */
 export function createDbSubmissionStore(client: FormsDb): SubmissionStore {
-  // The queries mean the same on both databases, so they are written once, with the types of PostgreSQL.
-  const db = client as Querier<FormsSchema>
-  const get: SubmissionStore['get'] = async (formId, id) => {
-    const rows = await db
-      .select()
-      .from(formSubmissions)
-      .where(and(eq(formSubmissions.id, id), eq(formSubmissions.formId, formId)))
-      .limit(1)
-    return rows[0] ? rowToSubmission(rows[0]) : null
-  }
+  const db = on(client)
   return {
-    get,
     async record(s) {
       const values = { formId: s.formId, data: s.data, meta: s.meta, spam: s.spam ?? false }
       if (s.id !== undefined) {
         const [row] = await db.insert(formSubmissions).values({ id: s.id, ...values }).onConflictDoNothing().returning()
         if (row) return rowToSubmission(row)
-        const saved = await get(s.formId, s.id)
+        const saved = await find(client, s.formId, s.id)
         if (saved && sameData(saved.data, s.data)) {
           if (values.spam || !saved.spam) return { ...saved, repeated: true }
           // It was taken for spam at first, and now it is not. When it comes twice at the same moment, one of them is the first.
@@ -123,34 +106,75 @@ export function createDbSubmissionStore(client: FormsDb): SubmissionStore {
       const rows = await db.insert(formSubmissions).values(values).returning()
       return rowToSubmission(rows[0]!)
     },
-    async list(formId, opts) {
-      const limit = Math.min(Math.max(opts?.limit ?? 50, 1), 200)
-      const conds = [eq(formSubmissions.formId, formId)]
-      if (!opts?.includeSpam) conds.push(eq(formSubmissions.spam, false))
-      if (opts?.cursor !== undefined) {
-        const cursor = decodeCursor(opts.cursor)
-        conds.push(
-          cursor.id === undefined
-            ? lt(formSubmissions.createdAt, new Date(cursor.at))
-            : sql`(${formSubmissions.createdAt}, ${formSubmissions.id}) < (${sql.param(new Date(cursor.at), formSubmissions.createdAt)}, ${cursor.id})`,
-        )
-      }
-      const rows = await db
-        .select()
-        .from(formSubmissions)
-        .where(and(...conds))
-        .orderBy(desc(formSubmissions.createdAt), desc(formSubmissions.id))
-        .limit(limit + 1)
-      const items = rows.slice(0, limit).map(rowToSubmission)
-      const nextCursor = rows.length > limit ? encodeCursor(items[items.length - 1]!) : undefined
-      return { items, nextCursor }
-    },
-    async delete(formId, id) {
-      await db
-        .delete(formSubmissions)
-        .where(and(eq(formSubmissions.id, id), eq(formSubmissions.formId, formId)))
-    },
   }
+}
+
+export interface ListSubmissionsQuery {
+  /** 50 when you leave it out, and 200 at most. */
+  limit?: number
+  /** The `nextCursor` of the page before. */
+  cursor?: string | null
+  includeSpam?: boolean
+}
+
+/** The messages of one form, the newest first. Needs the right `forms.read`. */
+export async function listSubmissions(
+  client: FormsDb, actor: Actor, formId: string, { limit = 50, cursor, includeSpam }: ListSubmissionsQuery = {},
+): Promise<{ items: StoredSubmission[]; nextCursor: string | null }> {
+  assertCan(actor, 'forms.read')
+  const size = Math.min(Math.max(limit, 1), 200)
+  const after = cursor == null ? undefined : decodeCursor(cursor)
+  const rows = await on(client)
+    .select()
+    .from(formSubmissions)
+    .where(and(
+      eq(formSubmissions.formId, formId),
+      includeSpam ? undefined : eq(formSubmissions.spam, false),
+      after && sql`(${formSubmissions.createdAt}, ${formSubmissions.id}) < (${sql.param(new Date(after.at), formSubmissions.createdAt)}, ${after.id})`,
+    ))
+    .orderBy(desc(formSubmissions.createdAt), desc(formSubmissions.id))
+    .limit(size + 1)
+  const items = rows.slice(0, size).map(rowToSubmission), last = items.at(-1)
+  return { items, nextCursor: rows.length > size && last ? encodeCursor(last) : null }
+}
+
+/** One message of a form, or `null`. Needs the right `forms.read`. */
+export async function getSubmission(client: FormsDb, actor: Actor, formId: string, id: string): Promise<StoredSubmission | null> {
+  assertCan(actor, 'forms.read')
+  return find(client, formId, id)
+}
+
+export interface SubmissionChange {
+  readonly action: 'submission.removed'
+  readonly formId: string
+  readonly id: string
+  readonly userId: string
+  readonly at: Date
+}
+
+export interface DeleteSubmissionOptions {
+  /** Returns queries of yours, for example for an audit log. They are saved together with the change, or not at all. */
+  onChange?(change: SubmissionChange): readonly SQLWrapper[]
+}
+
+/** Deletes one message of a form. Needs the right `forms.delete`. */
+export async function deleteSubmission(client: FormsDb, actor: Actor, formId: string, id: string, { onChange }: DeleteSubmissionOptions = {}): Promise<void> {
+  assertCan(actor, 'forms.delete')
+  const db = on(client), remove = (q: Querier<FormsSchema>) => q.delete(formSubmissions).where(isMessage(formId, id))
+  if (!onChange) {
+    await remove(db)
+    return
+  }
+  const queries = onChange({ action: 'submission.removed', formId, id, userId: actor.userId, at: new Date() })
+  if (isD1Client(client)) {
+    await client.batch([client.prepare(remove(db)), ...queries.map((query) => client.prepare(query))])
+    return
+  }
+  if (!supportsPostgresTransactions(db)) throw new TypeError('onChange needs a database client with transactions')
+  await db.transaction(async (tx) => {
+    await remove(tx)
+    for (const query of queries) await tx.execute(query)
+  })
 }
 
 /**

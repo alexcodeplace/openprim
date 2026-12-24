@@ -7,12 +7,11 @@ export type SubmitResult = { ok: true; id: string } | { ok: false; errors: Field
 /** PUBLIC submit — the host's intake route. The SERVER runs validate + anti-spam; the browser only POSTs. */
 export type SubmitFn = (formId: string, data: Record<string, unknown>, renderToken?: string) => Promise<SubmitResult>
 
-/** ADMIN inbox — admin-authorized, formId-scoped routes. NO cross-form global read (IDOR floor). */
+/** Your routes for the admin page. They call `listSubmissions` and `deleteSubmission` with whoever is signed in. */
 export interface SubmissionClient {
   list(formId: string, opts?: { limit?: number; cursor?: string; includeSpam?: boolean }): Promise<{
     items: StoredSubmission[]
-    nextCursor?: string
+    nextCursor: string | null
   }>
-  get(formId: string, id: string): Promise<StoredSubmission | null>
   delete(formId: string, id: string): Promise<void>
 }

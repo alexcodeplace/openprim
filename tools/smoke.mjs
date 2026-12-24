@@ -1613,7 +1613,7 @@ console.log(
 // ── @openprim/forms — define/validate (drop undeclared) + antispam + store round-trip via packaged dist ──
 import { defineForm, validateSubmission } from '@openprim/forms'
 import { checkAntiSpam, issueRenderToken } from '@openprim/forms/antispam'
-import { createDbSubmissionStore, recordSubmission, formsSchema } from '@openprim/forms/store'
+import { createDbSubmissionStore, listSubmissions, recordSubmission, formsSchema } from '@openprim/forms/store'
 
 const smokeFormDef = {
   id: 'contact',
@@ -1689,9 +1689,9 @@ const smokeRecSpam = await recordSubmission({
 assert.equal(smokeRecSpam.ok, true)
 assert.equal(smokeRecSpam.ok && smokeRecSpam.value.spam, true) // quarantined, NOT dropped
 
-const smokeListClean = await formsStore.list('contact')
+const smokeListClean = await listSubmissions(formsDb, system, 'contact')
 assert.equal(smokeListClean.items.length, 1) // spam excluded by default
-const smokeListAll = await formsStore.list('contact', { includeSpam: true })
+const smokeListAll = await listSubmissions(formsDb, system, 'contact', { includeSpam: true })
 assert.equal(smokeListAll.items.length, 2) // data-loss floor: the spam submission IS stored
 
 console.log('SMOKE PASS: forms define/validate drop-undeclared + honeypot/time-trap + store quarantine round-trip')
