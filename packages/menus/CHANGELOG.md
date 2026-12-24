@@ -1,5 +1,13 @@
 # @openprim/menus
 
+## 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [a6134be]
+  - @openprim/util@0.7.0
+  - @openprim/db@0.5.2
+
 ## 0.3.0
 
 ### Minor Changes

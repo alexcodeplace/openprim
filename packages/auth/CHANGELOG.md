@@ -1,5 +1,13 @@
 # @openprim/auth
 
+## 0.6.2
+
+### Patch Changes
+
+- Updated dependencies [a6134be]
+  - @openprim/util@0.7.0
+  - @openprim/mail@0.5.3
+
 ## 0.6.1
 
 ### Patch Changes

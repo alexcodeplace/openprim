@@ -1,5 +1,15 @@
 # @openprim/commerce-fulfillment
 
+## 0.5.2
+
+### Patch Changes
+
+- Updated dependencies [6e65578]
+- Updated dependencies [a6134be]
+  - @openprim/commerce-orders@0.6.0
+  - @openprim/util@0.7.0
+  - @openprim/db@0.5.2
+
 ## 0.5.1
 
 ### Patch Changes
