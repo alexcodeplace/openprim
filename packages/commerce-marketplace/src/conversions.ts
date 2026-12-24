@@ -11,6 +11,6 @@ export { programConversion, programConversionLine, programBuyerUsage, programCon
 export type { ProgramConversionsSchema } from './conversions/schema.js'
 export type { ProgramPurchaseLine, ProgramPurchaseFacts, ProgramPurchaseReader, ProgramFraudHostStore, ProgramFraudUser, ProgramRewardPolicy,
   FreezeProgramConversionInput, ProgramConversionTarget, FreezeProgramConversionDependencies, ReconcileProgramConversionDependencies,
-  ProgramConversionState, ProgramConversionReason, ProgramConversion, ProgramConversionCursor,
+  ProgramConversionState, ProgramConversionReason, ProgramConversion, BuyerProgramConversion, ProgramConversionView, ProgramConversionCursor,
   ListProgramConversionsInput, ProgramConversionPage, ProgramConversionWorkInput, ProgramConversionWorkPage,
   ProgramConversionOperation } from './conversions/types.js'

@@ -462,7 +462,10 @@ describe('complete physical purchase composition', () => {
       run: async (payload) => { await db.transaction(tx => reconcilePurchasePrograms(tx, config, payload.purchaseId)) } } } })
     expect(await jobs.run()).toEqual({ done: 1, failed: 0 })
     expect(await jobs.run()).toEqual({ done: 0, failed: 0 })
-    const resultViews = await getPurchaseProgramResults(db, actor, view.id)
+    const resultViews = await getPurchaseProgramResults(db, system, view.id)
+    const [shown] = (await getPurchaseProgramResults(db, actor, view.id))!.conversions
+    expect(shown).toMatchObject({ state: 'credited', programKey: 'partners' })
+    for (const key of ['beneficiaryUserId', 'nominalMinor', 'creditedMinor', 'reversedMinor', 'accountId', 'creditId']) expect(shown).not.toHaveProperty(key)
     expect(resultViews?.conversions[0]).toMatchObject({ state: 'credited', creditedMinor: 30n, withdrawableAt: null })
     const accountId = resultViews!.conversions[0]!.accountId!
     expect((await getAccountBalance(db, { accountId, ownerRef: REFERRER })).maturedMinor).toBe(30n)
