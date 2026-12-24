@@ -28,9 +28,12 @@ export class CheckoutWireError extends Error {
   override readonly name = 'CheckoutWireError'
   readonly code = 'CHECKOUT_WIRE' as const
   readonly stale?: StaleSplit
-  constructor(message: string, opts?: { stale?: StaleSplit }) {
+  /** The new total, when the buyer saw another one. */
+  readonly total?: bigint
+  constructor(message: string, opts?: { stale?: StaleSplit; total?: bigint }) {
     super(message)
     this.stale = opts?.stale
+    this.total = opts?.total
   }
 }
 export function isCheckoutWireError(e: unknown): e is CheckoutWireError {

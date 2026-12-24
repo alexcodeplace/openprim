@@ -138,6 +138,8 @@ export async function startCheckout<S extends OrdersSchema>(
   return started
 }
 
+const totalChanged = ({ total }: { total: bigint }) => new CheckoutValidationError('TOTAL_CHANGED', undefined, undefined, total)
+
 /**
  * `onOrder` runs in the transaction that makes the order, or finds the one that an earlier call made. `free` is an order that is paid,
  * because it costs nothing, and may still have to be delivered.
@@ -191,7 +193,7 @@ export async function startCheckoutWith<S extends OrdersSchema>(
     const { amounts, quote, question } = await priceCheckout(deps, tx, input, (asked) => checkPromo(promoTx, asked))
     if (quote.promo?.ok === false) throw await refused(quote.promo.reason)
     if (quote.shipping === null) throw new CheckoutValidationError('DELIVERY_REQUIRED')
-    if (input.total !== undefined && input.total !== amounts.total) throw new CheckoutValidationError('TOTAL_CHANGED')
+    if (input.total !== undefined && input.total !== amounts.total) throw totalChanged(amounts)
     // Now, because an order that the provider can never take the money for would stay open.
     if (amounts.total > 0n) deps.provider.checkAmount?.(amounts.total, input.currency)
     if (question) {
@@ -199,7 +201,7 @@ export async function startCheckoutWith<S extends OrdersSchema>(
       const used = await redeemPromo(promoTx, { ...question, checkoutId: await useOf(input.idempotencyKey) })
       if (!used.ok) throw await refused(used.reason)
       // Somebody changed the promotion since the lines above.
-      if (used.discount.total !== quote.discount) throw new CheckoutValidationError('TOTAL_CHANGED')
+      if (used.discount.total !== quote.discount) throw totalChanged((await priceCheckout(deps, tx, input, async () => used)).amounts)
     }
     let created: Order
     try {

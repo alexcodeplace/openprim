@@ -14,6 +14,8 @@ The payment page of a shop: it starts the checkout, shows how the payment is goi
 | `settle_timeout` | The same, and that you'll send an email. A bank debit can take days. `retry()` asks your server again. |
 | `paid` | Your server has the money. |
 | `unfulfillable` | You have the money, but can't deliver. Say that, and that you'll send it back. |
+| `total_changed` | The new `total`, and ask again. There is no order yet. |
+| `cart_changed` | The cart or the sums are others than in the order. Show them again. `submit` starts a new order. |
 | `failed` | Not paid, or nobody knows yet when the error has the code `payment_unknown` or `payment_not_finished`. With a `clientSecret` the form still works, for example after a refused card. Without one, `submit` starts a new order. |
 
 **While a payment is on its way, nobody can start a second one.** `submit` asks your server about the first order instead, also when
@@ -27,6 +29,37 @@ twice, so ask your payment provider first.
 
 **A promo code or a way of shipping** goes into `submit({ cartId, currency, buyerCountry, promoCode, delivery })`. Put both into
 `cartVersion`, too, for example `${cartVersion}:${promoCode}:${service}`. Then a buyer who changes one gets a new order.
+
+**The buyer pays what they saw.** Pass the `total` of your quote to `submit`. When it is another one by now, nothing starts and the phase
+is `total_changed`:
+
+```tsx
+const { phase, total, submit } = useCheckout()
+if (phase === 'total_changed') return <button onClick={() => submit({ ...input, total: total! })}>Pay {price(total!)} now</button>
+```
+
+JSON has no bigint, so send the total as text, in both directions:
+
+```ts
+// In your route. `body.total` is the text from the browser.
+try {
+  return Response.json(await checkout.start({ ...input, ...(body.total ? { total: BigInt(body.total) } : {}) }))
+} catch (error) {
+  if (isCheckoutValidationError(error) && error.total !== undefined) return Response.json({ total: String(error.total) }, { status: 409 })
+  return errorResponse(error, texts) // from `@openprim/util/errors`
+}
+
+// In your `CheckoutClient`.
+async start({ total, ...input }) {
+  const response = await fetch('/api/checkout', { method: 'POST', body: JSON.stringify({ ...input, total: total?.toString() }) })
+  const body = await response.json()
+  if (response.status === 409 && body.total !== undefined) throw new CheckoutWireError('the total changed', { total: BigInt(body.total) })
+  // The buyer has an open order with the earlier total. The phase is `cart_changed`, and the next `submit` starts a new order.
+  if (body.error?.code === 'CHECKOUT_REQUEST_CONFLICT') throw new OrderIdempotencyConflictError({ idempotencyKey: input.idempotencyKey })
+  if (!response.ok) throw new CheckoutWireError('no order was made')
+  return body
+}
+```
 
 The checkout remembers the order in `sessionStorage`, and a payment on its way in `localStorage`, by `cartId`. So give every cart an
 ID of its own. A bank app that opens your shop in another browser starts without it.

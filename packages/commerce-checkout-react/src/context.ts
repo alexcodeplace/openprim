@@ -15,6 +15,7 @@ export type CheckoutPhase =
   | 'unfulfillable'
   | 'failed'
   | 'stale'
+  | 'total_changed'
 
 export type CheckoutState = {
   phase: CheckoutPhase
@@ -26,6 +27,8 @@ export type CheckoutState = {
   /** A payment was sent, and nobody knows yet how it went. Until somebody does, there is no second order. */
   unclear: boolean
   stale: StaleSplit | null
+  /** What the order costs now, when the buyer saw another total. */
+  total: bigint | null
   error: CheckoutWireError | PaymentConfirmError | null
 }
 
@@ -37,6 +40,7 @@ export const initialState: CheckoutState = {
   submitted: false,
   unclear: false,
   stale: null,
+  total: null,
   error: null,
 }
 
@@ -45,6 +49,7 @@ export type CheckoutAction =
   | { type: 'AWAIT_PAYMENT'; orderId: string; clientSecret: string }
   | { type: 'SETTLING'; orderId: string; submitted?: boolean; unclear?: boolean; mintCartVersion?: string | number }
   | { type: 'STALE'; stale: StaleSplit }
+  | { type: 'TOTAL_CHANGED'; total: bigint }
   | { type: 'CART_CHANGED' }
   | { type: 'CONFIRMING' }
   /** The PSP says that nobody paid, so the form works again. */
@@ -63,6 +68,7 @@ const SETTLING_PREDECESSORS: ReadonlySet<CheckoutPhase> = new Set([
   'idle',
   'settle_timeout',
   'failed',
+  'total_changed',
 ])
 
 /** Active attempt phases only — FAILED must not overwrite cart_changed / stale / paid / etc. */
@@ -89,6 +95,7 @@ export function checkoutReducer(state: CheckoutState, action: CheckoutAction): C
         unclear: false,
         error: null,
         stale: null,
+        total: null,
       }
     case 'AWAIT_PAYMENT':
       if (!AWAIT_PAYMENT_PREDECESSORS.has(state.phase)) return state
@@ -100,12 +107,15 @@ export function checkoutReducer(state: CheckoutState, action: CheckoutAction): C
         phase: 'settling',
         orderId: action.orderId,
         clientSecret: null,
+        total: null,
         submitted: action.submitted ?? state.submitted,
         unclear: action.unclear ?? state.unclear,
         mintCartVersion: action.mintCartVersion ?? state.mintCartVersion,
       }
     case 'STALE':
       return { ...state, phase: 'stale', stale: action.stale, clientSecret: null, orderId: null }
+    case 'TOTAL_CHANGED':
+      return { ...state, phase: 'total_changed', total: action.total, clientSecret: null, orderId: null }
     case 'CART_CHANGED':
       return { ...initialState, phase: 'cart_changed' }
     case 'CONFIRMING':
