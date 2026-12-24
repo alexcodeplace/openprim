@@ -9,6 +9,7 @@ import {
   type SQL,
 } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import type { Actor } from '@openprim/util/actor'
 import { OrderValidationError } from './errors.js'
 import { assembleOrder, buyerOrder, loadOrdersChildrenBatch, vendorOrder } from './order-assembly.js'
 import { managesOrders } from './permission.js'
@@ -21,6 +22,7 @@ import {
   type OrderListFilter,
   type Page,
   type StoredOrder,
+  type VendorOrder,
 } from './types.js'
 
 const CURSOR_SEP = '|'
@@ -100,11 +102,18 @@ function buildCursorPredicate(cursor: string): SQL {
   )!
 }
 
+/** The newest first. What somebody sold comes as `VendorOrder`: their own part, without who bought it. */
+export function listOrders(
+  q: Querier<OrdersSchema>, actor: Actor & { vendorId?: undefined }, filter?: OrderListFilter,
+): Promise<Page<StoredOrder>>
+export function listOrders(
+  q: Querier<OrdersSchema>, actor: OrderActor, filter?: OrderListFilter,
+): Promise<Page<StoredOrder | VendorOrder>>
 export async function listOrders(
   q: Querier<OrdersSchema>,
   actor: OrderActor,
   filter: OrderListFilter = {},
-): Promise<Page<StoredOrder>> {
+): Promise<Page<StoredOrder | VendorOrder>> {
   if (!actorHasListScope(actor)) {
     return { items: [], nextCursor: null }
   }
@@ -143,7 +152,7 @@ export async function listOrders(
   const { linesByOrderId, splitsByOrderId, stepsByOrderId } =
     await loadOrdersChildrenBatch(q, orderIds)
 
-  const items = pageRows.map((row) => {
+  const items = pageRows.map((row): StoredOrder | VendorOrder => {
     const full = assembleOrder(
       row,
       linesByOrderId.get(row.id) ?? [],

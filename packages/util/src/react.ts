@@ -74,7 +74,7 @@ export interface List<T> {
   /** Starts again with the first page. The old items stay until it is there. */
   reload(): void
   hasMore: boolean
-  /** Adds the next page. */
+  /** Adds the next page. It does nothing at the end, and while the first one loads. */
   loadMore(): Promise<void>
   loadingMore: boolean
   /** Changes the items here in the browser, for example after a delete. */
@@ -97,8 +97,8 @@ export function useList<T>(load: (request: ListRequest) => Promise<Page<T>>, dep
   const [later, setLater] = useState<(Pick<List<T>, 'items' | 'error' | 'loadingMore'> & { first: Page<T>; nextCursor: string | null }) | null>(null)
   const list = later && later.first === first ? later : first ? { first, ...first, error: null, loadingMore: false } : null
 
-  const latest = useRef({ load, list })
-  latest.current = { load, list }
+  const latest = useRef({ load, list, loading })
+  latest.current = { load, list, loading }
 
   const change = useCallback((next: Partial<NonNullable<typeof later>>) => {
     if (!latest.current.list) return
@@ -111,15 +111,17 @@ export function useList<T>(load: (request: ListRequest) => Promise<Page<T>>, dep
 
   const loadMore = useCallback(() => {
     const before = latest.current.list
-    if (!before?.nextCursor || before.loadingMore) return Promise.resolve()
+    if (!before?.nextCursor || before.loadingMore || latest.current.loading) return Promise.resolve()
     const { signal } = (stop.current = new AbortController())
+    // React shows a new first page a moment before it stops this call.
+    const late = () => signal.aborted || latest.current.list?.first !== before.first
     change({ loadingMore: true, error: null })
     return handled((async () => {
       try {
         const page = await latest.current.load({ cursor: before.nextCursor!, signal })
-        if (!signal.aborted) change({ items: [...latest.current.list!.items, ...page.items], nextCursor: page.nextCursor, loadingMore: false })
+        if (!late()) change({ items: [...latest.current.list!.items, ...page.items], nextCursor: page.nextCursor, loadingMore: false })
       } catch (reason: unknown) {
-        if (signal.aborted) return
+        if (late()) return
         const failure = asError(reason)
         change({ error: failure, loadingMore: false })
         throw failure

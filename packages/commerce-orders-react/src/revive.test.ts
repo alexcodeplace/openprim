@@ -84,6 +84,13 @@ describe('reviveOrder', () => {
     expect(o.buyerRef).toEqual({ guestEmail: 'a@b.c' })
   })
 
+  it('reads the order of a seller, which does not say who bought it', () => {
+    const { buyerRef: _buyer, ...sold } = wireOrder()
+    const o = reviveOrder(sold)
+    expect(o).not.toHaveProperty('buyerRef')
+    expect(o.total).toBe(1090n)
+  })
+
   it('throws OrderWireError on a non-integer amount string', () => {
     try {
       reviveOrder(wireOrder({ total: '10.5' }))

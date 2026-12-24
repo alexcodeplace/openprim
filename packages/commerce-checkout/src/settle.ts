@@ -7,11 +7,15 @@ import {
   lineRefundStates,
   type Order,
   type OrdersSchema,
+  type OrderStatus,
 } from '@openprim/commerce-orders'
 import type { PostgresTransaction } from '@openprim/db'
 import { system } from '@openprim/util/actor'
 import { FulfillmentIncompleteError, OrderNotChargeableError } from './errors.js'
 import type { CheckoutDeps } from './types.js'
+
+/** Paid, and nothing is left to deliver by itself. */
+const DELIVERED: ReadonlySet<OrderStatus> = new Set(['fulfilled', 'completed', 'partially_refunded', 'refunded', 'unfulfillable'])
 
 /** Ownership is checked under the same row lock as each legacy settlement branch. */
 async function assertLegacySettlement<S extends OrdersSchema>(tx: PostgresTransaction<S>, orderId: string): Promise<void> {
@@ -40,7 +44,7 @@ export async function settleCheckout<S extends OrdersSchema>(
 
     if (loaded.status === 'paid') {
       paidOrder = loaded
-    } else if (loaded.status === 'charging') {
+    } else if (loaded.status === 'charging' || DELIVERED.has(loaded.status)) {
       return loaded
     } else {
       throw new OrderNotChargeableError(orderId)
