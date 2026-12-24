@@ -24,10 +24,10 @@ import {
   PaymentFailedError,
 } from './errors.js'
 import { checkoutRequest, checkoutSession } from './schema.js'
-import { onePerCart } from './one-per-cart.js'
+import { onePerCart, orderOfEmptyCart } from './one-per-cart.js'
 import { priceCheckout } from './price.js'
 import { useOf } from './promo-code.js'
-import { checkoutRequestHash, copyCheckoutInput } from './request.js'
+import { checkoutRequestHash, copyCheckoutInput, type CopiedCheckoutInput } from './request.js'
 import { settleCheckout } from './settle.js'
 import type { CheckoutDeps, CheckoutInput } from './types.js'
 
@@ -149,14 +149,29 @@ export async function startCheckoutWith<S extends OrdersSchema>(
   rawInput: CheckoutInput,
   onOrder?: (tx: PostgresTransaction<OrdersSchema>, orderId: string, isNew: boolean) => Promise<void>,
 ): Promise<{ orderId: string; clientSecret?: string; free?: true }> {
-  const input = copyCheckoutInput(rawInput)
+  let input: CopiedCheckoutInput
+  try {
+    input = copyCheckoutInput(rawInput)
+  } catch (error) {
+    const orderId = await orderOfEmptyCart(deps, rawInput, error)
+    if (orderId === null) throw error
+    return { orderId }
+  }
+  const cartId = rawInput.cart.id
+  const lines = input.cart.lines.map(({ variantId, qty }, index) => ({ lineId: rawInput.cart.lines[index]!.lineId, variantId, qty }))
   const requestHash = await checkoutRequestHash(input)
   const cartOf = deps.onePerCart && onePerCart(deps, deps.onePerCart, {
-    buyerUserId: input.buyerRef.userId, cartId: rawInput.cart.id, idempotencyKey: input.idempotencyKey,
+    buyerUserId: input.buyerRef.userId, cartId, idempotencyKey: input.idempotencyKey, requestHash, lines,
   })
   const makeOrder = () => deps.db.transaction(async tx => {
     const ordersTx = tx as unknown as PostgresTransaction<OrdersSchema>
     const promoTx = tx as unknown as PostgresTransaction<PromotionsSchema>
+    // From an earlier try that had to wait for the first order of the cart, which has ended since.
+    if (cartOf) {
+      await tx.delete(checkoutRequest).where(and(
+        eq(checkoutRequest.idempotencyKey, input.idempotencyKey), eq(checkoutRequest.buyerUserId, input.buyerRef.userId), isNull(checkoutRequest.orderId),
+      ))
+    }
     const [claimed] = await tx.insert(checkoutRequest).values({
       idempotencyKey: input.idempotencyKey,
       buyerUserId: input.buyerRef.userId,
