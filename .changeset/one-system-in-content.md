@@ -10,6 +10,7 @@ Content has one system now, with the same calls on Postgres and on D1.
 - `listEntries` has every filter, pages, totals and a search for words.
 - `pushSchema(db)` creates the tables and adds what an older database misses.
 - Everybody sees what visitors see. A right adds to that.
+- When you change a content type, its entries follow at once.
 
 **What you have to do:** run `pushSchema(db)`, register your types, and call `await moveOldContent(db, { types })` once. It gives the types and statuses of older entries a definition, so that the entries can be read and changed again. No entry changes, and no table loses anything.
 

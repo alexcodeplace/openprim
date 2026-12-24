@@ -6,11 +6,7 @@ import { applyModeratedStatus, assertSanitize, getById, insertComment, loadModer
 import type { CommentsDb } from './schema.js'
 import type { Actor, Comment, CommentAuthor, CommentInput, CommentStatus, CommentTarget, Sanitize, StoreOpts } from './types.js'
 
-export {
-  CommentAuthzError, CommentModerationError, CommentModerationConflictError, CommentNotFoundError,
-  CommentSanitizationError, isCommentError,
-} from './errors.js'
-export { CLASSIFY_TIMEOUT_MS, type CommentModerationControl } from './moderation-control.js'
+export type { CommentModerationControl } from './moderation-control.js'
 
 type ModeratableStatus = Extract<CommentStatus, 'published' | 'pending' | 'spam'>
 type ClassificationInput = { body: string; author: CommentAuthor; target: CommentTarget }

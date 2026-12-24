@@ -1864,11 +1864,11 @@ for (const token of ['react', 'react-dom', '@cloudflare/', 'cloudflare:', 'node:
 }
 console.log('WORKERS-SAFE PASS: i18n-content bundles without react/cloudflare/node: imports')
 
-// @openprim/i18n-translator `./worker` — jobs-coupled sweep: must NOT pull react or host SDKs
+// @openprim/i18n-translator — must NOT pull react or host SDKs
 const i18nTranslatorWorkerEntry = 'tmp-i18n-translator-worker-entry.mjs'
 writeFileSync(
   i18nTranslatorWorkerEntry,
-  "import { createTranslationWorker } from '@openprim/i18n-translator/worker'; globalThis.x = [createTranslationWorker];",
+  "import { translateOutdated } from '@openprim/i18n-translator'; globalThis.x = [translateOutdated];",
 )
 
 const i18nTranslatorWorkerResult = await build({
@@ -1882,7 +1882,6 @@ const i18nTranslatorWorkerResult = await build({
     '@openprim/db',
     '@openprim/i18n-content',
     '@openprim/ai',
-    '@openprim/jobs',
   ],
 })
 rmSync(i18nTranslatorWorkerEntry)
@@ -1890,11 +1889,11 @@ rmSync(i18nTranslatorWorkerEntry)
 const i18nTranslatorWorkerOut = i18nTranslatorWorkerResult.outputFiles[0].text
 for (const token of ['react', 'react-dom', '@cloudflare/', 'cloudflare:', 'node:']) {
   if (i18nTranslatorWorkerOut.includes(token)) {
-    console.error(`WORKERS-SAFE FAIL: i18n-translator/worker bundle contains forbidden token: ${token}`)
+    console.error(`WORKERS-SAFE FAIL: i18n-translator bundle contains forbidden token: ${token}`)
     process.exit(1)
   }
 }
-console.log('WORKERS-SAFE PASS: i18n-translator/worker bundles without react/cloudflare/node: imports')
+console.log('WORKERS-SAFE PASS: i18n-translator bundles without react/cloudflare/node: imports')
 
 // Quotes are a pure browser/edge-safe capability, not an import of the manual delivery engine.
 const shippingQuoteBundle = await build({

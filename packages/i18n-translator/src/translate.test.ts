@@ -3,8 +3,6 @@ import { and, eq, sql } from 'drizzle-orm'
 import {
   AuthError,
   RateLimitError,
-  setAdapterFactories,
-  type AIAdapterFactory,
   type AIRequest,
 } from '@openprim/ai'
 import {
@@ -14,16 +12,12 @@ import {
   throwForMockDirective,
 } from '@openprim/ai/mock'
 import type { TransactionalDatabase } from '@openprim/db'
-import { pushSchema } from '@openprim/i18n-content/migrate'
-import { upsertLanguage } from '@openprim/i18n-content'
-import { setTranslation, translationValue, type I18nContentSchema } from '@openprim/i18n-content'
+import { hashSource, pushSchema, setTranslation, translationValue, upsertLanguage, type I18nContentSchema } from '@openprim/i18n-content'
 import {
-  isI18nTranslatorError,
   NoAdaptersConfiguredError,
   SourceUnavailableError,
   UnknownLocaleError,
 } from './errors.js'
-import { hashSource } from './hash.js'
 import type { SourceTextProvider } from './model.js'
 import { makePgHarness } from './pg-harness.js'
 import { translateEntity } from './translate.js'
@@ -54,7 +48,6 @@ const h = await makePgHarness()
 const db = h.db as unknown as TransactionalDatabase<I18nContentSchema>
 
 beforeAll(async () => {
-  setAdapterFactories({ 'openai-compat': () => createTranslationMockAdapter() })
   await pushSchema(h.db)
 })
 
@@ -93,6 +86,8 @@ async function readRow(entityType: string, entityId: string, fieldKey: string, l
   return row
 }
 
+const fallbackChain = [{ adapter: createTranslationMockAdapter(), model: 'mock-model' }]
+
 function makeProvider(fields: Record<string, string>, locale = 'en'): SourceTextProvider {
   return {
     async getSourceText() {
@@ -112,6 +107,7 @@ describe('translateEntity', () => {
         title: 'Hello',
         description: 'World',
       }),
+      fallbackChain,
     })
 
     const en = result.results.find((r) => r.locale === 'en')
@@ -141,6 +137,7 @@ describe('translateEntity', () => {
       fields: ['title'],
       targetLocales: ['fr'],
       source: makeProvider({ title: 'Hello' }),
+      fallbackChain,
     })
 
     expect(result.results[0]?.fields[0]?.outcome).toBe('SKIPPED')
@@ -165,6 +162,7 @@ describe('translateEntity', () => {
       fields: ['title'],
       targetLocales: ['fr'],
       source: makeProvider({ title: 'Changed' }),
+      fallbackChain,
     })
 
     expect(result.results[0]?.fields[0]?.outcome).toBe('OK')
@@ -192,6 +190,7 @@ describe('translateEntity', () => {
       fields: ['title'],
       targetLocales: ['fr'],
       source: makeProvider({ title: 'Hello' }),
+      fallbackChain,
     })
 
     expect(result.results[0]?.fields[0]?.outcome).toBe('OK')
@@ -220,6 +219,7 @@ describe('translateEntity', () => {
       fields: ['title'],
       targetLocales: ['fr'],
       source: makeProvider({ title: 'Hello' }),
+      fallbackChain,
     })
 
     expect(result.results[0]?.fields[0]?.outcome).toBe('OK')
@@ -245,6 +245,7 @@ describe('translateEntity', () => {
       fields: ['title'],
       targetLocales: ['fr'],
       source: makeProvider({ title: 'Machine source' }),
+      fallbackChain,
     })
 
     const row = await readRow('deal', 'd1', 'title', 'fr')
@@ -260,7 +261,7 @@ describe('translateEntity', () => {
       fields: ['title'],
       targetLocales: ['fr'],
       source: makeProvider({ title: 'Hello' }),
-      modelId: 'TEST-ERROR',
+      fallbackChain: [{ adapter: createTranslationMockAdapter(), model: 'TEST-ERROR' }],
     })
 
     expect(result.results[0]?.fields[0]?.outcome).toBe('FAILED')
@@ -277,9 +278,9 @@ describe('translateEntity', () => {
         fields: ['title'],
         targetLocales: ['de'],
         source: makeProvider({ title: 'Hello' }),
+      fallbackChain,
       }),
     ).rejects.toSatisfy((err: unknown) => {
-      expect(isI18nTranslatorError(err)).toBe(true)
       expect(err).toBeInstanceOf(UnknownLocaleError)
       return true
     })
@@ -299,150 +300,24 @@ describe('translateEntity', () => {
         fields: ['title'],
         targetLocales: ['fr'],
         source,
+        fallbackChain,
       }),
     ).rejects.toBeInstanceOf(SourceUnavailableError)
   })
 
-  it('passes provider default model to adapter when modelId is omitted', async () => {
-    let capturedModel: string | undefined
-
-    setAdapterFactories({
-      'openai-compat': () => {
-        const adapter = createTranslationMockAdapter()
-        return {
-          ...adapter,
-          async call(req: AIRequest) {
-            capturedModel = req.model
-            return adapter.call(req)
-          },
-        }
-      },
+  it('reads an answer that is wrapped in a code block', async () => {
+    const adapter = createTranslationMockAdapter()
+    const fenced = { ...adapter, call: async (req: AIRequest) => {
+      const answer = await adapter.call(req)
+      return { ...answer, content: '```json\n' + answer.content + '\n```' }
+    } }
+    const result = await translateEntity(db, {
+      entityType: 'deal', entityId: 'd1', fields: ['title'], targetLocales: ['fr'], source: makeProvider({ title: 'Hello' }), fallbackChain: [{ adapter: fenced, model: 'mock-model' }],
     })
-
-    try {
-      await translateEntity(db, {
-        entityType: 'deal',
-        entityId: 'd1',
-        fields: ['title'],
-        targetLocales: ['fr'],
-        source: makeProvider({ title: 'Hello' }),
-      })
-
-      expect(capturedModel).toBe('gpt-4o-mini')
-      expect(capturedModel).not.toBe('translation')
-    } finally {
-      setAdapterFactories({ 'openai-compat': () => createTranslationMockAdapter() })
-    }
-  })
-
-  it('parses a fenced ```json response without marking FAILED', async () => {
-    setAdapterFactories({
-      'openai-compat': () => {
-        const adapter = createTranslationMockAdapter()
-        return {
-          ...adapter,
-          async call(req: AIRequest) {
-            const base = await adapter.call(req)
-            // Wrap the JSON in markdown fences, as many models do
-            return { ...base, content: '```json\n' + base.content + '\n```' }
-          },
-        }
-      },
-    })
-
-    try {
-      const result = await translateEntity(db, {
-        entityType: 'deal',
-        entityId: 'd1',
-        fields: ['title'],
-        targetLocales: ['fr'],
-        source: makeProvider({ title: 'Hello' }),
-      })
-
-      expect(result.results[0]?.fields[0]?.outcome).toBe('OK')
-      const row = await readRow('deal', 'd1', 'title', 'fr')
-      expect(row?.value).toBe('[fr] Hello')
-    } finally {
-      setAdapterFactories({ 'openai-compat': () => createTranslationMockAdapter() })
-    }
-  })
-
-  it('fallback provider receives its own default model, not the caller modelId', async () => {
-    let anthropicReceivedModel: string | undefined
-
-    setAdapterFactories({
-      'openai-compat': () => ({
-        provider: 'openai-compat',
-        async call() {
-          throw new RateLimitError('rate limited', 'openai-compat')
-        },
-      }),
-      anthropic: () => {
-        const adapter = createTranslationMockAdapter()
-        return {
-          ...adapter,
-          async call(req: AIRequest) {
-            anthropicReceivedModel = req.model
-            return adapter.call(req)
-          },
-        }
-      },
-    })
-
-    try {
-      await translateEntity(db, {
-        entityType: 'deal',
-        entityId: 'd1',
-        fields: ['title'],
-        targetLocales: ['fr'],
-        source: makeProvider({ title: 'Hello' }),
-        modelId: 'gpt-4o-mini', // belongs to openai-compat
-      })
-
-      // The anthropic fallback must receive its own provider default, not the openai model id
-      expect(anthropicReceivedModel).toBe('claude-haiku-4-5')
-      expect(anthropicReceivedModel).not.toBe('gpt-4o-mini')
-    } finally {
-      setAdapterFactories({
-        'openai-compat': () => createTranslationMockAdapter(),
-        anthropic: undefined as AIAdapterFactory | undefined,
-      })
-    }
-  })
-
-  it('falls back to the next provider when the first throws RateLimitError', async () => {
-    setAdapterFactories({
-      'openai-compat': () => ({
-        provider: 'openai-compat',
-        async call() {
-          throw new RateLimitError('rate limited', 'openai-compat')
-        },
-      }),
-      anthropic: () => createTranslationMockAdapter(),
-    })
-
-    try {
-      const result = await translateEntity(db, {
-        entityType: 'deal',
-        entityId: 'd1',
-        fields: ['title'],
-        targetLocales: ['fr'],
-        source: makeProvider({ title: 'Hello' }),
-      })
-
-      expect(result.results[0]?.fields[0]?.outcome).toBe('OK')
-      const row = await readRow('deal', 'd1', 'title', 'fr')
-      expect(row?.value).toBe('[fr] Hello')
-      expect(row?.status).toBe('OK')
-    } finally {
-      setAdapterFactories({
-        'openai-compat': () => createTranslationMockAdapter(),
-        anthropic: undefined as AIAdapterFactory | undefined,
-      })
-    }
+    expect(result.results[0]?.fields[0]?.outcome).toBe('OK')
+    expect((await readRow('deal', 'd1', 'title', 'fr'))?.value).toBe('[fr] Hello')
   })
 })
-
 
 describe('translateEntity field keys that name Object.prototype members', () => {
   // __proto__ is not a storable field key (i18n-content allows /^[a-z][a-z0-9_]*$/); translateTexts covers it.
@@ -454,6 +329,7 @@ describe('translateEntity field keys that name Object.prototype members', () => 
       fields: keys,
       targetLocales: ['fr'],
       source: makeProvider(Object.fromEntries(keys.map((key) => [key, 'Source ' + key]))),
+      fallbackChain,
     })
     expect(result.results).toEqual([{ locale: 'fr', fields: keys.map((fieldKey) => ({ fieldKey, outcome: 'OK' })) }])
     for (const key of keys) {
@@ -470,6 +346,7 @@ describe('translateEntity field keys that name Object.prototype members', () => 
       fields: ['toString', 'constructor', 'title'],
       targetLocales: ['fr'],
       source: makeProvider({ title: 'Hello' }),
+      fallbackChain,
     })
     expect(result.results).toEqual([{ locale: 'fr', fields: [
       { fieldKey: 'toString', outcome: 'SKIPPED' },

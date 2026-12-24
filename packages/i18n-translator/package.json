@@ -31,11 +31,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
-    },
-    "./worker": {
-      "types": "./dist/worker.d.ts",
-      "import": "./dist/worker.js",
-      "default": "./dist/worker.js"
     }
   },
   "files": [
@@ -49,8 +44,7 @@
   "dependencies": {
     "@openprim/ai": "workspace:^",
     "@openprim/db": "workspace:^",
-    "@openprim/i18n-content": "workspace:^",
-    "@openprim/jobs": "workspace:^"
+    "@openprim/i18n-content": "workspace:^"
   },
   "peerDependencies": {
     "drizzle-orm": "catalog:"
@@ -60,7 +54,6 @@
     "@openprim/ai": "workspace:*",
     "@openprim/db": "workspace:*",
     "@openprim/i18n-content": "workspace:*",
-    "@openprim/jobs": "workspace:*",
     "@tooling/tsdown-config": "workspace:*",
     "@tooling/vitest-config": "workspace:^",
     "@tooling/pg-template": "workspace:^",

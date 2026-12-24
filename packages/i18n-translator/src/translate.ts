@@ -1,24 +1,22 @@
 import { and, eq } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import {
+  hashSource,
   isLocaleActive,
   markFailed,
   setTranslation,
   translationValue,
+  type I18nContentDb,
   type I18nContentSchema,
 } from '@openprim/i18n-content'
 import {
   executeWithFallback,
   GenerationResponseError,
-  getAdapter,
-  type AIProvider,
   type AIResponse,
-  type FallbackChainEntry,
   type ProviderFailure,
   type ProviderStatus,
 } from '@openprim/ai'
 import { NoAdaptersConfiguredError, SourceUnavailableError, UnknownLocaleError } from './errors.js'
-import { hashSource } from './hash.js'
 import type {
   EntityTranslationResult,
   FieldOutcome,
@@ -26,52 +24,6 @@ import type {
   TranslateTextsArgs,
   TranslateTextsResult,
 } from './model.js'
-
-const PROVIDER_TRY_ORDER: readonly AIProvider[] = [
-  'openai-compat',
-  'anthropic',
-  'google',
-  'workers-ai',
-]
-
-const PROVIDER_DEFAULT_MODEL: Record<AIProvider, string> = {
-  'openai-compat': 'gpt-4o-mini',
-  anthropic: 'claude-haiku-4-5',
-  google: 'gemini-1.5-flash',
-  'workers-ai': '@cf/meta/llama-3.1-8b-instruct',
-}
-
-function resolveFallbackChain(
-  modelId?: string,
-  hostChain?: readonly FallbackChainEntry[],
-): FallbackChainEntry[] {
-  const resolvedModelId = modelId || undefined
-  if (hostChain !== undefined) {
-    if (hostChain.length === 0) throw new NoAdaptersConfiguredError()
-    const exactChain = hostChain.map((entry) => ({ ...entry }))
-    if (resolvedModelId) exactChain[0] = { ...exactChain[0]!, model: resolvedModelId }
-    return exactChain
-  }
-
-  const chain: FallbackChainEntry[] = []
-  for (const provider of PROVIDER_TRY_ORDER) {
-    try {
-      chain.push({
-        adapter: getAdapter(provider, {}),
-        model: PROVIDER_DEFAULT_MODEL[provider],
-      })
-    } catch {
-      continue
-    }
-  }
-  if (chain.length === 0) {
-    throw new NoAdaptersConfiguredError()
-  }
-  // Apply caller's modelId to the primary entry only; fallback entries keep
-  // their own provider defaults so a foreign model id is never sent cross-provider.
-  if (resolvedModelId) chain[0]!.model = resolvedModelId
-  return chain
-}
 
 function buildTranslationPrompt(
   sourceLocale: string,
@@ -179,12 +131,19 @@ function parseTranslationResponse(
   return out
 }
 
+/**
+ * Translates a record and saves the result with `@openprim/i18n-content`. A field whose translation is up to date, or was written by
+ * hand, is not sent to the model.
+ */
 export async function translateEntity(
-  q: Querier<I18nContentSchema>,
+  db: I18nContentDb,
   args: TranslateEntityArgs,
 ): Promise<EntityTranslationResult> {
+  const chain = [...args.fallbackChain]
+  const first = chain[0]
+  if (!first?.model) throw new NoAdaptersConfiguredError()
   for (const locale of args.targetLocales) {
-    if (!(await isLocaleActive(q, locale))) {
+    if (!(await isLocaleActive(db, locale))) {
       throw new UnknownLocaleError(locale)
     }
   }
@@ -203,6 +162,13 @@ export async function translateEntity(
     throw new SourceUnavailableError(args.entityType, args.entityId)
   }
 
+  const stored = new Map((await (db as Querier<I18nContentSchema>)
+    .select({ fieldKey: translationValue.fieldKey, locale: translationValue.locale, sourceHash: translationValue.sourceHash,
+      status: translationValue.status, manualOverride: translationValue.manualOverride })
+    .from(translationValue)
+    .where(and(eq(translationValue.entityType, args.entityType), eq(translationValue.entityId, args.entityId))))
+    .map((row) => [`${row.locale} ${row.fieldKey}`, row]))
+
   const fieldHashes = new Map<string, string>()
   for (const fieldKey of args.fields) {
     if (Object.hasOwn(sourceFields, fieldKey)) {
@@ -211,7 +177,6 @@ export async function translateEntity(
   }
 
   const skipUnchanged = args.skipUnchanged !== false
-  const normalizedModelId = args.modelId || null // '' treated same as omitted
   const results: EntityTranslationResult['results'] = []
 
   for (const targetLocale of args.targetLocales) {
@@ -240,32 +205,10 @@ export async function translateEntity(
         continue
       }
 
-      if (skipUnchanged) {
-        // NOTE: the hash-check → translate → write sequence is not atomic.
-        // Concurrent invocations may both pass this check and both issue an AI call,
-        // resulting in double AI spend but a correct final state (both writes
-        // converge to the same value). A proper atomic fix would require a
-        // conditional upsert at the setTranslation seam; deferred as known limitation.
-        const [existing] = await q
-          .select({
-            sourceHash: translationValue.sourceHash,
-            status: translationValue.status,
-          })
-          .from(translationValue)
-          .where(
-            and(
-              eq(translationValue.entityType, args.entityType),
-              eq(translationValue.entityId, args.entityId),
-              eq(translationValue.fieldKey, fieldKey),
-              eq(translationValue.locale, targetLocale),
-            ),
-          )
-          .limit(1)
-
-        if (existing?.sourceHash === sourceHash && existing.status === 'OK') {
-          fieldOutcomes.push({ fieldKey, outcome: 'SKIPPED' })
-          continue
-        }
+      const existing = stored.get(`${targetLocale} ${fieldKey}`)
+      if (existing?.manualOverride || (skipUnchanged && existing?.sourceHash === sourceHash && existing.status === 'OK')) {
+        fieldOutcomes.push({ fieldKey, outcome: 'SKIPPED' })
+        continue
       }
 
       toTranslate.push({ fieldKey, value: sourceValue, sourceHash })
@@ -276,9 +219,6 @@ export async function translateEntity(
       continue
     }
 
-    const chain = resolveFallbackChain(args.modelId, args.fallbackChain)
-    const reqModel = (args.modelId || undefined) ?? chain[0]!.model
-    if (!reqModel) throw new NoAdaptersConfiguredError()
     const prompt = buildTranslationPrompt(
       sourceLocale,
       targetLocale,
@@ -290,12 +230,12 @@ export async function translateEntity(
     try {
       const response = await executeWithFallback(
         {
-          model: reqModel,
+          model: first.model,
           messages: [{ role: 'user', content: prompt }],
           maxTokens: 8192,
           temperature: 0,
         },
-        [...chain],
+        chain,
         // A non-retryable error from one provider (e.g. AuthError for bad credentials)
         // should not abort the chain — other providers may still be healthy.
         { continueOnNonRetryable: true },
@@ -307,13 +247,13 @@ export async function translateEntity(
       )
     } catch {
       for (const item of toTranslate) {
-        await markFailed(q, {
+        await markFailed(db, {
           entityType: args.entityType,
           entityId: args.entityId,
           fieldKey: item.fieldKey,
           locale: targetLocale,
           sourceHash: item.sourceHash,
-          modelId: normalizedModelId ?? chain[0]?.model ?? null,
+          modelId: first.model,
         })
         fieldOutcomes.push({ fieldKey: item.fieldKey, outcome: 'FAILED' })
       }
@@ -323,7 +263,7 @@ export async function translateEntity(
 
     for (const item of toTranslate) {
       try {
-        await setTranslation(q, {
+        await setTranslation(db, {
           entityType: args.entityType,
           entityId: args.entityId,
           fieldKey: item.fieldKey,
@@ -335,7 +275,7 @@ export async function translateEntity(
         })
         fieldOutcomes.push({ fieldKey: item.fieldKey, outcome: 'OK' })
       } catch {
-        await markFailed(q, {
+        await markFailed(db, {
           entityType: args.entityType,
           entityId: args.entityId,
           fieldKey: item.fieldKey,
@@ -355,8 +295,7 @@ export async function translateEntity(
 
 /**
  * Translates field texts with no storage: the host reads the source and decides what to keep. One request through
- * `fallbackChain` (host-resolved, bound to the host's credentials; never the compatibility defaults), with the same prompt and
- * parsing as translateEntity. Empty fields are not sent and come back as ''. Errors are not swallowed: the chain's AIError
+ * `fallbackChain`, with the same prompt and parsing as translateEntity. Empty fields are not sent and come back as ''. Errors are not swallowed: the chain's AIError
  * (or AllModelsFailedError with its lastError), GenerationResponseError when the answer is not the fields' JSON (its `failure`
  * says why: blocked, empty, truncated or invalid_json), and
  * NoAdaptersConfiguredError for an empty chain. The system message holds the library's format rules (one JSON object, the field
@@ -368,16 +307,15 @@ export async function translateTexts(args: TranslateTextsArgs): Promise<Translat
   if (instructions.length > MAX_TRANSLATION_INSTRUCTIONS_LENGTH) {
     throw new RangeError(`translation instructions exceed ${MAX_TRANSLATION_INSTRUCTIONS_LENGTH} characters (${instructions.length})`)
   }
-  if (args.fallbackChain.length === 0) throw new NoAdaptersConfiguredError()
-  const chain = args.fallbackChain.map((entry) => ({ ...entry }))
-  if (args.modelId) chain[0] = { ...chain[0]!, model: args.modelId }
-  const model = chain[0]!.model
-  if (!model) throw new NoAdaptersConfiguredError()
+  const chain = [...args.fallbackChain]
+  const first = chain[0]
+  if (!first?.model) throw new NoAdaptersConfiguredError()
+  const model = first.model
   const entries = Object.entries(args.fields)
   const toTranslate = entries.filter(([, value]) => value.trim() !== '').map(([fieldKey, value]) => ({ fieldKey, value }))
   // Object.fromEntries defines own data properties, so a key such as __proto__ is kept like any other.
   if (toTranslate.length === 0) {
-    return { fields: Object.fromEntries(entries.map(([fieldKey]) => [fieldKey, ''])), model, provider: chain[0]!.adapter.provider }
+    return { fields: Object.fromEntries(entries.map(([fieldKey]) => [fieldKey, ''])), model, provider: first.adapter.provider }
   }
   const response = await executeWithFallback(
     {

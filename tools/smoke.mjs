@@ -799,7 +799,7 @@ assert.equal(
   'https://c.example.com',
 )
 
-const smokeHreflangs = buildHrefLangs(['en', 'he'], 'en', (l) => `https://example.com/${l}`)
+const smokeHreflangs = buildHrefLangs(['en', 'he'], (l) => `https://example.com/${l}`)
 assert.ok(smokeHreflangs.some((l) => l.hreflang === 'x-default'))
 
 const smokeRobots = buildRobotsTxt({
@@ -2821,15 +2821,15 @@ assert.equal(typeof setTranslation, 'function')
 assert.equal(typeof getTranslations, 'function')
 console.log('SMOKE PASS: i18n-content i18nContentMigrationSql (string, non-empty) + setTranslation + getTranslations exported via package import')
 
-// @openprim/i18n-translator — core barrel + ./worker sweep subpath smoke
-import { hashSource } from '@openprim/i18n-translator'
-import { createTranslationWorker } from '@openprim/i18n-translator/worker'
+// @openprim/i18n-translator
+import { hashSource } from '@openprim/i18n-content'
+import { translateOutdated } from '@openprim/i18n-translator'
 import { system } from '@openprim/util/actor'
 
 const hash = await hashSource('hello')
 assert.ok(typeof hash === 'string' && hash.length > 0)
-assert.equal(typeof createTranslationWorker, 'function')
-console.log('SMOKE PASS: i18n-translator hashSource + worker createTranslationWorker exported via package import')
+assert.equal(typeof translateOutdated, 'function')
+console.log('SMOKE PASS: i18n-content hashSource + i18n-translator translateOutdated exported via package import')
 
 // The preceding in-process fixtures are complete. Drain every owned PGlite
 // runtime through its public teardown API before starting independent native proofs.

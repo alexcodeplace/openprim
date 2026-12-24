@@ -36,7 +36,7 @@ describe('seo consumer fixture (Gate 3)', () => {
   })
 
   it('buildHrefLangs emits x-default and per-locale alternates', () => {
-    const links = buildHrefLangs(['en', 'he'], 'en', (l) => `https://shop.test/${l}`)
+    const links = buildHrefLangs(['en', 'he'], (l) => `https://shop.test/${l}`)
     expect(links.some((l) => l.hreflang === 'x-default')).toBe(true)
     expect(links.some((l) => l.hreflang === 'en')).toBe(true)
     expect(links.some((l) => l.hreflang === 'he-IL')).toBe(true)

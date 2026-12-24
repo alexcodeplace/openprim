@@ -1,5 +1,4 @@
 export type { Actor } from './authz.js'
-export { assertCanManageMenus } from './authz.js'
 
 export {
   MenuAuthorizationError,
@@ -11,7 +10,6 @@ export {
   MenuUrlSchemeError,
   MenuValidationError,
   isMenuAuthorizationError,
-  isMenuConflictError,
   isMenuCycleError,
   isMenuDepthExceededError,
   isMenuLimitExceededError,
@@ -20,7 +18,6 @@ export {
   isMenuValidationError,
 } from './errors.js'
 
-export { MAX_ITEMS_PER_MENU, MAX_MENU_DEPTH } from './limits.js'
 export { pushSchema } from './migrate.js'
 export type { MenusDb } from './db.js'
 
@@ -33,7 +30,6 @@ export {
   menusSchema,
   menusD1Sql,
   menusMigrationSql,
-  MENU_KEY_RE,
   type MenusSchema,
 } from './schema.js'
 

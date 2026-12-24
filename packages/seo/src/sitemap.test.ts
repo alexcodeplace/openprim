@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildHrefLangs } from './hreflang.js'
-import { buildUrlEntry, renderSitemapIndex, renderUrlSet } from './sitemap.js'
+import { renderSitemapIndex, renderUrlSet } from './sitemap.js'
 
 describe('@openprim/seo/sitemap', () => {
   it('renderSitemapIndex emits valid XML with entity-escaped loc values', () => {
@@ -15,13 +15,14 @@ describe('@openprim/seo/sitemap', () => {
   })
 
   it('renderUrlSet round-trips url entries with hreflang alternates', () => {
-    const entry = buildUrlEntry('https://example.com/deals?a=1&b=2', {
+    const entry = {
+      loc: 'https://example.com/deals?a=1&b=2',
       lastmod: '2026-06-15',
       hrefLangs: [
         { hreflang: 'en', href: 'https://example.com/en/deals' },
         { hreflang: 'he', href: 'https://example.com/he/deals' },
       ],
-    })
+    }
     const xml = renderUrlSet([entry])
     expect(xml).toContain('<urlset')
     expect(xml).toContain('https://example.com/deals?a=1&amp;b=2')
@@ -34,7 +35,7 @@ describe('@openprim/seo/sitemap', () => {
     const urlFn = (locale: (typeof locales)[number]) =>
       locale === 'he' ? 'https://example.com/deals' : `https://example.com/${locale}/deals`
     const xml = renderUrlSet(
-      locales.map((locale) => buildUrlEntry(urlFn(locale), { hrefLangs: buildHrefLangs(locales, locale, urlFn) })),
+      locales.map((locale) => ({ loc: urlFn(locale), hrefLangs: buildHrefLangs(locales, urlFn) })),
     )
     const alternatesPerUrl = xml
       .split('<url>')
@@ -45,13 +46,6 @@ describe('@openprim/seo/sitemap', () => {
     expect(alternatesPerUrl[0]).toContain(
       '    <xhtml:link rel="alternate" hreflang="x-default" href="https://example.com/deals"/>',
     )
-  })
-
-  it('buildUrlEntry omits lastmod and hrefLangs when absent', () => {
-    const entry = buildUrlEntry('https://example.com/page')
-    expect(entry).toEqual({ loc: 'https://example.com/page' })
-    expect('lastmod' in entry).toBe(false)
-    expect('hrefLangs' in entry).toBe(false)
   })
 
   it('renderers emit a well-formed empty document for an empty array', () => {
@@ -70,11 +64,12 @@ describe('@openprim/seo/sitemap', () => {
 describe('@openprim/seo/sitemap image entries', () => {
   it('renders image:image entries with image:loc and declares the image namespace', () => {
     const xml = renderUrlSet([
-      buildUrlEntry('https://example.com/listings/1', {
+      {
+        loc: 'https://example.com/listings/1',
         lastmod: '2026-12-01',
         images: [{ loc: 'https://cdn.example.com/1/a.jpg' }, { loc: 'https://cdn.example.com/1/b.jpg?w=1&h=2' }],
-      }),
-      buildUrlEntry('https://example.com/about'),
+      },
+      { loc: 'https://example.com/about' },
     ])
     expect(xml).toContain('xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"')
     expect(xml).toContain(
@@ -96,18 +91,17 @@ describe('@openprim/seo/sitemap image entries', () => {
 
   it('writes images after the hreflang alternates of the same URL', () => {
     const xml = renderUrlSet([
-      buildUrlEntry('https://example.com/he/p', {
+      {
+        loc: 'https://example.com/he/p',
         hrefLangs: [{ hreflang: 'en', href: 'https://example.com/en/p' }],
         images: [{ loc: 'https://cdn.example.com/p.jpg' }],
-      }),
+      },
     ])
     expect(xml.indexOf('<xhtml:link')).toBeLessThan(xml.indexOf('<image:image>'))
   })
 
   it('omits images and the image namespace when no entry has images', () => {
-    const entry = buildUrlEntry('https://example.com/page', { images: [] })
-    expect(entry).toEqual({ loc: 'https://example.com/page' })
-    expect(renderUrlSet([entry])).not.toContain('sitemap-image')
+    expect(renderUrlSet([{ loc: 'https://example.com/page', images: [], hrefLangs: [] }])).not.toContain('sitemap-image')
   })
 
   it('rejects more than 1000 images on one URL', () => {
@@ -117,9 +111,10 @@ describe('@openprim/seo/sitemap image entries', () => {
 
   it('refuses image locations that would make the sitemap invalid XML', () => {
     for (const character of ['\u0000', '\uD800']) {
-      const entry = buildUrlEntry('https://example.com/p', {
+      const entry = {
+        loc: 'https://example.com/p',
         images: [{ loc: 'https://cdn.example.com/' + character + '.jpg' }],
-      })
+      }
       expect(() => renderUrlSet([entry])).toThrow(RangeError)
     }
   })
