@@ -8,7 +8,7 @@ import { build } from 'esbuild'
 // before a request that can never be sent, such as one with a broken key, was an error of its own that nobody tries again.
 const SLACK = 24
 const PROVIDERS = {
-  resend: { adapter: 'makeResendAdapter', key: 'RESEND_API_KEY', bytes: 3398, retryKey: '\n    idempotencyKey: `receipt-${order}`,' },
+  resend: { adapter: 'makeResendAdapter', key: 'RESEND_API_KEY', bytes: 3278, retryKey: '\n    idempotencyKey: `receipt-${order}`,' },
   sendgrid: { adapter: 'makeSendGridAdapter', key: 'SENDGRID_API_KEY', bytes: 1857, retryKey: '' },
 }
 const attachments = (name, others) => ({ imports: `import { ${name} } from '@openprim/mail/attachments'`, config: `, attachments: ${name}`, others })
