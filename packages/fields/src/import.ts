@@ -112,7 +112,6 @@ export interface FieldsImportPlan {
   readonly policy: FieldsImportConflictPolicy
 }
 export interface FieldsImportStaging { readonly hostSessionId: string; readonly visibility: 'hiddenUntilPublish' }
-export interface FieldsImportD1RollbackEstimate { readonly preflightQueries: number; readonly contributionItems: number; readonly coordinateHash: string }
 /** Read-and-prepare capability for native D1 import planning. It cannot submit a batch. */
 export interface FieldsImportD1PreparationDb extends FieldsReader { prepare<Row=unknown>(query:SQLWrapper):D1BatchItem<Row> }
 export type FieldsImportSection = 'definitions' | 'optionsPages' | 'blocks' | 'entities' | 'revisions' | 'options' | 'blockDocuments'
@@ -361,7 +360,7 @@ function normalizeScope(scope:FieldsImportScope):FieldsImportScope{
   return Object.freeze({tenantKey,entityTypes:Object.freeze(normalized)})
 }
 function assertD1Scope(scope:FieldsImportScope):FieldsImportScope{const normalized=normalizeScope(scope);if(normalized.entityTypes.length>MAX_IMPORT_SCOPE_ENTITY_TYPES)fail('limit',`native D1 import scope requires ${normalized.entityTypes.length} entity types; maximum is ${MAX_IMPORT_SCOPE_ENTITY_TYPES}`,'scope.entityTypes');return normalized}
-async function assertScopeAuthorized(context:FieldsContext,scope:FieldsImportScope):Promise<string>{
+export async function assertScopeAuthorized(context:FieldsContext,scope:FieldsImportScope):Promise<string>{
   await assertFieldsAuthorized(context,'manageDefinitions',{entityType:'fields-import-scope',entityId:scope.tenantKey})
   const migration=await assertDefinitionMigration(context,scope.entityTypes)
   for(const entityType of scope.entityTypes)await assertFieldsAuthorized(context,'write',{entityType,entityId:'*'})
@@ -668,7 +667,7 @@ function planMaterial(plan:FieldsImportPlan):Omit<FieldsImportPlan,'planId'>{con
 async function assertPlanIdentity(plan:FieldsImportPlan):Promise<void>{if(await fieldsRequestHash(planMaterial(plan))!==plan.planId)fail('integrity','import plan identity is invalid');if(await fieldsRequestHash(plan.manifest)===plan.manifestHash){/* transformed manifests can equal source when no mappings */}}
 function parsePersistedPayload(value:unknown):PersistedImportPayload{const raw=typeof value==='string'?(()=>{try{return JSON.parse(value) as unknown}catch{fail('integrity','import journal payload is invalid JSON')}})():value,row=plain(raw,'journal.payload');if(!row.plan||typeof row.plan!=='object')fail('integrity','import journal plan is missing');return Object.freeze({plan:row.plan as FieldsImportPlan,...(typeof row.publishedValueCorpusVersion==='string'?{publishedValueCorpusVersion:row.publishedValueCorpusVersion}:{})})}
 function journalFromRow(row:ImportJournalRow,payload:PersistedImportPayload):FieldsImportJournal{return Object.freeze({importId:String(row.importId),version:String(row.version),planId:payload.plan.planId,manifestHash:String(row.manifestHash),codeRegistryVersion:payload.plan.codeRegistryVersion,codeRegistryHash:payload.plan.codeRegistryHash,staging:Object.freeze({hostSessionId:String(row.hostSessionId),visibility:'hiddenUntilPublish' as const}),scope:payload.plan.scope,authorizationPolicyVersion:payload.plan.authorizationPolicyVersion,state:row.state,nextSection:row.nextSection as FieldsImportSection|null,nextOffset:Number(row.nextOffset??0)})}
-async function readJournal(db:FieldsReader,importId:string):Promise<{row:ImportJournalRow;payload:PersistedImportPayload;journal:FieldsImportJournal}|null>{const rows=await execRows<ImportJournalRow>(db,sql`SELECT import_id AS "importId",host_session_id AS "hostSessionId",manifest_hash AS "manifestHash",plan_hash AS "planHash",state,version,next_section AS "nextSection",next_offset AS "nextOffset",high_water_mark AS "highWaterMark",payload FROM fields_import_journal WHERE import_id=${importId} LIMIT 1`),row=rows[0];if(!row)return null;const payload=parsePersistedPayload(row.payload);return {row,payload,journal:journalFromRow(row,payload)}}
+export async function readJournal(db:FieldsReader,importId:string):Promise<{row:ImportJournalRow;payload:PersistedImportPayload;journal:FieldsImportJournal}|null>{const rows=await execRows<ImportJournalRow>(db,sql`SELECT import_id AS "importId",host_session_id AS "hostSessionId",manifest_hash AS "manifestHash",plan_hash AS "planHash",state,version,next_section AS "nextSection",next_offset AS "nextOffset",high_water_mark AS "highWaterMark",payload FROM fields_import_journal WHERE import_id=${importId} LIMIT 1`),row=rows[0];if(!row)return null;const payload=parsePersistedPayload(row.payload);return {row,payload,journal:journalFromRow(row,payload)}}
 function commandVersion(value:string|null,field:string):number|null{if(value===null)return null;const n=Number(value);if(!Number.isSafeInteger(n)||n<0)fail('validation',`${field} must be a nonnegative integer string`);return n}
 export async function planFieldsImportD1(db:FieldsReader,scopeInput:FieldsImportScope,parsed:ParsedFieldsImport,policy:FieldsImportConflictPolicy,remappers:FieldsImportRemappers,registry:FieldTypeRegistry,codeRegistry:CodeFieldsRegistrySnapshot,context:FieldsContext):Promise<FieldsImportPlan>{assertD1Scope(scopeInput);return planFieldsImport(db,scopeInput,parsed,policy,remappers,registry,codeRegistry,context)}
 
@@ -689,7 +688,7 @@ function sectionItems(plan:FieldsImportPlan,section:FieldsImportSection):readonl
 }
 function codeCollision(plan:FieldsImportPlan,kind:'group'|'options'|'block',key:string):boolean{return plan.mappings[mappingKey(kind==='group'?'code-group':kind==='options'?'code-options':'code-block',key)]==='1'}
 async function emitImportEvent(tx:FieldsTransaction,onChange:OnFieldsImportChange|undefined,event:FieldsImportEvent):Promise<void>{for(const query of onChange?.(event)??[])await tx.execute(query)}
-function importEvent(kind:FieldsImportEvent['kind'],operationId:string,journal:FieldsImportJournal,plan:FieldsImportPlan,principalId:string):FieldsImportEvent{return Object.freeze({kind,operationId,importId:journal.importId,userId:principalId,planId:plan.planId,manifestHash:plan.manifestHash,state:journal.state,version:journal.version,nextSection:journal.nextSection,nextOffset:journal.nextOffset,counts:plan.counts})}
+export function importEvent(kind:FieldsImportEvent['kind'],operationId:string,journal:FieldsImportJournal,plan:FieldsImportPlan,principalId:string):FieldsImportEvent{return Object.freeze({kind,operationId,importId:journal.importId,userId:principalId,planId:plan.planId,manifestHash:plan.manifestHash,state:journal.state,version:journal.version,nextSection:journal.nextSection,nextOffset:journal.nextOffset,counts:plan.counts})}
 function journalStorage(journal:FieldsImportJournal):FieldStorageValue{return jsonStorage(journal,'journal')}
 function receiptJournal(receiptResult:FieldStorageValue):FieldsImportJournal{const row=plain(receiptResult,'receipt.result');return Object.freeze({importId:boundedString(row.importId,'receipt.importId',128),version:boundedString(row.version,'receipt.version',64),planId:boundedString(row.planId,'receipt.planId',128),manifestHash:boundedString(row.manifestHash,'receipt.manifestHash',128),codeRegistryVersion:boundedString(row.codeRegistryVersion,'receipt.codeRegistryVersion',256),codeRegistryHash:boundedString(row.codeRegistryHash,'receipt.codeRegistryHash',128),staging:Object.freeze({hostSessionId:boundedString(plain(row.staging,'receipt.staging').hostSessionId,'receipt.staging.hostSessionId',512),visibility:'hiddenUntilPublish'}),scope:normalizeScope(row.scope as FieldsImportScope),authorizationPolicyVersion:boundedString(row.authorizationPolicyVersion,'receipt.authorizationPolicyVersion',256),state:boundedString(row.state,'receipt.state',32) as FieldsImportJournal['state'],nextSection:row.nextSection===null?null:boundedString(row.nextSection,'receipt.nextSection',32) as FieldsImportSection,nextOffset:Number(row.nextOffset)})}
 function retainedPayloadBytes(value:unknown,field='import journal payload'):string{
@@ -1031,61 +1030,6 @@ async function readVerifiedStagingPrefix(db:FieldsReader,journal:FieldsImportJou
 type D1StagingIdentity = FieldStorageValue
 function d1StagingPrefixPredicate(journal:FieldsImportJournal,identities:readonly D1StagingIdentity[]):SQLWrapper{
   return d1ExactJsonSet(identities,sql`SELECT json_object('canonicalHash',canonical_hash,'ordinal',ordinal,'payload',json(payload),'section',section) FROM fields_import_staging WHERE host_session_id=${journal.staging.hostSessionId}`,'staging.prefix')
-}
-function retainedStagingBytesPredicate(journal:FieldsImportJournal,rows:readonly StagingRow[]):SQLWrapper{
-  const identities=Object.freeze(rows.map((row)=>Object.freeze({section:String(row.section),ordinal:Number(row.ordinal),canonicalHash:String(row.canonicalHash),payload:retainedPayloadBytes(row.payload)})))
-  return d1ExactJsonSet(identities,sql`SELECT json_object('canonicalHash',canonical_hash,'ordinal',ordinal,'payload',payload,'section',section) FROM fields_import_staging WHERE host_session_id=${journal.staging.hostSessionId}`)
-}
-
-/**
- * D1 staged-import guard. The host composes this read-only participant into its
- * one atomic batch when fields has no remaining resume transition.
- */
-export async function prepareStagedFieldsImportGuardD1(
-  db:FieldsImportD1PreparationDb,
-  importId:string,
-  command:FieldsImportCommand,
-  registry:FieldTypeRegistry,
-  codeRegistry:CodeFieldsRegistrySnapshot,
-  context:FieldsContext,
-):Promise<D1PreparedContribution<FieldsImportJournal>>{
-  boundedString(importId,'importId',128)
-  const scopeInput=assertD1Scope(validateCommand(command,false))
-  requireAuthorizedFieldsContext(context)
-  const scopePolicy=await assertScopeAuthorized(context,scopeInput)
-
-  const current=await readJournal(db,importId)
-  if(!current)fail('access-denied','import session is unavailable')
-  const plan=current.payload.plan
-  await assertPlanIdentity(plan)
-  if(!sameScope(scopeInput,plan.scope)||command.expectedPlanId!==plan.planId||command.expectedManifestHash!==plan.manifestHash)fail('operation-conflict','staged guard command identity differs from import plan')
-  if(scopePolicy!==plan.authorizationPolicyVersion)fail('access-denied','import session is unavailable')
-  const policy=await authorizePlan(context,plan)
-  if(policy!==plan.authorizationPolicyVersion)fail('access-denied','import session is unavailable')
-  await assertRuntimeBindings(db,plan,registry,codeRegistry,false)
-
-  const expectedVersion=commandVersion(command.expectedJournalVersion,'command.expectedJournalVersion')
-  if(expectedVersion===null||command.expectedSection!==null||command.expectedOffset!==0)fail('stale-journal','staged guard requires the terminal journal coordinate')
-  if(current.journal.version!==command.expectedJournalVersion||current.journal.state!=='staged'||current.journal.nextSection!==null||current.journal.nextOffset!==0)fail('stale-journal','import is not at the expected staged coordinate')
-  if(String(current.row.planHash)!==plan.planId||String(current.row.manifestHash)!==plan.manifestHash||String(current.row.hostSessionId)!==current.journal.staging.hostSessionId)fail('integrity','import journal identity differs from retained plan')
-
-  const stagingRows=await execRows<StagingRow>(db,sql`SELECT section,ordinal,canonical_hash AS "canonicalHash",payload FROM fields_import_staging WHERE host_session_id=${current.journal.staging.hostSessionId} ORDER BY section,ordinal`)
-  await readVerifiedStagingPrefix(db,current.journal,plan,stagingRows)
-  const payloadBytes=retainedPayloadBytes(current.row.payload),stagingPredicate=retainedStagingBytesPredicate(current.journal,stagingRows)
-  const guard=db.prepare(sql`SELECT CASE WHEN EXISTS (
-    SELECT 1 FROM fields_import_journal
-    WHERE import_id=${importId}
-      AND host_session_id=${current.journal.staging.hostSessionId}
-      AND state='staged'
-      AND version=${expectedVersion}
-      AND plan_hash=${plan.planId}
-      AND manifest_hash=${plan.manifestHash}
-      AND next_section IS NULL
-      AND next_offset=0
-      AND payload=${payloadBytes}
-      AND ${stagingPredicate}
-  ) THEN 1 ELSE json_extract('not-json','$') END AS ok`)
-  return Object.freeze({items:d1Items(guard),result:current.journal})
 }
 
 function stageInsertChunks(rows: readonly { ordinal: number; payload: FieldStorageValue; canonicalHash: string }[]): readonly { json: string; count: number }[] {
@@ -1724,40 +1668,6 @@ export async function prepareRollbackFieldsImportD1(
   return Object.freeze({items:d1Items(pending,pendingGuard,journal,journalGuard,cleanup,cleanupGuard,complete,completeGuard),result})
 }
 
-/**
- * Computes package-owned rollback admission metadata without submitting a batch.
- * The extra retained-journal read binds the caller's predicted post-forward
- * coordinate; the remaining reads and items are produced by the rollback builder.
- */
-export async function estimateRollbackFieldsImportD1(
-  db:FieldsImportD1PreparationDb,
-  importId:string,
-  predictedJournal:FieldsImportJournal,
-  command:FieldsImportCommand,
-  registry:FieldTypeRegistry,
-  codeRegistry:CodeFieldsRegistrySnapshot,
-  context:FieldsContext,
-):Promise<FieldsImportD1RollbackEstimate>{
-  boundedString(importId,'importId',128)
-  assertD1Scope(predictedJournal.scope)
-  const commandScope=assertD1Scope(validateCommand(command,false))
-  if(importId!==predictedJournal.importId||!sameScope(commandScope,predictedJournal.scope)||command.expectedPlanId!==predictedJournal.planId||command.expectedManifestHash!==predictedJournal.manifestHash||command.expectedJournalVersion!==predictedJournal.version||command.expectedSection!==predictedJournal.nextSection||command.expectedOffset!==predictedJournal.nextOffset)fail('operation-conflict','rollback estimate coordinate differs from predicted journal')
-  const retained=await readJournal(db,importId)
-  if(retained){
-    const current=retained.journal
-    const exact=current.importId===predictedJournal.importId&&current.version===predictedJournal.version&&current.planId===predictedJournal.planId&&current.manifestHash===predictedJournal.manifestHash&&current.codeRegistryVersion===predictedJournal.codeRegistryVersion&&current.codeRegistryHash===predictedJournal.codeRegistryHash&&current.staging.hostSessionId===predictedJournal.staging.hostSessionId&&current.staging.visibility===predictedJournal.staging.visibility&&sameScope(current.scope,predictedJournal.scope)&&current.authorizationPolicyVersion===predictedJournal.authorizationPolicyVersion&&current.state===predictedJournal.state&&current.nextSection===predictedJournal.nextSection&&current.nextOffset===predictedJournal.nextOffset
-    const predecessor=current.importId===predictedJournal.importId&&current.planId===predictedJournal.planId&&current.manifestHash===predictedJournal.manifestHash&&current.codeRegistryVersion===predictedJournal.codeRegistryVersion&&current.codeRegistryHash===predictedJournal.codeRegistryHash&&current.staging.hostSessionId===predictedJournal.staging.hostSessionId&&current.staging.visibility===predictedJournal.staging.visibility&&sameScope(current.scope,predictedJournal.scope)&&current.authorizationPolicyVersion===predictedJournal.authorizationPolicyVersion&&Number(predictedJournal.version)===Number(current.version)+1
-    if(!exact&&!predecessor)fail('operation-conflict','predicted rollback coordinate differs from retained import lineage')
-    if(exact){
-      const contribution=await prepareRollbackFieldsImportD1(db,importId,command,registry,codeRegistry,context)
-      const coordinateHash=await fieldsRequestHash({importId,hostSessionId:predictedJournal.staging.hostSessionId,planId:predictedJournal.planId,manifestHash:predictedJournal.manifestHash,version:predictedJournal.version,state:predictedJournal.state,nextSection:predictedJournal.nextSection,nextOffset:predictedJournal.nextOffset,scope:predictedJournal.scope,registryVersion:registry.version,codeRegistryVersion:codeRegistry.version,codeRegistryHash:codeRegistry.canonicalHash,authorizationPolicyVersion:predictedJournal.authorizationPolicyVersion})
-      return Object.freeze({preflightQueries:5,contributionItems:contribution.items.length,coordinateHash})
-    }
-  }else if(predictedJournal.version!=='0')fail('operation-conflict','predicted rollback coordinate has no import lineage')
-  const coordinateHash=await fieldsRequestHash({importId,hostSessionId:predictedJournal.staging.hostSessionId,planId:predictedJournal.planId,manifestHash:predictedJournal.manifestHash,version:predictedJournal.version,state:predictedJournal.state,nextSection:predictedJournal.nextSection,nextOffset:predictedJournal.nextOffset,scope:predictedJournal.scope,registryVersion:registry.version,codeRegistryVersion:codeRegistry.version,codeRegistryHash:codeRegistry.canonicalHash,authorizationPolicyVersion:predictedJournal.authorizationPolicyVersion})
-  return Object.freeze({preflightQueries:5,contributionItems:8,coordinateHash})
-}
-
 export async function rollbackFieldsImport(
   tx:FieldsTransaction,
   importId:string,
@@ -1978,26 +1888,6 @@ async function prepareReversedStagedItems(db:FieldsImportD1PreparationDb,journal
     fail('integrity',`unknown staged item kind ${item.kind}`)
   }
   return Object.freeze(items)
-}
-
-/** D1 published-reverse plan. The host appends effects and commits the combined batch. */
-export async function planPublishedFieldsImportReverseD1(db:FieldsReader,importId:string,scopeInput:FieldsImportScope,registry:FieldTypeRegistry,codeRegistry:CodeFieldsRegistrySnapshot,context:FieldsContext):Promise<FieldsPublishedReversePlan>{assertD1Scope(scopeInput);return planPublishedFieldsImportReverse(db,importId,scopeInput,registry,codeRegistry,context)}
-
-export async function prepareReversePublishedFieldsImportD1(db:FieldsImportD1PreparationDb,reversePlan:FieldsPublishedReversePlan,command:FieldsPublishedReverseCommand,registry:FieldTypeRegistry,codeRegistry:CodeFieldsRegistrySnapshot,context:FieldsContext):Promise<D1PreparedContribution<FieldsImportJournal>>{
-  const reverseScope=assertD1Scope(reversePlan.scope)
-  const scope=assertD1Scope(validateCommand(command,false))
-  boundedString(reversePlan.importId,'reversePlan.importId',128)
-  if(command.expectedReversePlanId!==reversePlan.reversePlanId||command.expectedPublishedValueCorpusVersion!==reversePlan.publishedValueCorpusVersion)fail('operation-conflict','reverse command identity differs from reverse plan')
-  const reverseIdentity={importId:reversePlan.importId,originalPlanId:reversePlan.originalPlanId,manifestHash:reversePlan.manifestHash,publishedValueCorpusVersion:reversePlan.publishedValueCorpusVersion,beforeImageHash:reversePlan.beforeImageHash,counts:reversePlan.counts,scope:reversePlan.scope,requiredAuthority:reversePlan.requiredAuthority,authorizationPolicyVersion:reversePlan.authorizationPolicyVersion,registryVersion:registry.version,codeRegistryVersion:codeRegistry.version,codeRegistryHash:codeRegistry.canonicalHash}
-  if(await fieldsRequestHash(reverseIdentity)!==reversePlan.reversePlanId)fail('integrity','reverse plan identity is invalid')
-  const authorized=requireAuthorizedFieldsContext(context),scopePolicy=await assertScopeAuthorized(context,scope),requestHash=await fieldsRequestHash({kind:'reverse-published',reversePlanId:reversePlan.reversePlanId,command,registryVersion:registry.version,codeRegistryVersion:codeRegistry.version,codeRegistryHash:codeRegistry.canonicalHash}),principal=principalScope(authorized),receipt=await readFieldsReceipt(db,command.operationId)
-  if(receipt){if(receipt.kind!=='fields:import-reverse'||receipt.principalScope!==principal||receipt.requestHash!==requestHash)fail('operation-conflict','operation id was already used with different input or scope');const result=receiptJournal(receipt.result);return boundedD1Contribution(d1Items(await d1ImportReplayGuard(db,command.operationId,'fields:import-reverse',principal,requestHash,reversePlan.importId,result)),result)}
-  const current=await readJournal(db,reversePlan.importId);if(!current)fail('access-denied','import session is unavailable');const plan=current.payload.plan
-  await assertPlanIdentity(plan);if(!sameScope(scope,plan.scope)||!sameScope(scope,reverseScope)||command.expectedPlanId!==plan.planId||command.expectedManifestHash!==plan.manifestHash||reversePlan.originalPlanId!==plan.planId||reversePlan.manifestHash!==plan.manifestHash)fail('operation-conflict','reverse command identity differs from import plan');if(scopePolicy!==reversePlan.authorizationPolicyVersion)fail('access-denied','import session is unavailable');if(current.journal.state!=='published'||current.journal.nextSection!==null||current.journal.nextOffset!==0)fail('stale-journal','import is not published');const policy=await authorizePlan(context,plan);if(policy!==reversePlan.authorizationPolicyVersion)fail('access-denied','import session is unavailable');await assertRuntimeBindings(db,plan,registry,codeRegistry,false)
-  const expectedVersion=commandVersion(command.expectedJournalVersion,'command.expectedJournalVersion');if(expectedVersion===null||command.expectedSection!==null||command.expectedOffset!==0||current.journal.version!==command.expectedJournalVersion)fail('stale-journal','import journal coordinate changed');const published=await readValueCorpus(db,scope);if(current.payload.publishedValueCorpusVersion!==reversePlan.publishedValueCorpusVersion||await hashValueCorpus(published)!==reversePlan.publishedValueCorpusVersion)fail('stale-plan','published corpus changed after reverse planning');const staged=await readVerifiedStaging(db,current.journal,plan);if(await stagingBeforeImageHash(staged)!==reversePlan.beforeImageHash)fail('stale-plan','retained before-image ledger changed');await authorizeReversedDefinitions(db,staged,current.journal.staging.hostSessionId,codeRegistry.optionsPages,context);const restored=restoredFieldsCorpusSnapshot(published,staged);assertPortableCloneSourcesRetained(published,restored,registry);if(await hashValueCorpus(restored)!==plan.valueCorpusVersion)fail('integrity','published reverse would not restore the original corpus')
-  const unusedOutside=db.prepare(mustHold(await assertUnusedOutside(db,staged,scope)))
-  const nextVersion=expectedVersion+1,result:FieldsImportJournal=Object.freeze({...current.journal,version:String(nextVersion),state:'reversed',nextSection:null,nextOffset:0}),now=new Date().toISOString(),stagingIdentities=await readVerifiedStagingPrefix(db,current.journal,plan),pending=db.prepare(sql`INSERT INTO fields_operation_receipts (operation_id,kind,principal_scope,request_hash,result,created_at) SELECT ${command.operationId},'fields:import-reverse',${principal},${requestHash},${JSON.stringify({pending:true})},${now} WHERE ${d1ValueCorpusPredicate(published)} AND ${d1StagingPrefixPredicate(current.journal,stagingIdentities)}`),pendingGuard=db.prepare(d1AssertPreviousChanges(1)),reversing=db.prepare(sql`UPDATE fields_import_journal SET version=version+1,state='reversing',updated_at=${now} WHERE import_id=${reversePlan.importId} AND host_session_id=${current.journal.staging.hostSessionId} AND version=${expectedVersion} AND state='published' AND next_section IS NULL AND next_offset=0 AND plan_hash=${plan.planId} AND manifest_hash=${plan.manifestHash} AND high_water_mark=${reversePlan.publishedValueCorpusVersion}`),reversingGuard=db.prepare(d1AssertPreviousChanges(1)),mutations=await prepareReversedStagedItems(db,current.journal,staged),restoredGuard=db.prepare(sql`SELECT CASE WHEN ${d1ValueCorpusPredicate(restored)} THEN 1 ELSE json_extract('not-json','$') END AS ok`),reversed=db.prepare(sql`UPDATE fields_import_journal SET state='reversed',next_section=NULL,next_offset=0,high_water_mark=${plan.valueCorpusVersion},updated_at=${now} WHERE import_id=${reversePlan.importId} AND version=${nextVersion} AND state='reversing'`),reversedGuard=db.prepare(d1AssertPreviousChanges(1)),complete=db.prepare(sql`UPDATE fields_operation_receipts SET result=${JSON.stringify(result)} WHERE operation_id=${command.operationId} AND kind='fields:import-reverse' AND principal_scope=${principal} AND request_hash=${requestHash} AND json(result)=json(${JSON.stringify({pending:true})})`),completeGuard=db.prepare(d1AssertPreviousChanges(1))
-  return boundedD1Contribution(d1Items(unusedOutside,pending,pendingGuard,reversing,reversingGuard,...mutations,restoredGuard,reversed,reversedGuard,complete,completeGuard),result)
 }
 
 export async function reversePublishedFieldsImport(

@@ -56,8 +56,6 @@ export interface ContentImportJournal {
 }
 export interface ContentImportLifecycleEvent {readonly id:string;readonly version:1;readonly kind:'published'|'rolledBack'|'reversed';readonly operationId:string;readonly sessionId:string;readonly planHash:string;readonly manifestHash:string;readonly userId:string;readonly scope:ContentImportScope;readonly authorizationPolicyVersion:string;readonly affectedCounts:Readonly<Record<string,number>>}
 export interface ContentImportD1TerminalContribution extends D1PreparedContribution<ContentImportSession> { readonly affectedCounts?: Readonly<Record<string,number>> }
-/** Exact package-owned cost of preparing and submitting staged rollback at one durable coordinate. */
-export interface ContentImportD1RollbackEstimate { readonly preflightQueries:number;readonly contributionItems:number;readonly coordinateHash:string }
 /** Hears when an import is published, rolled back or reversed. The queries it returns are saved together with it, or not at all. */
 export type OnContentImportChange = (event:ContentImportLifecycleEvent) => readonly SQLWrapper[]
 export interface ContentPublishedReversePlan {readonly reversePlanHash:string;readonly sessionId:string;readonly originalPlanHash:string;readonly manifestHash:string;readonly publishedCorpusVersion:string;readonly beforeImageHash:string;readonly affectedCounts:Readonly<Record<string,number>>;readonly scope:ContentImportScope;readonly requiredAuthority:readonly ContentImportRequiredAuthority[];readonly authorizationPolicyVersion:string}
@@ -127,7 +125,7 @@ function assertTermGraph(terms:readonly TermItem[]):void{const byId=new Map(term
 function assertEntryGraph(entries:readonly EntryItem[]):void{const byId=new Map(entries.map((item)=>[item.id,item]));for(const item of entries){if(item.parentId===null)continue;const parent=byId.get(item.parentId);if(!parent)throw new ContentImportError('validation','entry references missing parent',`entry:${item.id}`);if(parent.type!==item.type)fail('validation','entry parent must share content type',`entry:${item.id}`);const seen=new Set([item.id]);let cursor:EntryItem|undefined=parent;while(cursor){if(seen.has(cursor.id))fail('validation','entry hierarchy contains a cycle',`entry:${item.id}`);seen.add(cursor.id);cursor=cursor.parentId===null?undefined:byId.get(cursor.parentId)}}}
 function assertLimits(limits:ContentImportLimits):void{for(const [name,value] of Object.entries(limits)){if(!Number.isSafeInteger(value)||value<1)fail('validation','must be a positive safe integer',`limits.${name}`)}if(limits.batchSize>1000)fail('validation','batchSize must be <= 1000','limits.batchSize')}
 /** `exportContent` names the terms on each entry. In here an entry has their ids, and the taxonomies are a list of their own. */
-function fromArchive({ exportedAt, terms: listed, entries, types = [], statuses = [], revisions = [], settings: _settings, ...rest }: Record<string, unknown>, limits: ContentImportLimits): Record<string, unknown> {
+function fromArchive({ exportedAt, terms: listed, entries, types = [], statuses = [], revisions = [], settings: _settings, fields: _fields, ...rest }: Record<string, unknown>, limits: ContentImportLimits): Record<string, unknown> {
   const terms = new Map<string, unknown>()
   const add = (raw: unknown, field: string) => {
     const term = plain(raw, field), id = uuid(term.id, `${field}.id`)
@@ -215,6 +213,11 @@ async function readPublishEvidence(db: ContentImportD1PreparationDb, sessionId: 
     receiptEvidence: row?.receiptOperationId == null ? undefined : parseReceiptEvidence(row.receiptPayload),
   }
 }
+/** The import with this id, as it is stored. */
+export async function readContentImport(tx: ContentImportReadDb, id: string): Promise<ContentImportSession | undefined> {
+  const row = await readJournalRow(tx, id)
+  return row && sessionFromRow(row)
+}
 async function readReceipt(tx:ContentImportReadDb,operationId:string):Promise<Receipt|undefined>{return (await readReceiptEvidence(tx,operationId))?.receipt}
 function prepareExactReplayGuard(db:ContentImportD1PreparationDb,operationId:string,kind:'start'|ContentImportCommandKind,evidence:ReceiptEvidence,row:JournalRow,session:ContentImportSession):D1BatchItem{const journalPayloadBytes=typeof row.payload==='string'?row.payload:JSON.stringify(row.payload),section=session.nextSection===null?sql`journal.next_section IS NULL`:sql`journal.next_section=${session.nextSection}`;return db.prepare(sql`SELECT CASE WHEN EXISTS (SELECT 1 FROM content_lifecycle_journal AS receipt JOIN content_import_journal AS journal ON journal.import_id=${session.id} WHERE receipt.operation_id=${operationId} AND receipt.kind=${`content:import:${kind}`} AND receipt.state='committed' AND receipt.payload=${evidence.payloadBytes} AND journal.payload=${journalPayloadBytes} AND journal.host_session_id=${session.staging.hostSessionId} AND journal.plan_hash=${session.planHash} AND journal.manifest_hash=${session.manifestHash} AND journal.state=${session.state} AND journal.version=${Number(session.journalVersion)} AND ${section} AND journal.next_offset=${session.nextOffset} AND journal.high_water_mark IS ${session.publishedCorpusVersion??null}) THEN 1 ELSE json_extract('not-json','$') END AS ok`)}
 async function insertPendingReceipt(tx:ContentTransaction,operationId:string,kind:'start'|ContentImportCommandKind,hash:string,scope:string):Promise<void>{const now=new Date().toISOString(),payload=schemaValue({kind,commandHash:hash,principalScope:scope});await tx.execute(sql`INSERT INTO content_lifecycle_journal (id,operation_id,kind,state,payload,created_at,updated_at) VALUES (${crypto.randomUUID()},${operationId},${`content:import:${kind}`},'pending',${JSON.stringify(payload)},${now},${now})`)}
@@ -264,7 +267,7 @@ function mappedDefinitionRevision(mappings:ContentImportMappings,kind:'type'|'st
 function conservativeAuthority(scope:ContentImportScope):readonly ContentImportRequiredAuthority[]{return Object.freeze(scope.typeKeys.map((typeKey)=>Object.freeze({typeKey,branches:ALL_BRANCHES})))}
 function conflict(code:string,message:string,fieldPath?:string):ContentOperationError{return Object.freeze({code,category:'conflict',message,...(fieldPath?{fieldPath}:{})})}
 function addBranch(branches:Map<string,Set<ContentImportCapabilityBranch>>,typeKey:string,...items:ContentImportCapabilityBranch[]):void{const set=branches.get(typeKey);if(!set)fail('authorization','import scope is unavailable');for(const item of items)set!.add(item)}
-async function assertImportAuthorized(tx:ContentImportReadDb,actor:Actor,authorization:ContentImportAuthorization,action:'plan'|'start'|ContentImportCommandKind,input:ContentImportAuthorizationInput):Promise<string>{try{const result=await authorization.assert(tx,actor,action,input);if(!result||typeof result.policyVersion!=='string'||!result.policyVersion)fail('authorization','import scope is unavailable');return result.policyVersion}catch(error){if(error instanceof ContentImportError)throw error;return fail('authorization','import scope is unavailable')}}
+export async function assertImportAuthorized(tx:ContentImportReadDb,actor:Actor,authorization:ContentImportAuthorization,action:'plan'|'start'|ContentImportCommandKind,input:ContentImportAuthorizationInput):Promise<string>{try{const result=await authorization.assert(tx,actor,action,input);if(!result||typeof result.policyVersion!=='string'||!result.policyVersion)fail('authorization','import scope is unavailable');return result.policyVersion}catch(error){if(error instanceof ContentImportError)throw error;return fail('authorization','import scope is unavailable')}}
 interface DefinitionCurrentRow extends Record<string,unknown>{key:string;origin:'code'|'db'|'import';version:number|string;active:boolean;currentRevision:number|string;canonicalHash:string;definition:unknown}
 interface DefinitionVersionRow extends Record<string,unknown>{kind:'type'|'status';key:string;revision:number|string;canonicalHash:string}
 interface TermConflictRow extends Record<string,unknown>{id:string;taxonomy:string;slug:string;name:string;parentId:string|null;depth:number|string}
@@ -468,6 +471,7 @@ async function derivePlan(tx:ContentImportReadDb,actor:Actor,authorization:Conte
 function authorizationInputFromPlan(plan:ContentImportPlan):ContentImportAuthorizationInput{return Object.freeze({scope:plan.scope,requiredAuthority:plan.requiredAuthority,expectedPolicyVersion:plan.authorizationPolicyVersion})}
 function authorizationInputFromCommand(command:ContentImportCommand):ContentImportAuthorizationInput{return Object.freeze({scope:stableScope(command.scope),requiredAuthority:stableAuthority(command.requiredAuthority),expectedPolicyVersion:command.expectedAuthorizationPolicyVersion})}
 async function canonicalCommandHash(kind:'start'|ContentImportCommandKind,sessionId:string|null,actor:Actor,value:unknown):Promise<string>{return canonicalContentMigrationHash(schemaValue({kind,sessionId,principalScope:principalScope(actor),value}))}
+export const contentFileHash = async (bundle: ContentExportBundle): Promise<string> => (await parsedBundleObject(bundle)).manifestHash
 async function parsedBundleObject(bundle:ContentExportBundle):Promise<ParsedBundle>{const bytes=new TextEncoder().encode(JSON.stringify(bundle));return parseBundle(bytes,bundleLimits(bundle))}
 async function revalidatePlan(tx:ContentTransaction,actor:Actor,authorization:ContentImportAuthorization,bundle:ContentExportBundle,expected:ContentImportPlan):Promise<void>{await assertPlanHash(expected);const current=await planContentImport(tx,actor,authorization,bundle,{scope:expected.scope,conflictPolicy:expected.conflictPolicy});if(current.planHash!==expected.planHash||current.destinationCorpusVersion!==expected.destinationCorpusVersion||current.manifestHash!==expected.manifestHash)fail('stale-plan','destination corpus or plan evidence changed')}
 
@@ -527,47 +531,6 @@ export async function prepareStartContentImportD1(
   const complete=db.prepare(sql`UPDATE content_lifecycle_journal SET state='committed',payload=${committedPayload},updated_at=${now} WHERE operation_id=${operationId} AND kind='content:import:start' AND state='pending' AND payload=${pendingPayload}`)
   const completeGuard=db.prepare(d1AssertPreviousChanges(1))
   return Object.freeze({items:Object.freeze([...corpusGuards.prepare(db),claim,claimGuard,create,createGuard,complete,completeGuard]) as unknown as unknown as readonly [D1BatchItem,...D1BatchItem[]],result:session})
-}
-
-/** Prepare a read-only staged-state guard for one host-owned atomic D1 batch. */
-export async function prepareStagedContentImportGuardD1(
-  db:ContentImportD1PreparationDb,
-  actor:Actor,
-  authorization:ContentImportAuthorization,
-  sessionIdInput:string,
-  command:ContentImportCommand,
-):Promise<D1PreparedContribution<ContentImportSession>>{
-  assertD1Scope(command.scope)
-  const sessionId=uuid(sessionIdInput,'sessionId')
-  boundedString(command.operationId,'operationId',256)
-  boundedString(command.expectedPlanHash,'expectedPlanHash',128)
-  boundedString(command.expectedManifestHash,'expectedManifestHash',128)
-  const expectedVersion=Number(command.expectedJournalVersion)
-  if(!Number.isSafeInteger(expectedVersion)||expectedVersion<0)fail('validation','expectedJournalVersion is invalid','expectedJournalVersion')
-  if(command.expectedSection!==null)fail('stale-journal','staged import must have a terminal section coordinate')
-  if(!Number.isSafeInteger(command.expectedOffset)||command.expectedOffset!==0)fail('stale-journal','staged import must have a terminal offset coordinate')
-  const authInput=authorizationInputFromCommand(command)
-  const policy=await assertImportAuthorized(db,actor,authorization,'resume',authInput)
-  if(policy!==command.expectedAuthorizationPolicyVersion)fail('authorization','import scope is unavailable')
-
-  const row=required(await readJournalRow(db,sessionId),'authorization','import session is unavailable')
-  const payload=rowJson(row.payload),session=sessionFromRow(row),storedSession=payload.session,storedPlan=payload.plan as ContentImportPlan|undefined
-  if(!sameScope(session.scope,authInput.scope)||!sameAuthority(session.requiredAuthority,authInput.requiredAuthority)||session.authorizationPolicyVersion!==policy)fail('authorization','import session is unavailable')
-  if(session.planHash!==command.expectedPlanHash||session.manifestHash!==command.expectedManifestHash)fail('stale-plan','command plan evidence differs from session')
-  if(session.journalVersion!==command.expectedJournalVersion||session.nextSection!==null||session.nextOffset!==0)fail('stale-journal','journal coordinate changed')
-  if(session.state!=='staged')fail('stale-journal','import is not staged')
-  if(session.staging.visibility!=='hiddenUntilPublish'||session.staging.hostSessionId!==String(row.hostSessionId))fail('integrity','staging identity differs from journal')
-  if(!storedPlan||typeof storedPlan!=='object')fail('integrity','import journal has no retained plan evidence')
-  const retainedPlan=storedPlan as ContentImportPlan
-  await assertPlanHash(retainedPlan)
-  if(retainedPlan.planHash!==session.planHash||retainedPlan.manifestHash!==session.manifestHash||!sameScope(retainedPlan.scope,session.scope)||!sameAuthority(retainedPlan.requiredAuthority,session.requiredAuthority)||retainedPlan.authorizationPolicyVersion!==session.authorizationPolicyVersion||retainedPlan.destinationCorpusVersion!==session.destinationCorpusVersion)fail('integrity','retained plan evidence differs from session')
-  if(JSON.stringify(schemaValue(storedSession,'journal.session'))!==JSON.stringify(schemaValue(session,'session')))fail('integrity','retained session evidence differs from journal')
-  const batches=Array.isArray(payload.batches)?payload.batches as {batch:number;beforeImage:ContentSchemaValue}[]:[]
-  if(batches.length!==session.appliedBatches||batches.some((item,index)=>item.batch!==index))fail('integrity','import batch ledger is not contiguous')
-  for(const item of batches)void stagedBatchFromValue(item.beforeImage)
-  const exactPayload=typeof row.payload==='string'?row.payload:JSON.stringify(row.payload)
-  const guard=db.prepare(sql`SELECT CASE WHEN EXISTS (SELECT 1 FROM content_import_journal WHERE import_id=${sessionId} AND host_session_id=${session.staging.hostSessionId} AND plan_hash=${session.planHash} AND manifest_hash=${session.manifestHash} AND state='staged' AND version=${expectedVersion} AND next_section IS NULL AND next_offset=0 AND payload=${exactPayload}) THEN 1 ELSE json_extract('not-json','$') END AS ok`)
-  return Object.freeze({items:Object.freeze([guard]) as readonly [typeof guard],result:session})
 }
 
 function sectionItems(parsed:ParsedBundle,section:ContentImportSection):readonly unknown[]{switch(section){case'type':return parsed.types;case'status':return parsed.statuses;case'taxonomy':return parsed.taxonomies;case'term':return [...parsed.terms].sort((a,b)=>a.depth-b.depth||a.id.localeCompare(b.id));case'entry':return sortEntriesParentFirst(parsed.entries);case'revision':return [...parsed.revisions].sort((a,b)=>a.entryId.localeCompare(b.entryId)||a.seq-b.seq||a.id.localeCompare(b.id))}}
@@ -940,7 +903,7 @@ async function predictPublishedContentImportCorpus(
 }
 function affectedCounts(ledger:readonly {batch:number;staged:StagedBatch}[]):Readonly<Record<string,number>>{const counts:Record<string,number>={};for(const {staged} of ledger)for(const raw of staged.mutations){const mutation=parseMutation(raw);if(mutation.action==='preserve'||mutation.action==='noop')continue;counts[mutation.kind]=(counts[mutation.kind]??0)+1}return Object.freeze(counts)}
 async function beforeImageHash(ledger:readonly {batch:number;staged:StagedBatch}[]):Promise<string>{return canonicalContentMigrationHash(schemaValue(ledger.map((item)=>({batch:item.batch,staged:item.staged}))))}
-function lifecycleEvent(kind:ContentImportLifecycleEvent['kind'],operationId:string,session:ContentImportSession,actor:Actor,counts:Readonly<Record<string,number>>):ContentImportLifecycleEvent{return Object.freeze({id:crypto.randomUUID(),version:1,kind,operationId,sessionId:session.id,planHash:session.planHash,manifestHash:session.manifestHash,userId: actor.userId,scope:session.scope,authorizationPolicyVersion:session.authorizationPolicyVersion,affectedCounts:counts})}
+export function lifecycleEvent(kind:ContentImportLifecycleEvent['kind'],operationId:string,session:ContentImportSession,actor:Actor,counts:Readonly<Record<string,number>>):ContentImportLifecycleEvent{return Object.freeze({id:crypto.randomUUID(),version:1,kind,operationId,sessionId:session.id,planHash:session.planHash,manifestHash:session.manifestHash,userId: actor.userId,scope:session.scope,authorizationPolicyVersion:session.authorizationPolicyVersion,affectedCounts:counts})}
 
 function addChecked(items:D1BatchItem[],db:ContentImportD1PreparationDb,query:SQLWrapper,expected=1):void{items.push(db.prepare(query),db.prepare(d1AssertPreviousChanges(expected)))}
 function assertD1StatementBudget(operation:'start'|'resume'|'publish'|'reversePublished',count:number):void{if(!Number.isSafeInteger(count)||count<1||count>CONTENT_IMPORT_D1_STATEMENT_BUDGET)fail('limit',`${operation} contribution requires ${count} D1 statements; maximum is ${CONTENT_IMPORT_D1_STATEMENT_BUDGET}`,'d1Statements')}
@@ -1061,46 +1024,6 @@ export async function publishContentImport(tx:ContentTransaction,actor:Actor,jou
   const publishedCorpus=await destinationCorpusVersion(tx,session.scope)
   if(publishedCorpus!==predictedPublishedCorpus)fail('integrity','predicted published corpus differs from committed publication')
   const result:ContentImportSession=Object.freeze({...session,state:'published',publishedCorpusVersion:publishedCorpus,nextSection:null,nextOffset:0}),event=lifecycleEvent('published',command.operationId,result,actor,counts);await saveAlong(tx,onChange?.(event));await journal.completeCommand(tx,session.id,'publish',command,commandHash,result);return result
-}
-
-/**
- * Prove the exact read and batch-item cost of rolling back one predicted D1
- * import coordinate. This prepares inert statements only; the host remains the
- * sole owner of batch submission.
- */
-export async function estimateRollbackContentImportD1(
-  db:ContentImportD1PreparationDb,
-  actor:Actor,
-  authorization:ContentImportAuthorization,
-  predictedSession:ContentImportSession,
-  command:ContentImportCommand,
-):Promise<ContentImportD1RollbackEstimate>{
-  assertD1Scope(predictedSession.scope)
-  const predicted=schemaValue(predictedSession,'predictedSession') as unknown as ContentImportSession
-  if(command.expectedPlanHash!==predicted.planHash||command.expectedManifestHash!==predicted.manifestHash||!sameScope(command.scope,predicted.scope)||!sameAuthority(command.requiredAuthority,predicted.requiredAuthority)||command.expectedAuthorizationPolicyVersion!==predicted.authorizationPolicyVersion||command.expectedJournalVersion!==predicted.journalVersion||command.expectedSection!==predicted.nextSection||command.expectedOffset!==predicted.nextOffset)fail('stale-journal','rollback estimate command does not match predicted coordinate')
-  if(predicted.state!=='validated'&&predicted.state!=='applying'&&predicted.state!=='staged')fail('stale-journal','published or terminal imports cannot use staged rollback')
-  const coordinateHash=await canonicalContentMigrationHash(schemaValue(predicted,'predictedSession'))
-  const persisted=await readJournalRow(db,predicted.id)
-  if(persisted){
-    const current=sessionFromRow(persisted)
-    const exact=JSON.stringify(current)===JSON.stringify(predicted)
-    const predecessor=current.id===predicted.id&&current.planHash===predicted.planHash&&current.manifestHash===predicted.manifestHash&&current.staging.hostSessionId===predicted.staging.hostSessionId&&current.authorizationPolicyVersion===predicted.authorizationPolicyVersion&&sameScope(current.scope,predicted.scope)&&sameAuthority(current.requiredAuthority,predicted.requiredAuthority)&&Number(predicted.journalVersion)===Number(current.journalVersion)+1
-    if(!exact&&!predecessor)fail('stale-journal','predicted rollback coordinate differs from persisted import lineage')
-    if(exact){
-      let preflightQueries=1
-      const countingDb:ContentImportD1PreparationDb=Object.freeze({
-        execute:async(query:SQLWrapper)=>{preflightQueries++;return db.execute(query)},
-        prepare:<Row=unknown>(query:SQLWrapper)=>db.prepare<Row>(query),
-      })
-      const contribution=await prepareRollbackContentImportD1(countingDb,actor,authorization,predicted.id,command)
-      return Object.freeze({preflightQueries,contributionItems:contribution.items.length,coordinateHash})
-    }
-  }else if(predicted.journalVersion!=='0')fail('stale-journal','predicted rollback coordinate has no import lineage')
-  // Pre-commit admission: start/resume builders may ask for the cleanup cost of
-  // their predicted next coordinate before that coordinate exists durably. The
-  // rollback shape is package-owned and fixed at eight atomic items; three reads
-  // conservatively cover authorization/receipt/journal validation on cleanup.
-  return Object.freeze({preflightQueries:3,contributionItems:8,coordinateHash})
 }
 
 /** Prepare a staged content-import rollback for one host-owned atomic D1 batch. */

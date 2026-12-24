@@ -98,3 +98,29 @@ export async function together<S extends Schema, T>(db: PortableQuerier<S>, run:
     return { result: await run(joined), items }
   })
 }
+
+const READING = Symbol.for('@openprim/db.reading')
+const READINGS = 6
+
+/**
+ * Reads several things as they were at one moment. On Postgres it is a transaction. D1 has none for reading, so there it reads until two
+ * readings are the same: that is how it was in between. `read` only reads, and what it gives has to be the same when nothing changed.
+ */
+export async function readTogether<S extends Schema, T>(db: PortableQuerier<S>, read: (db: PortableQuerier<S>) => Promise<T>): Promise<T> {
+  if (!isD1Client(db)) return transactional(db as Querier<S>).transaction((tx) => read(tx), { isolationLevel: 'repeatable read' })
+  if (Reflect.get(db, READING)) return read(db)
+  const inside = new Proxy(db, { get: (client, name, self) => (name === READING ? true : Reflect.get(client, name, self)) })
+  let before: string | undefined
+  for (let reading = 0; reading < READINGS; reading++) {
+    const result = await read(inside), now = JSON.stringify(result)
+    if (now === before) return result
+    before = now
+  }
+  throw new ChangedWhileReadingError()
+}
+
+export class ChangedWhileReadingError extends Error {
+  get publicError() { return { code: 'CHANGED_MEANWHILE', status: 409 } }
+  override readonly name = 'ChangedWhileReadingError'
+  constructor() { super('it changed during every reading, so there is no result. Try again') }
+}

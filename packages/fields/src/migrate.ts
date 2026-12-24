@@ -18,3 +18,11 @@ export async function pushSchema<S extends FieldsSchema>(db: PortableQuerier<S>)
 }
 
 export { moveOldFields, type MovedFields, type MoveOldFieldsOptions } from './migrations/move-old-fields.js'
+export {
+  exportFields, previewFieldsImport, startFieldsImport, getFieldsImport, continueFieldsImport, publishFieldsImport, undoFieldsImport,
+  type FieldsExportInput, type FieldsImportInput, type FieldsImportOptions, type FieldsImportJob,
+} from './transfer.js'
+export {
+  FieldsImportError, isFieldsImportError,
+  type FieldsExportManifest, type FieldsImportConflict, type FieldsImportErrorCode, type FieldsImportEvent, type FieldsImportRemappers, type OnFieldsImportChange,
+} from './import.js'
