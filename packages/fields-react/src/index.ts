@@ -1,13 +1,5 @@
 export { httpFields, type EditableValues, type FieldsClient } from './http.js'
 export {
-  AsyncOptionSearch,
-  type AsyncFieldOption,
-  type AsyncFieldOptionPage,
-  type AsyncFieldOptionRequest,
-  type AsyncFieldOptionSource,
-  type AsyncOptionSearchProps,
-} from './async-options.js'
-export {
   CompleteFieldValuesEditor,
   type FieldValidationIssue,
   type ReactFieldDefinition,

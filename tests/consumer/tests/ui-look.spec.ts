@@ -246,3 +246,29 @@ test('a button that asks first', async ({ page }) => {
   await expect(page.getByText('Newsletter deleted')).toBeVisible()
   await expect(button(page, 'Delete')).toBeFocused()
 })
+
+for (const [scheme] of MODES) {
+  test.describe(`a long list in ${scheme} mode`, () => {
+    test.use({ colorScheme: scheme })
+
+    test('finds what somebody types, and takes several', async ({ page }) => {
+      await open(page)
+      const authors = page.getByRole('combobox', { name: 'Authors' })
+      await authors.click()
+      await expect(page.getByRole('option')).toHaveCount(3)
+      await expect(page.getByRole('option', { name: 'Ada Lovelace' })).toHaveAttribute('aria-selected', 'true')
+      for (let press = 0; press < 4; press++) await page.keyboard.press('ArrowDown')
+      await expect(page.getByRole('option')).toHaveCount(5)
+      expect((await new AxeBuilder({ page }).withRules(['color-contrast', 'aria-required-children', 'aria-valid-attr-value']).analyze()).violations).toEqual([])
+      await authors.pressSequentially('grace')
+      await expect(page.getByRole('option')).toHaveCount(1)
+      await page.keyboard.press('Enter')
+      await expect(button(page, 'Remove Grace Hopper')).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('listbox')).toHaveCount(0)
+      await button(page, 'Remove Ada Lovelace').click()
+      await expect(button(page, 'Remove Ada Lovelace')).toHaveCount(0)
+      await expect(authors).toBeFocused()
+    })
+  })
+}

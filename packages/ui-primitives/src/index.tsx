@@ -1,4 +1,5 @@
 export { Button, type ButtonProps } from './Button'
+export { Combobox, type ComboboxOption, type ComboboxProps, type ComboboxRequest, type ComboboxTexts } from './Combobox'
 export { ConfirmButton, type ConfirmButtonProps } from './ConfirmButton'
 export { Form, type FormProps } from './Form'
 export {

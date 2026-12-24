@@ -80,6 +80,26 @@ export function Settings() {
 - Give a control a `name`, and a form sends its value.
 - `Field` puts the same texts around an `Input`, a `Textarea` or a control of your own. In your control, `useFieldControl()` has the ID and the rest.
 
+## Pick from a long list
+
+People type, and a `Combobox` finds. Pass all `options`, or a function that asks your server:
+
+```tsx
+const [authors, setAuthors] = useState<ComboboxOption[]>([])
+
+<Combobox
+  label="Authors"
+  multiple
+  load={({ query, cursor, signal }) => api.get('/authors', { query: { query, cursor }, signal })}
+  value={authors}
+  onValueChange={setAuthors}
+/>
+```
+
+- An option is `{ value, label, description? }`, and your server sends pages of `{ items, nextCursor }`. You get back the whole option, with everything that you put into it.
+- Without `multiple` you get one option, or `null`.
+- It asks once somebody stops typing, and drops late answers. The next page comes with "Show more" or with the arrow key at the end.
+
 ## A form that saves
 
 ```tsx
