@@ -216,8 +216,7 @@ When the provider doesn't answer, or another tab is just paying, `start` throws 
 moment. When the first order was paid meanwhile, you get that one, also if the cart is empty by now.
 
 **A second tab can have loaded the cart just before the first one paid.** So for a minute after a payment, `start` with the same goods in the
-same cart gives you the paid order and takes no money. A buyer who really wants the same goods again waits that minute. They don't have to when
-the `lineId` of each line is a UUID of version 7, which begins with the time: a line from after the payment is a new purchase at once.
+same cart gives you the paid order and takes no money. A buyer who really wants the same goods again waits that minute.
 
 ## Payment webhooks
 
