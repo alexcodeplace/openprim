@@ -1,5 +1,17 @@
 # @openprim/comments
 
+## 0.5.0
+
+### Minor Changes
+
+- 6e65578: `@openprim/comments` no longer installs `@openprim/ai`. If you use `decisionModerator` with an adapter of `@openprim/ai`, install that package yourself: `npm install @openprim/ai`. The adapters fit as before, and an object of your own with the same `evaluate` fits, too.
+
+### Patch Changes
+
+- Updated dependencies [a6134be]
+  - @openprim/util@0.7.0
+  - @openprim/db@0.5.2
+
 ## 0.4.0
 
 ### Minor Changes

@@ -1,5 +1,12 @@
 # @openprim/db
 
+## 0.5.2
+
+### Patch Changes
+
+- Updated dependencies [a6134be]
+  - @openprim/util@0.7.0
+
 ## 0.5.1
 
 ### Patch Changes
