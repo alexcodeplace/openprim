@@ -52,7 +52,8 @@ const wrong = (field: string): never => { throw refusal('INVALID_INPUT', 422, fi
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
 export const text: Reads<string> = (value, field) => typeof value === 'string' ? value : wrong(field)
-export const number: Reads<number> = (value, field) => typeof value === 'number' ? value : wrong(field)
+/** JSON can say `1e999`, which is read as infinity. */
+export const number: Reads<number> = (value, field) => typeof value === 'number' && Number.isFinite(value) ? value : wrong(field)
 export const flag: Reads<boolean> = (value, field) => typeof value === 'boolean' ? value : wrong(field)
 /** JSON has no dates, so they come as text. Years have four digits, as in the databases: one with five is a slip of the finger. */
 export const date: Reads<Date> = (value, field) => {
