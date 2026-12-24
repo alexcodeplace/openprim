@@ -55,6 +55,25 @@ await publish(db, editor, draft.id, {
 
 A call that can come twice, from a queue or a double click, takes an `operationId`: the second one changes nothing and gives the same answer.
 
+## An entry with its fields
+
+When your entries have fields or blocks from [`@openprim/fields`](https://www.npmjs.com/package/@openprim/fields), load and save them in one go. All of it is saved, or nothing.
+
+```ts
+import { loadEntry, restoreEntryVersion, saveEntry } from '@openprim/content/fields'
+
+const post = await loadEntry(db, editor, id) // { entry, fields, blocks, version }, or null
+const saved = await saveEntry(db, editor, id, { title: 'New title', fields: { about: { place: 'Rome' } }, blocks }, { version: post.version, sanitize })
+await restoreEntryVersion(db, editor, id, revisionId, { version: saved.version, sanitize })
+```
+
+- For a new entry, pass `null` as the id. Then there is no `version`.
+- `version` stands for the entry, its fields and its blocks. When somebody else saved any of them since, nothing changes and you get a `ContentLifecycleError` with `code: 'stale-version'`.
+- A field that you leave out keeps its value, and `null` removes it. `blocks` are always all blocks.
+- What it was until now is kept as one version in `listRevisions`, with fields and blocks. `restoreEntryVersion` brings all of it back.
+- It asks for the rights of the entry, and for `fields.edit` when there are fields or blocks.
+- `mayLink`, `media`, `fieldTypes` and `codeBlocks` are the same as in `@openprim/fields`. Run `pushSchema` of both packages.
+
 ## Finding entries
 
 `listEntries` filters by type, status, author, term, date and parent, and `search: 'some words'` finds entries that have all of the words. For a search page with the best match first, run `pushSearch(db)` once and give `createContentSearchProvider()` to [`@openprim/search`](https://www.npmjs.com/package/@openprim/search).
@@ -90,12 +109,27 @@ await applyContentTypeChange(db, actor, { impactToken: impact.token, operationId
 
 | Import | What it has |
 | --- | --- |
-| `@openprim/content` | Everything above, routes, and import and export with a preview |
+| `@openprim/content` | Everything above, routes, and an import that stays hidden until you publish it |
 | `@openprim/content/feed` | RSS and JSON feeds: `feedFrom(db, { types: ['post'] }, 'rss', meta)` |
 | `@openprim/content/taxonomy` | Categories and tags. An entry gets them with `termIds` |
+| `@openprim/content/fields` | An entry with its fields and blocks |
 | `@openprim/content/migrate` | One file with all entries, to back up or to move |
 | `@openprim/content/settings` | A key-value store for site settings |
 | `@openprim/content/privacy` | Cookie consent state and a draft privacy policy |
+
+```ts
+import { exportContent, importContent } from '@openprim/content/migrate'
+
+const file = await exportContent(db, actor, { types: ['post'], revisions: true }) // both are optional
+await importContent(otherDb, actor, JSON.parse(JSON.stringify(file)), { mode: 'merge', sanitize })
+```
+
+The file has the entries, their categories and tags, and the types and statuses that they use. `revisions` adds their versions. `importContent` takes the entries with their categories and tags. `exportContent` needs these rights, and names the types when one is missing:
+
+- `content.export`, always
+- `readProtected` of each type that has entries with a password. The file has their texts, and never a password
+- `manageType` of each type with `canExport: false`
+- the right to change the entries, when you ask for `revisions`
 
 When something is refused, you get a `ContentLifecycleError` with a `code`, and its `publicError` says what to answer: 403, 404, 409 or 400.
 

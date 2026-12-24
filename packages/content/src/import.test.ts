@@ -16,7 +16,6 @@ import { normalizeContentTypeDefinition } from './registry.js'
 import type { ContentSchema } from './schema.js'
 import {
   createDbContentImportJournal,
-  exportContentD1,
   parseContentImport,
   planContentImport,
   startContentImport,
@@ -40,6 +39,7 @@ import {
   type ContentImportPlan,
   type ContentImportSession,
 } from './index.js'
+import { exportContent } from './export.js'
 
 type WithoutDeps<Args extends unknown[]> = Required<Args> extends [...infer Rest, unknown] ? Rest : never
 const deps = { sanitize: (html: string) => html }
@@ -149,18 +149,13 @@ describe('native content import',()=>{
       SELECT value, 'export-' || key, 'book', 'Export fixture', '', 'draft', 'public', 'admin',
         ${fixed}, ${fixed}, 'admin', 1, 1, CASE WHEN key = 100 THEN 'pending' ELSE NULL END
       FROM json_each(${extraIds})`)
-    const selection = { typeKeys: ['book'], includeRevisions: true, limits: { ...limits, maxEntries: 110 } }
-    const exported = await exportContentD1(client, admin, selection)
+    const exporter = { ...admin, capabilities: [...admin.capabilities, 'content.export'] }
+    const exported = await exportContent(client as never, exporter, { types: ['book'], revisions: true })
     expect(exported.entries).toHaveLength(101)
-    expect(exported.entries.some((entry) => (entry as Record<string, unknown>).id === uuidFor(101))).toBe(false)
+    expect(exported.entries.some((entry) => entry.id === uuidFor(101))).toBe(false)
     expect(exported.revisions).toEqual([expect.objectContaining({ id: revisionId, entryId })])
-    await expect(parseContentImport(new TextEncoder().encode(JSON.stringify(exported)), selection.limits)).resolves.toEqual(exported)
-
-    let queries = 0
-    const reader = { execute: (query: SQLWrapper) => { queries++; return client.execute(query) } }
-    await expect(exportContentD1(reader, { userId: 'denied', capabilities: [] }, selection))
-      .rejects.toMatchObject({ name: 'ContentAuthorizationError' })
-    expect(queries).toBe(1)
+    expect((await parseContentImport(new TextEncoder().encode(JSON.stringify(exported)), { ...limits, maxEntries: 110 })).entries).toHaveLength(101)
+    await expect(exportContent(client as never, { userId: 'denied', capabilities: [] }, { types: ['book'] })).rejects.toMatchObject({ name: 'PermissionDeniedError' })
   }, 30_000)
 
   it('canonicalizes valid adapter timestamps but rejects corrupt persisted timestamp evidence',async()=>{

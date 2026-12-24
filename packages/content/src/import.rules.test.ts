@@ -3,7 +3,7 @@ import { Miniflare } from 'miniflare'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createD1Client } from '@openprim/db/sqlite/d1'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
-import { exportContent, exportContentD1 } from './export.js'
+import { exportContent } from './export.js'
 import {
   createDbContentImportJournal,
   planContentImport,
@@ -17,6 +17,7 @@ import {
   resumeContentImport,
   reversePublishedContentImport,
   startContentImport,
+  parseContentImport,
   type ContentExportBundle,
   type ContentImportAuthorization,
   type ContentImportCommand,
@@ -36,6 +37,9 @@ import { pushSchema } from './tables.js'
 const fixed = '2026-08-22T00:00:00.000Z'
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const limits = { maxBytes: 2_000_000, maxDefinitions: 100, maxEntries: 100, maxRevisions: 100, batchSize: 10 }
+const exporter = { ...admin, capabilities: [...admin.capabilities, 'content.export'] }
+const exported = async (db: unknown, type: string) =>
+  parseContentImport(new TextEncoder().encode(JSON.stringify(await exportContent(db as never, exporter, { types: [type], revisions: true }))), limits)
 const allow: ContentImportAuthorization = { assert: async () => ({ policyVersion: 'policy-1' }) }
 const clean: ContentImportDependencies = { sanitize: (html) => html.replace(/<script>.*?<\/script>/g, '') }
 const cleanups: (() => Promise<unknown>)[] = []
@@ -81,7 +85,7 @@ async function postgres(): Promise<Site> {
       const back = await planPublishedContentImportReverse(tx, admin, journal, allow, session.id, permission(plan))
       return reversePublishedContentImport(tx, admin, journal, allow, undefined, back, reverseCommand(plan, session, back))
     }),
-    export: (type) => db.transaction((tx) => exportContent(tx, admin, { typeKeys: [type], includeRevisions: true, limits }, { audit: { recordOverride: async () => {} } })),
+    export: (type) => exported(db, type),
   }
 }
 
@@ -114,7 +118,7 @@ async function d1(): Promise<Site> {
       await between?.()
       return commit(prepared as never)
     },
-    export: (type) => exportContentD1(client as never, admin, { typeKeys: [type], includeRevisions: true, limits }),
+    export: (type) => exported(client, type),
     statements: () => sent,
   }
 }

@@ -1,6 +1,6 @@
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/sqlite/d1'
-import { authorizeContentAction, ContentAuthorizationError } from './authz.js'
+import { authorizeContentAction } from './authz.js'
 import { can, type Actor } from '@openprim/util/actor'
 import {
   ContentHierarchyError,
@@ -25,7 +25,7 @@ import {
   type Sanitize,
   type TermRef,
 } from './model.js'
-import { ContentDefinitionError, resolveContentType, resolveContentTypes, type ResolvedContentType } from './registry.js'
+import { resolveContentType, resolveContentTypes, type ResolvedContentType } from './registry.js'
 import { finishedImport } from './rows.js'
 import { assertActiveContentTransaction, type ContentSchemaValue, type ContentTransaction } from './schema.js'
 import { resolveContentStatus, resolveContentStatuses, type ResolvedContentStatus } from './status.js'
@@ -95,6 +95,8 @@ export interface ContentWriteDependencies {
   capabilities?: ContentCapabilityAdapters
   hooks?: ContentHooks
   outbox?: ContentOutbox
+  /** The id of the version that is kept of the entry as it was. */
+  revisionId?: string
 }
 export interface ContentTransitionRule {
   from: string | '*'
@@ -466,88 +468,12 @@ function revisionSnapshot(entry: ContentEntry): ContentSchemaValue {
     createdAt: entry.createdAt.toISOString(), updatedAt: entry.updatedAt.toISOString(),
   })
 }
-async function snapshotRevision(tx: ContentTransaction, entry: ContentEntry, editor: string): Promise<string> {
-  const id = crypto.randomUUID()
+async function snapshotRevision(tx: ContentTransaction, entry: ContentEntry, editor: string, id: string = crypto.randomUUID()): Promise<string> {
   await tx.execute(sql`INSERT INTO content_revisions
     (id, entry_id, title, body, slug, type, term_ids, snapshot, editor, created_at)
     VALUES (${id}, ${entry.id}, ${entry.title}, ${entry.body}, ${entry.slug}, ${entry.type},
       ${JSON.stringify(entry.terms.map((term) => term.id))}, ${JSON.stringify(revisionSnapshot(entry))}, ${editor}, ${new Date().toISOString()})`)
   return id
-}
-
-export interface ContentD1RevisionContributionResult {
-  readonly revisionId: string
-  readonly entryId: string
-  readonly expectedUpdatedAt: string
-}
-
-export interface ContentD1RevisionInput {
-  /** Caller-held authorized snapshot from the preceding content read. */
-  readonly entry: ContentEntry
-  readonly type: ResolvedContentType
-  readonly status: ResolvedContentStatus
-}
-
-/**
- * Prepare a parent content revision for one host-owned D1 batch. This function
- * performs authorization against caller-held evidence before preflight reads;
- * no mutation is executed here.
- */
-export async function prepareContentRevisionD1(
-  db: Pick<D1Client, 'execute' | 'prepare'>,
-  input: ContentD1RevisionInput,
-  actor: Actor,
-): Promise<D1PreparedContribution<ContentD1RevisionContributionResult>> {
-  const expected = input.entry
-  const entryId = nonEmptyString(expected.id, 'entry.id', 256)
-  const expectedUpdatedAt = exactDate(expected.updatedAt, 'entry.updatedAt')
-  if (input.type.key !== expected.type || input.type.revision !== expected.typeDefinitionRevision
-    || input.status.key !== expected.status || input.status.revision !== expected.statusDefinitionRevision) {
-    throw new ContentLifecycleError('integrity', 'caller-held entry definition pins are inconsistent')
-  }
-  authorizeContentAction({ actor, type: input.type, status: input.status, operation: 'edit', entry: expected })
-  if (!input.type.supports.includes('revisions')) throw new ContentLifecycleError('capability-unavailable', 'revisions are disabled for this content type')
-
-  const before = await requireEntry(db, entryId)
-  const { type, status } = await resolveExactTypeStatus(db, before)
-  if (JSON.stringify(revisionSnapshot(before)) !== JSON.stringify(revisionSnapshot(expected))
-    || type.revision !== input.type.revision || type.canonicalHash !== input.type.canonicalHash
-    || status.revision !== input.status.revision || status.canonicalHash !== input.status.canonicalHash) {
-    throw new ContentLifecycleError('stale-version', 'content changed after caller read it')
-  }
-
-  const revisionId = crypto.randomUUID()
-  const createdAt = new Date().toISOString()
-  const expectedIso = expectedUpdatedAt.toISOString()
-  const expectedTermIds = Object.freeze([...expected.terms.map((term) => term.id)].sort())
-  const termSetGuard = expectedTermIds.length === 0
-    ? sql`NOT EXISTS (SELECT 1 FROM content_entry_terms WHERE entry_id=${entryId})`
-    : sql`NOT EXISTS (
-        SELECT term_id FROM content_entry_terms WHERE entry_id=${entryId}
-        EXCEPT SELECT column1 FROM (VALUES ${sql.join(expectedTermIds.map((termId) => sql`(${termId})`), sql`,`)})
-      ) AND NOT EXISTS (
-        SELECT column1 FROM (VALUES ${sql.join(expectedTermIds.map((termId) => sql`(${termId})`), sql`,`)})
-        EXCEPT SELECT term_id FROM content_entry_terms WHERE entry_id=${entryId}
-      )`
-  const guard = db.prepare(sql`SELECT CASE WHEN
-    EXISTS (SELECT 1 FROM content_entries WHERE id=${entryId} AND updated_at=${expectedIso}
-      AND type=${before.type} AND status=${before.status}
-      AND type_definition_revision=${before.typeDefinitionRevision}
-      AND status_definition_revision=${before.statusDefinitionRevision})
-    AND EXISTS (SELECT 1 FROM content_type_definitions WHERE key=${before.type} AND active=true
-      AND current_revision=${type.revision} AND canonical_hash=${type.canonicalHash})
-    AND EXISTS (SELECT 1 FROM content_status_definitions WHERE key=${before.status} AND active=true
-      AND current_revision=${status.revision} AND canonical_hash=${status.canonicalHash})
-    AND ${termSetGuard}
-    THEN 1 ELSE json_extract('not-json', '$') END AS ok`)
-  const insert = db.prepare(sql`INSERT INTO content_revisions
-    (id, entry_id, title, body, slug, type, term_ids, snapshot, editor, created_at)
-    VALUES (${revisionId}, ${before.id}, ${before.title}, ${before.body}, ${before.slug}, ${before.type},
-      ${JSON.stringify(expectedTermIds)}, ${d1RevisionSnapshot(before)}, ${actor.userId}, ${createdAt})`)
-  return Object.freeze({
-    items: Object.freeze([guard, insert]) as readonly [typeof guard, typeof insert],
-    result: Object.freeze({ revisionId, entryId, expectedUpdatedAt: expectedIso }),
-  })
 }
 
 interface NormalizedWrite {
@@ -906,7 +832,7 @@ export async function updateContentEntry(
   const ctx = mutationContext(operationId, actor, type, before, proposed)
   await runValidateHooks(deps.hooks, ctx)
   await runBeforeCommit(deps.hooks, ctx)
-  if (type.supports.includes('revisions')) await snapshotRevision(tx, before, actor.userId)
+  if (type.supports.includes('revisions')) await snapshotRevision(tx, before, actor.userId, deps.revisionId)
   try {
     const updated = await tx.execute<{ id: string }>(updateContentSql(proposed, before.updatedAt))
     if (updated.length !== 1) throw new ContentLifecycleError('stale-version', 'content changed during update')
@@ -1725,7 +1651,7 @@ async function prepareD1Command(
     await runValidateHooks(deps.hooks, ctx)
     await runBeforeCommit(deps.hooks, ctx)
     if (type.supports.includes('revisions')) {
-      const revisionId = crypto.randomUUID()
+      const revisionId = (step.kind === 'update' ? deps.revisionId : undefined) ?? crypto.randomUUID()
       revisionIds.push(revisionId)
       items.push(db.prepare(sql`INSERT INTO content_revisions
         (id, entry_id, title, body, slug, type, term_ids, snapshot, editor, created_at)

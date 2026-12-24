@@ -21,6 +21,6 @@ In the table, `ref` is `{ type, id }` where it was `{ entityType, entityId }`, a
 | type `FieldsMutationOptions` | `OptionsValuesCommand` |
 | types `BlockDocumentMutationOptions`, `FieldsRevisionMutation` for these calls | `BlockDocumentCommand`, `FieldsRevisionCommand` |
 
-`expectedTransactionIdentity` is gone. `prepareSetBlockDocumentD1`, `prepareCaptureFieldsRevisionD1` and `prepareRestoreFieldsRevisionD1` stay as they were, for a D1 batch that also saves something else with rules of its own.
+`expectedTransactionIdentity` is gone. To save something else in the same go, put the calls in `together` of `@openprim/db/one-write`.
 
 The `expectedVersion` of an options page that somebody opened before the update no longer fits, so they have to load the page again.

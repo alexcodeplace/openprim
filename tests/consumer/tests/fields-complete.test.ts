@@ -1,14 +1,14 @@
 /**
- * Fields next to content on D1, through the package exports: a version of both in one batch, and values from another site.
+ * Fields next to content on D1, through the package exports: both saved in one go, and values from another site.
  */
-import { sql } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
 import { afterEach, expect, it } from 'vitest'
-import { createD1Client, isD1BatchError, type D1BatchItem } from '@openprim/db/sqlite/d1'
-import { createEntry, prepareContentRevisionD1, pushSchema as pushContent, registerContentTypes, resolveContentStatuses, resolveContentType, type Actor, type ContentDb } from '@openprim/content'
+import { createD1Client, type D1BatchItem } from '@openprim/db/sqlite/d1'
+import { createEntry, listRevisions, pushSchema as pushContent, registerContentTypes, type Actor, type ContentDb } from '@openprim/content'
+import { loadEntry, restoreEntryVersion, saveEntry } from '@openprim/content/fields'
 import {
   canonicalFieldGroupHash, canonicalFieldsMigrationHash, createFieldTypeRegistry, defineFieldGroup, generateFieldsHeadlessSchema, getValues, isFieldsImportError,
-  parseFieldsImport, planFieldsImportD1, planPublishedFieldsImportReverseD1, prepareCaptureFieldsRevisionD1, preparePublishFieldsImportD1, prepareResumeFieldsImportD1,
+  parseFieldsImport, planFieldsImportD1, planPublishedFieldsImportReverseD1, preparePublishFieldsImportD1, prepareResumeFieldsImportD1,
   prepareReversePublishedFieldsImportD1, prepareStartFieldsImportD1, pushSchema as pushFields, registerFieldGroups, setValues,
   type FieldGroup, type FieldsDb, type FieldsImportCommand, type FieldsImportJournal, type FieldsImportRemappers, type FieldsSchema,
 } from '@openprim/fields'
@@ -43,20 +43,19 @@ it('describes the groups for an API', async () => {
   expect(schema.groups).toMatchObject([{ key: 'profile' }])
 })
 
-it('saves a version of the entry and of its fields together, or neither', async () => {
-  const { client, db, entry, version } = await site()
-  const type = await resolveContentType(db, 'book'), status = (await resolveContentStatuses(db)).find(({ key }) => key === entry.status)!
-  await expect(prepareContentRevisionD1(client as never, { entry, type, status }, { userId: 'stranger', capabilities: [] })).rejects.toMatchObject({ name: 'ContentAuthorizationError' })
+it('saves the entry together with its fields, or neither, and goes back', async () => {
+  const { db, entry } = await site(), options = { sanitize: (html: string) => html }
+  const { version } = (await loadEntry(db, author, entry.id))!
+  expect(await loadEntry(db, { userId: 'stranger', capabilities: [] }, entry.id)).toBeNull()
 
-  const content = await prepareContentRevisionD1(client as never, { entry, type, status }, author)
-  const fields = await prepareCaptureFieldsRevisionD1(client, { entityType: 'content', entityId: entry.id },
-    { expectedVersion: version, operationId: 'revision-1', parentRevisionId: content.result.revisionId }, context)
-  const both = [...content.items, ...fields.items] as [D1BatchItem, ...D1BatchItem[]]
-  const saved = async () => [await client.execute(sql`SELECT id FROM content_revisions`), await client.execute(sql`SELECT parent_revision_id AS id FROM field_revisions`)]
-  await expect(client.batch([...both, client.prepare(sql`INSERT INTO no_such_table VALUES (1)`)])).rejects.toSatisfy(isD1BatchError)
-  expect(await saved()).toEqual([[], []])
-  await client.batch(both)
-  expect(await saved()).toEqual([[{ id: content.result.revisionId }], [{ id: content.result.revisionId }]])
+  await expect(saveEntry(db, author, entry.id, { title: 'Second', fields: { profile: { headline: 'x'.repeat(81) } } }, { ...options, version })).rejects.toThrow()
+  expect(await loadEntry(db, author, entry.id)).toMatchObject({ entry: { title: 'First' }, version })
+
+  const saved = await saveEntry(db, author, entry.id, { title: 'Second', fields: { profile: { headline: 'After' } } }, { ...options, version })
+  expect(saved).toMatchObject({ entry: { title: 'Second' }, fields: { profile: { headline: 'After' } } })
+  const { items: [before] } = await listRevisions(db, author, entry.id)
+  expect(await restoreEntryVersion(db, author, entry.id, before!.id, { ...options, version: saved.version }))
+    .toMatchObject({ entry: { title: 'First' }, fields: { profile: { headline: 'Before' } } })
 })
 
 it('takes in values from another site, and gives back the old ones', async () => {

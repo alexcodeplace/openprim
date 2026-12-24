@@ -113,6 +113,22 @@ describe('Combobox', () => {
     expect(field()).toHaveAttribute('aria-required', 'true')
   })
 
+  it('goes back to its first choice when the form is reset', () => {
+    render(
+      <form data-testid="form">
+        <Combobox name="author" label="Author" options={PEOPLE} defaultValue={PEOPLE[0]} />
+        <Combobox name="readers" label="Readers" multiple options={PEOPLE} defaultValue={PEOPLE.slice(0, 2)} />
+      </form>,
+    )
+    const form = screen.getByTestId<HTMLFormElement>('form')
+    type('')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Grace Hopper' }))
+    expect([...new FormData(form)]).toEqual([['readers', '1']])
+    fireEvent.reset(form)
+    expect([...new FormData(form)]).toEqual([['author', '1'], ['readers', '1'], ['readers', '2']])
+    expect(field()).toHaveValue('Ada Lovelace')
+  })
+
   it('closes alone with Escape, and not the dialog around it', () => {
     render(<Dialog defaultOpen><DialogContent><DialogTitle>Edit</DialogTitle><Combobox label="Author" options={PEOPLE} /></DialogContent></Dialog>)
     fireEvent.click(field())

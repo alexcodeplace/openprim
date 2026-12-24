@@ -6,7 +6,7 @@ import { admin, bookType, writeDeps } from './lifecycle.test-helpers.js'
 import { preparePermanentContentDeleteD1 } from './hierarchy.js'
 import { defineContentType, resolveContentType } from './registry.js'
 import { defineContentStatus, resolveContentStatus } from './status.js'
-import { prepareApplyPermanentContentDeleteD1, prepareContentCommandD1, prepareContentRevisionD1, prepareRestoreContentRevisionD1, type ContentD1PermanentDeleteDependencies } from './lifecycle.js'
+import { prepareApplyPermanentContentDeleteD1, prepareContentCommandD1, prepareRestoreContentRevisionD1, type ContentD1PermanentDeleteDependencies } from './lifecycle.js'
 import type { ContentEntry } from './model.js'
 import { pushSchema } from './tables.js'
 import type { Actor } from '@openprim/util/actor'
@@ -45,26 +45,6 @@ async function fixture() {
   const actor: Actor = Object.freeze({ userId:'author-1', capabilities:['edit_own'] })
   return { client, entry, type, status, actor }
 }
-
-describe('prepareContentRevisionD1', () => {
-  it('authorizes caller-held evidence before any content lookup', async () => {
-    const { client, entry, type, status } = await fixture()
-    let reads = 0
-    const denied: Actor = Object.freeze({ userId:'author-1', capabilities:[] })
-    await expect(prepareContentRevisionD1({ prepare: client.prepare, execute: async (query) => { reads += 1; return client.execute(query) } }, { entry, type, status }, denied)).rejects.toMatchObject({ name:'ContentAuthorizationError' })
-    expect(reads).toBe(0)
-  })
-
-  it('aborts the host batch when term assignments drift after preparation', async () => {
-    const { client, entry, type, status, actor } = await fixture()
-    const contribution = await prepareContentRevisionD1(client, { entry, type, status }, actor)
-    await client.execute(sql`DELETE FROM content_entry_terms WHERE entry_id=${entry.id} AND term_id='term-1'`)
-    await client.execute(sql`INSERT INTO content_terms (id,taxonomy,slug,name,parent_id,depth) VALUES ('term-2','topic','two','Two',NULL,0)`)
-    await client.execute(sql`INSERT INTO content_entry_terms (entry_id,term_id) VALUES (${entry.id},'term-2')`)
-    await expect(client.batch(contribution.items)).rejects.toSatisfy(isD1BatchError)
-    expect(await client.execute(sql`SELECT id FROM content_revisions`)).toEqual([])
-  })
-})
 
 describe('D1 permanent hierarchy deletion', () => {
   async function hierarchyFixture() {
