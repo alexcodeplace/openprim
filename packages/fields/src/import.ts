@@ -598,7 +598,7 @@ async function emptyWhatIsMissing(
     UNION ALL SELECT entity_type, entity_id, NULL FROM field_block_documents WHERE entity_type IN (${types})`)) {
     const at = `${type}:${id}`, sourceRef = wanted.get(at)
     if (!sourceRef) continue
-    if (groupKey !== null) here.set(at, (here.get(at) ?? new Set()).add(groupKey))
+    if (groupKey !== null) here.set(at, (here.get(at) ?? new Set<string>()).add(groupKey))
     else if (!withBlocks.has(at)) {
       await assertFieldsAuthorized(context, 'write', sourceRef)
       documents.push(Object.freeze({ sourceRef, document: Object.freeze({ version: 1, roots: Object.freeze([]) }), version: '1', definitionVersions: Object.freeze({}) }))
