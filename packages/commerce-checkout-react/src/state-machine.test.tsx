@@ -13,7 +13,7 @@ function Consumer({ label }: { label: string }) {
   return (
     <div>
       <span data-testid={`phase-${label}`}>{phase}</span>
-      <button onClick={() => void submit({ cartId: 'c1', priceMode: 'inclusive', currency: 'usd', buyerCountry: 'US' })}>
+      <button onClick={() => void submit({ cartId: 'c1', currency: 'usd', buyerCountry: 'US' })}>
         go-{label}
       </button>
     </div>
@@ -129,7 +129,7 @@ function CoDriveHarness() {
       <span data-testid="checkout-phase">{checkout.phase}</span>
       <button
         onClick={() =>
-          void checkout.submit({ cartId: 'c1', priceMode: 'inclusive', currency: 'usd', buyerCountry: 'US' })
+          void checkout.submit({ cartId: 'c1', currency: 'usd', buyerCountry: 'US' })
         }
       >
         submit

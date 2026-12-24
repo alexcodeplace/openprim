@@ -31,7 +31,7 @@ function Probe() {
       <span data-testid="phase">{ctx.state.phase}</span>
       <span data-testid="order">{ctx.state.orderId ?? ''}</span>
       <span data-testid="secret">{ctx.state.clientSecret ?? ''}</span>
-      <button onClick={() => void ctx.submit({ cartId: 'c1', priceMode: 'inclusive', currency: 'usd', buyerCountry: 'US' })}>go</button>
+      <button onClick={() => void ctx.submit({ cartId: 'c1', currency: 'usd', buyerCountry: 'US' })}>go</button>
     </div>
   )
 }
@@ -308,7 +308,7 @@ function SecretTracker({ probe }: { probe: { current: boolean } }) {
     <div>
       <span data-testid="phase">{ctx.state.phase}</span>
       <span data-testid="secret">{ctx.state.clientSecret ?? ''}</span>
-      <button onClick={() => void ctx.submit({ cartId: 'c1', priceMode: 'inclusive', currency: 'usd', buyerCountry: 'US' })}>go</button>
+      <button onClick={() => void ctx.submit({ cartId: 'c1', currency: 'usd', buyerCountry: 'US' })}>go</button>
     </div>
   )
 }
@@ -319,7 +319,7 @@ function ResetProbe() {
     <div>
       <span data-testid="phase">{ctx.state.phase}</span>
       <span data-testid="secret">{ctx.state.clientSecret ?? ''}</span>
-      <button onClick={() => void ctx.submit({ cartId: 'c1', priceMode: 'inclusive', currency: 'usd', buyerCountry: 'US' })}>go</button>
+      <button onClick={() => void ctx.submit({ cartId: 'c1', currency: 'usd', buyerCountry: 'US' })}>go</button>
       <button onClick={() => ctx.reset()}>reset</button>
     </div>
   )
@@ -335,7 +335,7 @@ function ConfirmInFlightProbe({ sawCartChanged }: { sawCartChanged: { current: b
     <div>
       <span data-testid="phase">{phase}</span>
       <span data-testid="secret">{clientSecret ?? ''}</span>
-      <button onClick={() => void submit({ cartId: 'c1', priceMode: 'inclusive', currency: 'usd', buyerCountry: 'US' })}>go</button>
+      <button onClick={() => void submit({ cartId: 'c1', currency: 'usd', buyerCountry: 'US' })}>go</button>
       <button onClick={() => void confirm({ returnUrl: RETURN_URL })}>confirm</button>
     </div>
   )

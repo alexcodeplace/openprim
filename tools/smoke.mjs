@@ -2495,7 +2495,6 @@ async function checkoutStartPg() {
     const started = await startCheckout(checkoutDeps, {
       cart,
       buyerRef: { userId: CHECKOUT_BUYER },
-      priceMode: 'exclusive',
       currency: 'USD',
       buyerCountry: 'DE',
       idempotencyKey: crypto.randomUUID(),

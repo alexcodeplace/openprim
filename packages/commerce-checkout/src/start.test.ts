@@ -54,7 +54,6 @@ describe('startCheckout (real Postgres)', () => {
       startCheckout(deps, {
         cart: { id: 'c', currency: 'USD', lines: [], subtotal: 0n },
         buyerRef: { userId: BUYER_ID },
-        priceMode: 'exclusive',
         currency: 'USD',
         buyerCountry: 'DE',
         idempotencyKey,
@@ -72,7 +71,6 @@ describe('startCheckout (real Postgres)', () => {
       startCheckout(deps, {
         cart,
         buyerRef: { userId: BUYER_ID },
-        priceMode: 'exclusive',
         currency: 'USD',
         buyerCountry: 'DE',
         idempotencyKey: crypto.randomUUID(),
@@ -93,7 +91,6 @@ describe('startCheckout (real Postgres)', () => {
       startCheckout(deps, {
         cart,
         buyerRef: { userId: BUYER_ID },
-        priceMode: 'exclusive',
         currency: 'USD',
         buyerCountry: 'DE',
         idempotencyKey: crypto.randomUUID(),
@@ -114,7 +111,6 @@ describe('startCheckout (real Postgres)', () => {
       startCheckout(deps, {
         cart,
         buyerRef: { userId: BUYER_ID },
-        priceMode: 'exclusive',
         currency: 'USD',
         buyerCountry: 'DE',
         idempotencyKey: crypto.randomUUID(),
@@ -132,7 +128,6 @@ describe('startCheckout (real Postgres)', () => {
     const result = await startCheckout(deps, {
       cart: buildDigitalCart(VARIANT_DIGITAL, 1000n),
       buyerRef: { userId: BUYER_ID },
-      priceMode: 'exclusive',
       currency: 'USD',
       buyerCountry: 'DE',
       idempotencyKey,
@@ -152,7 +147,6 @@ describe('startCheckout (real Postgres)', () => {
     const input = {
       cart: buildDigitalCart(VARIANT_DIGITAL, 1000n),
       buyerRef: { userId: BUYER_ID },
-      priceMode: 'exclusive' as const,
       currency: 'USD',
       buyerCountry: 'DE',
       idempotencyKey,
@@ -275,7 +269,6 @@ describe('startCheckout (real Postgres)', () => {
     const result = await startCheckout(deps, {
       cart: buildDigitalCart(VARIANT_DIGITAL, 1000n),
       buyerRef: { userId: BUYER_ID },
-      priceMode: 'exclusive',
       currency: 'USD',
       buyerCountry: 'DE',
       idempotencyKey: crypto.randomUUID(),
@@ -297,7 +290,6 @@ describe('startCheckout (real Postgres)', () => {
       startCheckout(deps, {
         cart: buildDigitalCart(VARIANT_DIGITAL, 1000n),
         buyerRef: { userId: BUYER_ID },
-        priceMode: 'exclusive',
         currency: 'USD',
         buyerCountry: 'DE',
         idempotencyKey,
@@ -317,7 +309,6 @@ describe('startCheckout (real Postgres)', () => {
       startCheckout(deps, {
         cart: buildDigitalCart(VARIANT_DIGITAL, 1000n),
         buyerRef: { userId: BUYER_ID },
-        priceMode: 'exclusive',
         currency: 'USD',
         buyerCountry: 'DE',
         idempotencyKey,
@@ -344,7 +335,6 @@ describe('startCheckout (real Postgres)', () => {
     const result = await startCheckout(deps, {
       cart: buildDigitalCart(VARIANT_DIGITAL, 1000n),
       buyerRef: { userId: BUYER_ID },
-      priceMode: 'exclusive',
       currency: 'USD',
       buyerCountry: 'DE',
       idempotencyKey: crypto.randomUUID(),
@@ -362,7 +352,7 @@ describe('startCheckout (real Postgres)', () => {
       ({ status: 'settled', amount: String(amount), currency, providerRef: 'pi_earlier' })
     const deps = buildCheckoutDeps(db, { provider, intentStore })
     const input = {
-      cart: buildDigitalCart(VARIANT_DIGITAL, 1000n), buyerRef: { userId: BUYER_ID }, priceMode: 'exclusive' as const,
+      cart: buildDigitalCart(VARIANT_DIGITAL, 1000n), buyerRef: { userId: BUYER_ID }, 
       currency: 'USD', buyerCountry: 'DE', idempotencyKey: crypto.randomUUID(),
     }
 
@@ -389,7 +379,6 @@ describe('startCheckout (real Postgres)', () => {
     const thrown = await startCheckout(deps, {
       cart: buildDigitalCart(VARIANT_DIGITAL, 1000n),
       buyerRef: { userId: BUYER_ID },
-      priceMode: 'exclusive',
       currency: 'USD',
       buyerCountry: 'DE',
       idempotencyKey,
@@ -440,7 +429,6 @@ describe('startCheckout (real Postgres)', () => {
         ],
       },
       buyerRef: { userId: BUYER_ID },
-      priceMode: 'exclusive',
       currency: 'USD',
       buyerCountry: 'DE',
       idempotencyKey: crypto.randomUUID(),
