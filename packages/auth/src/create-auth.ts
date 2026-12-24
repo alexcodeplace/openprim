@@ -3,6 +3,7 @@ import type { Roles } from './roles.js'
 import type { AuthEngine, AuthRequest, Principal, SessionTokens, SignInCredentials } from './types.js'
 
 export type SessionCookie = {
+  /** Two apps on one host need different names, also when they have different ports. */
   name?: string
   /** Where the browser sends it. `/` unless you say otherwise. With several, it is set once for each. */
   path?: string | readonly string[]
@@ -55,9 +56,11 @@ function cookieOf({ name, path }: SessionCookie = {}, fallback: string, secure: 
   const paths = path === undefined ? ['/'] : typeof path === 'string' ? [path] : [...path]
   if (!COOKIE_NAME.test(cookie)) throw new TypeError(`${JSON.stringify(cookie)} can not be the name of a cookie`)
   if (paths.length === 0 || paths.some((each) => !/^\/[^;,\s]*$/.test(each))) throw new TypeError('the path of a cookie has to start with /')
-  if (cookie.startsWith('__Host-') && (paths.join() !== '/' || !secure)) throw new TypeError('a __Host- cookie needs https and the path /')
+  if (/^__Host-/i.test(cookie) && (paths.join() !== '/' || !secure)) throw new TypeError('a __Host- cookie needs https and the path /')
+  if (/^__Secure-/i.test(cookie) && !secure) throw new TypeError('a __Secure- cookie needs https')
   const attributes = `HttpOnly;${secure ? ' Secure;' : ''} SameSite=Lax`
   return {
+    name: cookie,
     read(headers: Headers): string | undefined {
       for (const part of (headers.get('cookie') ?? '').split(';')) {
         const at = part.indexOf('=')
@@ -78,6 +81,7 @@ export function createSessions<const R extends Roles>(engine: AuthEngine, option
   const secure = origins.some((origin) => origin.startsWith('https:'))
   const accessCookie = cookieOf(options.cookies?.access, 'access_token', secure)
   const refreshCookie = cookieOf(options.cookies?.refresh, 'refresh_token', secure)
+  if (accessCookie.name === refreshCookie.name) throw new TypeError('the two cookies need different names')
 
   function credentialsOf({ headers }: AuthRequest) {
     return {

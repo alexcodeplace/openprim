@@ -75,6 +75,18 @@ describe('staying signed in', () => {
     expect(answer.get('cache-control')).toBe('private, max-age=0')
   })
 
+  it('never puts its cookies into an answer that a cache may keep for others', async () => {
+    const { auth } = setup()
+    const open = { 'cache-control': 'public, max-age=60', 'cdn-cache-control': 'max-age=60', 'cloudflare-cdn-cache-control': 'max-age=60', 'surrogate-control': 'max-age=60' }
+    const quiet = new Headers(open)
+    await auth.getSession(from('GET', 'access_token=access-1'), quiet)
+    expect(Object.fromEntries(quiet)).toEqual(open)
+    const answer = new Headers(open)
+    await auth.getSession(from('GET', both), answer)
+    expect(answer.get('cache-control')).toBe('private, no-store')
+    expect([...answer.keys()].filter((name) => name !== 'set-cookie')).toEqual(['cache-control'])
+  })
+
   it('leaves the refresh cookie alone when the engine gives no new one', async () => {
     const { auth } = setup({ refresh: async () => ({ principal: ann, accessToken: 'access-2' }) })
     const answer = new Headers()
@@ -128,6 +140,9 @@ describe('a request from another website', () => {
     ['with another origin', from('POST', both, 'https://other.example')],
     ['with an origin that only starts the same', from('DELETE', both, `${origin}.other.example`)],
     ['with no word about where it comes from', from('PUT', both, null)],
+    ['with the origin null, as from a frame', from('POST', both, 'null')],
+    ['from another port', from('POST', both, `${origin}:8443`)],
+    ['from a subdomain that is not on the list', request('POST', { cookie: both, 'sec-fetch-site': 'same-site' })],
     ['that opens a WebSocket', request('GET', { cookie: both, upgrade: 'websocket', origin: 'https://other.example' })],
   ])('can not change anything %s', async (_name, sent) => {
     const { auth, calls } = setup()
@@ -253,6 +268,9 @@ describe('cookies', () => {
       expect(() => setup({}, { cookies: { access } })).toThrow(TypeError)
     }
     expect(() => setup({}, { origin: 'http://localhost', cookies: { access: { name: '__Host-a' } } })).toThrow('__Host-')
+    expect(() => setup({}, { origin: 'http://localhost', cookies: { access: { name: '__Secure-a' } } })).toThrow('__Secure-')
+    expect(() => setup({}, { cookies: { access: { name: 'one' }, refresh: { name: 'one' } } })).toThrow('different names')
+    expect(() => setup({}, { cookies: { access: { name: '__Secure-a', path: '/api' } } })).not.toThrow()
     expect(() => setup({}, { cookies: { access: { name: '__Host-a' } } })).not.toThrow()
   })
 })
