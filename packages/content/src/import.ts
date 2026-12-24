@@ -2,7 +2,6 @@ import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core'
 import { isForbiddenTransferCredential } from './transfer-credentials.js'
 import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/sqlite/d1'
-import { resolveRequiredContentCapabilities } from './authz.js'
 import type { Actor } from '@openprim/util/actor'
 import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { normalizeContentTypeDefinition, type ContentTypeCapabilities, type ContentTypeDefinition } from './registry.js'
@@ -127,10 +126,35 @@ function duplicates<T>(items:readonly T[],id:(item:T)=>string,field:string):void
 function assertTermGraph(terms:readonly TermItem[]):void{const byId=new Map(terms.map((item)=>[item.id,item]));for(const item of terms){if(item.parentId===null){if(item.depth!==0)fail('validation','root term depth must be zero',`term:${item.id}`);continue}const parent=byId.get(item.parentId);if(!parent)throw new ContentImportError('validation','term references missing parent',`term:${item.id}`);if(parent.taxonomy!==item.taxonomy)fail('validation','term parent must share taxonomy',`term:${item.id}`);if(item.depth!==parent.depth+1)fail('validation','term depth does not match parent',`term:${item.id}`);const seen=new Set([item.id]);let cursor:TermItem|undefined=parent;while(cursor){if(seen.has(cursor.id))fail('validation','term hierarchy contains a cycle',`term:${item.id}`);seen.add(cursor.id);cursor=cursor.parentId===null?undefined:byId.get(cursor.parentId)}}}
 function assertEntryGraph(entries:readonly EntryItem[]):void{const byId=new Map(entries.map((item)=>[item.id,item]));for(const item of entries){if(item.parentId===null)continue;const parent=byId.get(item.parentId);if(!parent)throw new ContentImportError('validation','entry references missing parent',`entry:${item.id}`);if(parent.type!==item.type)fail('validation','entry parent must share content type',`entry:${item.id}`);const seen=new Set([item.id]);let cursor:EntryItem|undefined=parent;while(cursor){if(seen.has(cursor.id))fail('validation','entry hierarchy contains a cycle',`entry:${item.id}`);seen.add(cursor.id);cursor=cursor.parentId===null?undefined:byId.get(cursor.parentId)}}}
 function assertLimits(limits:ContentImportLimits):void{for(const [name,value] of Object.entries(limits)){if(!Number.isSafeInteger(value)||value<1)fail('validation','must be a positive safe integer',`limits.${name}`)}if(limits.batchSize>1000)fail('validation','batchSize must be <= 1000','limits.batchSize')}
+/** `exportContent` names the terms on each entry. In here an entry has their ids, and the taxonomies are a list of their own. */
+function fromArchive({ exportedAt, terms: listed, entries, types = [], statuses = [], revisions = [], settings: _settings, ...rest }: Record<string, unknown>, limits: ContentImportLimits): Record<string, unknown> {
+  const terms = new Map<string, unknown>()
+  const add = (raw: unknown, field: string) => {
+    const term = plain(raw, field), id = uuid(term.id, `${field}.id`)
+    if (!terms.has(id)) terms.set(id, { ...term, createdAt: term.createdAt ?? exportedAt })
+    return id
+  }
+  for (const [index, term] of array(listed ?? [], 'terms', Math.max(limits.maxEntries * 10, limits.maxDefinitions)).entries()) add(term, `terms.${index}`)
+  const converted = array(entries, 'entries', limits.maxEntries).map((raw, index) => {
+    const { terms: own, ...entry } = plain(raw, `entries.${index}`)
+    return { ...entry, termIds: array(own ?? [], `entries.${index}.terms`, 10_000).map((term, at) => add(term, `entries.${index}.terms.${at}`)).sort() }
+  })
+  const taxonomies = new Set(array(types, 'types', limits.maxDefinitions).map(parseType).flatMap(({ definition, versions }) => [definition, ...versions.map((version) => version.definition)]).flatMap((definition) => definition.taxonomies))
+  const known = new Map([...terms].filter(([, term]) => taxonomies.has((term as { taxonomy: string }).taxonomy)))
+  // A version can name a category that was deleted since.
+  const versions = array(revisions, 'revisions', limits.maxRevisions).map((raw, index) => {
+    const revision = plain(raw, `revisions.${index}`)
+    return { ...revision, termIds: array(revision.termIds, `revisions.${index}.termIds`, 10_000).filter((id) => known.has(String(id))) }
+  })
+  return {
+    ...rest, generatedAt: exportedAt, types, statuses, revisions: versions, entries: converted, taxonomies: [...taxonomies].sort().map((key) => ({ key, version: '1' })),
+    terms: [...known.values()],
+  }
+}
 async function parseBundle(input:Uint8Array,limits:ContentImportLimits):Promise<ParsedBundle>{
   assertLimits(limits);if(input.byteLength>limits.maxBytes)fail('limit','input exceeds maxBytes','input')
   let decoded:unknown;try{decoded=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(input))}catch{fail('validation','input is not valid UTF-8 JSON','input')}
-  const root=plain(decoded,'bundle');schemaValue(root,'bundle');for(const name of Object.keys(root))if(!['version','generatedAt','types','statuses','taxonomies','terms','entries','revisions'].includes(name))fail('validation','unsupported bundle property',name)
+  const file=plain(decoded,'bundle');schemaValue(file,'bundle');const root=file.exportedAt===undefined?file:fromArchive(file,limits);for(const name of Object.keys(root))if(!['version','generatedAt','types','statuses','taxonomies','terms','entries','revisions'].includes(name))fail('validation','unsupported bundle property',name)
   if(root.version!==1)fail('validation','unsupported bundle version','version');const generatedAt=iso(root.generatedAt,'generatedAt')
   const types=array(root.types,'types',limits.maxDefinitions).map(parseType),statuses=array(root.statuses,'statuses',limits.maxDefinitions).map(parseStatus),taxonomies=array(root.taxonomies,'taxonomies',limits.maxDefinitions).map(parseTaxonomy)
   if(types.length+statuses.length+taxonomies.length>limits.maxDefinitions)fail('limit','definitions exceed maxDefinitions','definitions')

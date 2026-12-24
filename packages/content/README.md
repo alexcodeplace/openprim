@@ -109,12 +109,27 @@ await applyContentTypeChange(db, actor, { impactToken: impact.token, operationId
 
 | Import | What it has |
 | --- | --- |
-| `@openprim/content` | Everything above, routes, and import and export with a preview |
+| `@openprim/content` | Everything above, routes, and an import that stays hidden until you publish it |
 | `@openprim/content/feed` | RSS and JSON feeds: `feedFrom(db, { types: ['post'] }, 'rss', meta)` |
 | `@openprim/content/taxonomy` | Categories and tags. An entry gets them with `termIds` |
+| `@openprim/content/fields` | An entry with its fields and blocks |
 | `@openprim/content/migrate` | One file with all entries, to back up or to move |
 | `@openprim/content/settings` | A key-value store for site settings |
 | `@openprim/content/privacy` | Cookie consent state and a draft privacy policy |
+
+```ts
+import { exportContent, importContent } from '@openprim/content/migrate'
+
+const file = await exportContent(db, actor, { types: ['post'], revisions: true }) // both are optional
+await importContent(otherDb, actor, JSON.parse(JSON.stringify(file)), { mode: 'merge', sanitize })
+```
+
+The file has the entries, their categories and tags, and the types and statuses that they use. `revisions` adds their versions. `importContent` takes the entries with their categories and tags. `exportContent` needs these rights, and names the types when one is missing:
+
+- `content.export`, always
+- `readProtected` of each type that has entries with a password. The file has their texts, and never a password
+- `manageType` of each type with `canExport: false`
+- the right to change the entries, when you ask for `revisions`
 
 When something is refused, you get a `ContentLifecycleError` with a `code`, and its `publicError` says what to answer: 403, 404, 409 or 400.
 
