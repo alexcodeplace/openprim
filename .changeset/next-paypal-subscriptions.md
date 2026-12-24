@@ -13,11 +13,14 @@ One set of calls for PayPal subscriptions, with short names. `createSubscription
 | the older `paypal.createSubscription({ idempotencyKey, planId, currentPeriod })`, without a page to agree on | `paypal.createSubscription({ idempotencyKey, planId, customId, returnUrl, cancelUrl })` |
 | the older `paypal.getSubscription(id)` with `status` and `currentPeriod` | `paypal.getSubscription(id)` with `state`, `startAt`, `lastPayment` and `nextBillingAt` |
 | the older `paypal.cancelSubscription(id)` | `paypal.cancelSubscription({ subscriptionId, reason, idempotencyKey })` |
-| `ingestWebhook`, `buildChargeKey`, `SubscriptionProvider`, `SubscriptionWebhookProvider`, `IngestWebhookDeps`, `CreateSubscriptionInput`, `ParsedSubscriptionWebhook`, `Subscription`, and what they threw, from `@openprim/billing/subscriptions` | gone. `ingestWebhook` from `@openprim/billing` books the payments of subscriptions |
+| `ingestWebhook`, `buildChargeKey`, `SubscriptionProvider`, `SubscriptionWebhookProvider`, `IngestWebhookDeps`, `CreateSubscriptionInput`, `ParsedSubscriptionWebhook`, `Subscription`, and what they threw, from `@openprim/billing/subscriptions` | gone. `ingestWebhook(request, { provider, dedupStore, dispatch, ledger })` from `@openprim/billing` books the payments of PayPal subscriptions |
+| a `SubscriptionWebhookProvider` of your own, with `ingestWebhook({ provider, ledger, db }, rawEvent)` | `confirmSettlement(paymentId, { amount, currency, providerRef: paymentId, subscriptionId, period, paidAt }, { ledger })` from `@openprim/billing`. `paymentId` is your provider's ID for the payment, and `period` is the one you had |
 | `paypal.reconcileSaleRefund(request)` | `paypal.refundSale(request)`, once for each refund |
 | `paypal.parseWebhook(headers, raw)` | `paypal.parseWebhook(raw, headers)` |
-| types `PaypalSubscriptionSnapshot`, `PaypalSubscriptionCheckout`, `PaypalSubscriptionCheckoutInput`, `PaypalSubscriptionRecord` | `PaypalSubscription` and `PaypalSubscriptionInput` |
+| types `PaypalSubscriptionSnapshot`, `PaypalSubscriptionCheckout`, `PaypalSubscriptionCheckoutInput`, `PaypalSubscriptionRecord` of `@openprim/billing/paypal` | `PaypalSubscription` and `PaypalSubscriptionInput` |
 
 **Do you have a `settlementPreflight`? Find the subscription by `event.subscriptionId` there.** `event.chargeKey` is PayPal's ID for the payment, as it is in `dispatch`. Before, it was the subscription and the month, and only there. If your check still looks for that, it turns the payment away.
 
 Payments that earlier versions booked are found as before, and none is booked twice.
+
+Prices in JPY, HUF and TWD work in all of these calls. PayPal takes them without decimals, so `120000n` is 1200 HUF.

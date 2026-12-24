@@ -335,6 +335,18 @@ describe('settleCharge durable charge-intent (floor #6 — closes the charge→l
   })
 })
 
+it('saves no charge for an amount that the provider can never take', async () => {
+  const intentStore = createFakeIntentStore()
+  const charge = vi.fn()
+  const checkAmount = vi.fn(() => { throw new InvalidAmountError('not this one', { value: '5001' }) })
+  const settle = settleCharge({ chargeKey: 'ord-odd', amount: 5001n, currency: 'KWD' }, {
+    provider: makeProvider({ provider: 'stripe', charge, checkAmount }), ledger: createTrackingLedger().ledger, intentStore,
+  })
+  await expect(settle).rejects.toBeInstanceOf(InvalidAmountError)
+  expect(checkAmount).toHaveBeenCalledWith(5001n, 'KWD')
+  expect([intentStore.claims, charge.mock.calls]).toEqual([[], []])
+})
+
 describe('settleCharge for a charge that was paid', () => {
   const again = async (request: Partial<ChargeRequest>, claim: Awaited<ReturnType<IntentStore['claimIntent']>>) => {
     const provider = makeProvider({ provider: 'stripe', charge: vi.fn() })
@@ -354,8 +366,10 @@ describe('settleCharge for a charge that was paid', () => {
   })
 
   it.each([['text', '800'], ['a bigint', 800n]])('takes the amount as %s', async (_name, amount) => {
-    await expect(again({}, { ...paid, amount })).resolves.toMatchObject({ kind: 'settled', amount: 800n })
-    await expect(again({ amount: 900n }, { ...paid, amount })).rejects.toMatchObject({ code: 'CHARGE_CONFLICT' })
+    // A store of your own can hand over what its driver returns for BIGINT.
+    const claim = { ...paid, amount: amount as bigint }
+    await expect(again({}, claim)).resolves.toMatchObject({ kind: 'settled', amount: 800n })
+    await expect(again({ amount: 900n }, claim)).rejects.toMatchObject({ code: 'CHARGE_CONFLICT' })
   })
 
   it.each([['amount', { amount: 900n }], ['currency', { currency: 'EUR' }]])('refuses another %s and says what was paid', async (_name, request) => {
@@ -463,7 +477,7 @@ describe('confirmSettlement replay', () => {
 
     await expect(
       confirmSettlement('ord-neg', { amount: -100n, currency: 'USD', providerRef: 'pi_neg' }, { ledger }),
-    ).rejects.toThrow(/non-negative/)
+    ).rejects.toThrow(/not negative/)
     await expect(
       confirmSettlement('ord-neg', { amount: -100n, currency: 'USD', providerRef: 'pi_neg' }, { ledger }),
     ).rejects.toThrow(InvalidAmountError)

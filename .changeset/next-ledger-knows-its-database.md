@@ -20,8 +20,6 @@ The database is given once. `dbLedger(db)` of `@openprim/ledger` is a ledger tha
 | `reconcileOpenCharges({ db, ledger, … })` of `@openprim/billing/store-db`, with `{ appendEntry }` | the same, with `dbLedger(db)` |
 | `CheckoutDeps` of `@openprim/commerce-checkout`: `{ provider, ledger, db, … }` | `{ provider, db, … }` |
 | a ledger of your own: `{ appendEntry: (db, entry) => … }` | `{ append: (entry) => … }`. Hand over every field of `entry` |
-| `Object.assign(yours, { knowsSameAs: appendEntry.knowsSameAs })` | removed. `dbLedger` is only in a ledger that can do it |
-| `LedgerOutdatedError`, `isLedgerOutdatedError` of `@openprim/billing` | removed. A ledger that is too old has no `dbLedger` |
 | types `LedgerSeam`, `LedgerDbBag` of `@openprim/billing` | `Ledger` of `@openprim/ledger`, `LedgerDeps` of `@openprim/billing` |
 | types `SettleChargeDeps<S>`, `ReconcileChargeDeps<S>`, `RefundChargeDeps<S>`, `IngestWebhookDeps<S>`, `SettleSavedChargeDeps<S>` | the same without `<S>` |
 

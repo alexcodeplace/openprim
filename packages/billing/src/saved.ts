@@ -43,6 +43,8 @@ export type SavedCharge =
   | { kind: 'declined'; code: string }
 
 export interface SavedProvider {
+  /** Throws for an amount that this provider can never take. `settleSavedCharge` calls it before it saves the charge. */
+  checkAmount?(amount: bigint, currency: string): void
   /**
    * Asks the buyer to save a payment method. Pass the `customerRef` of a buyer who has one already. After a lost answer, the same
    * `saveKey` gives the same saving, for three hours at PayPal and a day at Stripe.
@@ -190,6 +192,7 @@ export async function settleSavedCharge(
 ): Promise<SavedCharge | { kind: 'settled' }> {
   const { chargeKey, amount, currency, methodRef } = request
   assertAmount(amount, 'a charge')
+  saved.checkAmount?.(amount, currency)
   const look = async (): Promise<'won' | 'settled' | SettledIntent | OpenIntent> => {
     const claim = await intentStore.claimIntent(chargeKey, { amount, currency })
     if (claim !== 'pending' && !(typeof claim === 'object' && claim.status === 'pending' && claim.providerRef === undefined)) return claim

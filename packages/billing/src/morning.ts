@@ -1,4 +1,4 @@
-import { assertAmount } from './amount.js'
+import { assertAmount, OTHER_DECIMALS } from './amount.js'
 import {
   InvalidAmountError,
   InvalidRequestError,
@@ -87,11 +87,12 @@ function minorToMajor(amount: bigint): number {
   return Number(major)
 }
 
-/** ISO 4217 currencies without two decimals. This adapter counts in hundredths, so their amounts would be off by a factor. */
-const OTHER_DECIMALS = new Set([
-  'BIF', 'CLP', 'DJF', 'GNF', 'ISK', 'JPY', 'KMF', 'KRW', 'PYG', 'RWF', 'UGX', 'UYI', 'VND', 'VUV', 'XAF', 'XOF', 'XPF',
-  'BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND', 'CLF', 'UYW',
-])
+/** Before anything is saved or sent. */
+function checkAmount(amount: bigint, currency: string): void {
+  minorToMajor(amount)
+  const code = currency.toUpperCase()
+  if (OTHER_DECIMALS.has(code)) throw new InvalidRequestError(`Morning charges do not support ${code}`, { field: 'currency' })
+}
 
 function requireChargeExtra<T>(value: T | null | undefined, field: string): T {
   if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) {
@@ -192,10 +193,12 @@ export const morning: ProviderFactory = (credentials: unknown): PaymentProvider 
   return {
     provider: 'morning',
     emitsInvoiceOnCharge: true,
+    checkAmount,
 
     async charge(request: ChargeRequest): Promise<ChargeResult> {
       const req = request as MorningChargeRequest
       const extras: Partial<MorningChargeExtras> = req.morning ?? {}
+      checkAmount(req.amount, req.currency)
       const amount = minorToMajor(req.amount)
       const pluginId = requireChargeExtra(extras.pluginId, 'morning.pluginId')
       const client = requireChargeExtra(extras.client, 'morning.client')
@@ -203,9 +206,6 @@ export const morning: ProviderFactory = (credentials: unknown): PaymentProvider 
       const failureUrl = requireChargeExtra(extras.failureUrl, 'morning.failureUrl')
       const notifyUrl = requireChargeExtra(extras.notifyUrl, 'morning.notifyUrl')
       const currency = req.currency.toUpperCase()
-      if (OTHER_DECIMALS.has(currency)) {
-        throw new InvalidRequestError(`Morning charges do not support ${currency}`, { field: 'currency' })
-      }
       const accessToken = await exchangeToken(baseUrl, apiUser, apiPass, fetchImpl)
       const description = extras.description ?? `charge:${req.chargeKey}`
       const vatType = extras.vatType ?? 0

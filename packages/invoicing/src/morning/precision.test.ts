@@ -17,6 +17,11 @@ describe('original Morning exact JSON minor units', () => {
       message: 'Morning document amount cannot be represented as exact JSON minor units' })
     expect(fetcher).not.toHaveBeenCalled()
   })
+  it.each(['JPY', 'ISK', 'KWD'])('refuses %s, which has no two decimals, before token or document request', async currency => {
+    const fetcher = transport(), provider = new MorningProvider({ fetch: fetcher })
+    await expect(provider.issue(credentials(), { ...createDocumentSpec('other-decimals'), currency })).rejects.toMatchObject({ code: 'UNSUPPORTED', issued: 'no' })
+    expect(fetcher).not.toHaveBeenCalled()
+  })
   it('rejects lossy payment evidence even when its constituent line amounts are representable', async () => {
     const fetcher = transport(), provider = new MorningProvider({ fetch: fetcher }), spec = createReceiptDocumentSpec('original-payment-wire')
     const line = { ...spec.lineItems[0]!, quantity: 1, taxTreatment: 'inclusive' as const, vatRateBasisPoints: 0 }

@@ -4,6 +4,6 @@ import { tsdownBase } from '@tooling/tsdown-config'
 export default defineConfig(
   tsdownBase({
     entry: ['src/index.ts'],
-    neverBundle: ['@openprim/menus', 'react', 'react-dom'],
+    neverBundle: ['@openprim/menus', 'react', 'react-dom', '@openprim/util'],
   }),
 )

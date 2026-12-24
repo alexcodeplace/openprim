@@ -2,7 +2,7 @@ export { readOriginalStripeCharge, StripeChargeReadError, isStripeChargeReadErro
 export type { StripeChargeReadInput, StripeChargeObservation, StripeChargeStatus, StripeChargeReadErrorCode } from './stripe-charge-read.js'
 import { DEFAULT_API_VERSION } from './stripe-api-version.js'
 import { isReleasedHold, isStripeHold } from './stripe-hold-mark.js'
-import { fromStripeAmount, toStripeAmount } from './stripe-amount.js'
+import { checkStripeAmount, fromStripeAmount, toStripeAmount } from './stripe-amount.js'
 import { cancelCharge, readCharge, readRefund, refundPayment, refundResult, type StripeChargeReading, type StripeChargeRef, type StripePaymentRefund } from './stripe-payments.js'
 import { captureRefund, paymentIntentIdentifier } from './stripe-refund-input.js'
 import { readOriginalStripeRefund } from './stripe-refund-read.js'
@@ -276,6 +276,7 @@ export const stripe: StripeFactory = (creds: unknown): StripeProvider => {
   return {
     provider: 'stripe',
     emitsInvoiceOnCharge: false,
+    checkAmount: checkStripeAmount,
     ...stripePayouts(client),
 
     async charge(req: ChargeRequest): Promise<ChargeResult> {

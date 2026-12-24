@@ -13,3 +13,9 @@ export interface AuthClient {
   requestPasswordReset?(email: string): Promise<void>
   resetPassword?(token: string, newPassword: string): Promise<void>
 }
+
+/** For what a client can leave out. */
+export function offered<Call>(call: Call | undefined, name: string): Call {
+  if (!call) throw new Error(`this AuthClient has no ${name}`)
+  return call
+}
