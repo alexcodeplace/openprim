@@ -1,47 +1,31 @@
-import type { NeonHttpQueryResult } from 'drizzle-orm/neon-http'
-import type { RowList } from 'postgres'
 import type { Querier, TransactionalDatabase } from './index.js'
 import { neon } from './postgres/neon.js'
 import { createNeonServerlessClient } from './postgres/neon-serverless.js'
 import { createPgliteClient } from './postgres/pglite.js'
-import { createD1Client, type D1BatchItem } from './sqlite/d1.js'
+import { createD1Client, type D1BatchItem, type PortableQuerier } from './sqlite/d1.js'
 import { createPostgresJsClient } from './postgres/postgres-js.js'
 
 type S = Record<string, unknown>
 type RowShape = { x: number }
 
-// (a) execute-flows-typed — concrete HKT preserves execute<T> row typing
+// (a) execute gives the rows themselves on every client, with the type that the caller names.
 {
   const neonHttp = neon('')
-  type NeonHttpExecute = Awaited<ReturnType<typeof neonHttp.execute<RowShape>>>
-  const neonHttpResult: NeonHttpQueryResult<RowShape> = null as unknown as NeonHttpExecute
-  void neonHttpResult
-}
-
-{
-  const neonServerless = createNeonServerlessClient({ connectionString: '' })
-  type NeonExecute = Awaited<ReturnType<typeof neonServerless.execute<RowShape>>>
-  // Fail-closed direct assignment: `unknown` (abstract-HKT regression) is NOT
-  // assignable to `{ rows: RowShape[] }`, and a dropped <RowShape> generic
-  // (rows typed loosely) also fails the row-type pin. No `?: never` escape.
-  const neonResult: { rows: RowShape[] } = null as unknown as NeonExecute
-  void neonResult
-}
-
-{
-  const postgresJs = createPostgresJsClient({ connectionString: '' })
-  type PostgresExecute = Awaited<ReturnType<typeof postgresJs.execute<RowShape>>>
-  const postgresResult: RowList<RowShape[]> = null as unknown as PostgresExecute
-  void postgresResult
-}
-
-{
-  const pglite = createPgliteClient()
-  type PgliteExecute = Awaited<ReturnType<typeof pglite.execute<RowShape>>>
-  // Pin the <RowShape> generic, not just the `Results` shape: `unknown` fails,
-  // and a dropped generic (rows typed loosely) fails the `rows: RowShape[]` pin.
-  const pgliteResult: { rows: RowShape[] } = null as unknown as PgliteExecute
-  void pgliteResult
+  const every = {
+    neonHttp: neonHttp.execute<RowShape>(''),
+    neonServerless: createNeonServerlessClient({ connectionString: '' }).execute<RowShape>(''),
+    postgresJs: createPostgresJsClient({ connectionString: '' }).execute<RowShape>(''),
+    pglite: createPgliteClient().execute<RowShape>(''),
+    d1: createD1Client(undefined).execute<RowShape>(''),
+    querier: (null as unknown as Querier<S>).execute<RowShape>(''),
+    portable: (null as unknown as PortableQuerier<S>).execute<RowShape>(''),
+  }
+  // Fails for `unknown`, for an object with `rows`, and when the type of the row gets lost.
+  const rows: Record<keyof typeof every, PromiseLike<readonly RowShape[]>> = every
+  void rows
+  // Over HTTP it stays a query of Drizzle, for `batch`.
+  const batched: Promise<readonly [readonly RowShape[]]> = neonHttp.batch([neonHttp.execute<RowShape>('')])
+  void batched
 }
 
 // (b) concrete-assignable-to-agnostic — swap-survival on consumer params

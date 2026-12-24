@@ -4,7 +4,7 @@ import type { Logger } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/neon-serverless'
 import type { NeonDatabase } from 'drizzle-orm/neon-serverless'
 import type { Schema, TransactionalDatabase } from '../index.js'
-import { withTransactionIdentity } from '../transaction.js'
+import { withTransactionIdentity, type Executes } from '../transaction.js'
 import { createOwnedNeonLifecycle, NeonCleanupError } from './neon-owned-lifecycle.js'
 import { validateNeonTimeoutOptions, validateNeonTimeoutUrl, type NeonServerlessTimeoutOptions } from './neon-timeout-options.js'
 
@@ -14,7 +14,7 @@ export { NeonOperationError, isNeonOperationError } from './neon-operation.js'
 export type { NeonOperationOptions } from './neon-operation.js'
 export type { NeonServerlessTimeoutOptions } from './neon-timeout-options.js'
 
-export type NeonServerlessTransactionalDatabase<S extends Schema> = Omit<NeonDatabase<S>, 'transaction'> & {
+export type NeonServerlessTransactionalDatabase<S extends Schema> = Omit<NeonDatabase<S>, 'transaction' | 'execute'> & Executes & {
   /** Native owned SDK pool; bounded admission also applies to captured methods. */
   readonly $client: Pool
   transaction: TransactionalDatabase<S>['transaction']

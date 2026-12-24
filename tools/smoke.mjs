@@ -255,10 +255,7 @@ const rlsRows = await runInTenant(
   tenancyClient,
   TENANT_A,
   async (tx) => {
-    const raw = await tx.execute(sql`SELECT label FROM smoke_tenancy_items`)
-    // A platform-wrapped transaction yields a plain row array; an unwrapped handle yields the
-    // driver's `{ rows }` envelope. This file is untyped, so only running it catches the mismatch.
-    return Array.isArray(raw) ? raw : raw.rows
+    return tx.execute(sql`SELECT label FROM smoke_tenancy_items`)
   },
   { role: 'app_user' },
 )
@@ -2316,7 +2313,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { createRequire } from 'node:module'
-import { drizzle } from 'drizzle-orm/node-postgres'
+import { createNodePgClient } from '@openprim/db/postgres/node-pg'
 import pg from 'pg'
 import {
   checkoutDbSchema,
@@ -2411,7 +2408,7 @@ async function checkoutStartPg() {
     pool = new pg.Pool({ host: '127.0.0.1', port, user, database: 'postgres' })
     closePool = trackPostgresPool(pool)
     await checkoutWaitForPostgres(pool)
-    const db = drizzle(pool, { schema: checkoutDbSchema })
+    const db = createNodePgClient({ pool, schema: checkoutDbSchema })
     await pushOrdersSchema(db)
     await pushCheckoutSchema(db)
     await pushFulfillmentSchema(db)
@@ -2540,8 +2537,7 @@ async function checkoutStartPg() {
       const res = await db.execute(sql`
         SELECT COUNT(*)::int AS count FROM access_grant WHERE order_id = ${started.orderId}::uuid
       `)
-      const rows = res.rows ?? res
-      return Number(rows[0]?.count ?? 0)
+      return Number(res[0]?.count ?? 0)
     }
     assert.equal(await grantCount(), 1)
 
