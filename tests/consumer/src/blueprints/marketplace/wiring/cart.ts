@@ -44,13 +44,11 @@ export function marketplaceCart<S extends MarketplaceDocumentsSchema & CartSchem
       if (before?.state === 'paid') return before
       const cart = await carts.load({ userId: buyer.userId })
       if (!cart?.lines.length) throw refusal('EMPTY_CART', 409)
-      // In a fixed order, so that the same cart is the same request.
-      const lines = [...cart.lines].sort((a, b) => (a.variantId < b.variantId ? -1 : 1))
       return db.transaction((tx) => prepareMarketplacePurchase(tx, documents, buyer, {
         ...chosen,
         destinationCountry: chosen.address.country,
-        lines: lines.map(({ variantId, qty }) => ({ variantId, qty })),
-        deliveries: groupByVendor({ ...cart, lines }).map(({ vendorId }) => ({ vendorId: vendorId ?? '', serviceId: services[vendorId ?? ''] ?? '' })),
+        lines: cart.lines.map(({ variantId, qty }) => ({ variantId, qty })),
+        deliveries: groupByVendor(cart).map(({ vendorId }) => ({ vendorId: vendorId ?? '', serviceId: services[vendorId ?? ''] ?? '' })),
       }, attribution))
     },
 
