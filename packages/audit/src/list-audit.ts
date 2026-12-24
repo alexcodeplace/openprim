@@ -48,7 +48,9 @@ function buildFilterConditions(filter: ListAuditFilter) {
   // A filter that nobody reads would give the entries of everybody.
   if ('tenant' in filter || 'actor' in filter) throw new TypeError('listAudit: the filters are called tenantId and actorId')
 
-  if (filter.allTenants && filter.tenantId !== undefined) throw new TypeError('listAudit: tenantId and allTenants do not go together')
+  if (filter.allTenants !== undefined && (filter.allTenants !== true || filter.tenantId !== undefined)) {
+    throw new TypeError('listAudit: allTenants is true or left out, and does not go together with tenantId')
+  }
 
   if (filter.tenantId !== undefined) {
     conditions.push(eq(auditLog.tenantId, filter.tenantId))
