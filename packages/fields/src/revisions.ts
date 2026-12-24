@@ -3,6 +3,7 @@ import { isD1Client } from '@openprim/db/locking'
 import type { Actor } from '@openprim/util/actor'
 import type { D1BatchItem, D1Client, D1PreparedContribution } from '@openprim/db/sqlite/d1'
 import { collectDefinitionVersions, currentDocumentFromRow, DEFAULT_BLOCK_POLICY, parseBlockDocument, type CurrentBlockDocument } from './blocks.js'
+import { byBytes, bytesOf, D1_JSON_BYTES, D1_ROW_BYTES } from './d1-size.js'
 import { fieldsImportSessionIsVisible, resolveFieldDefinitionVersion } from './definitions.js'
 import { assertOldFieldsMoved } from './migrations/old-tables.js'
 import { toEntity, type EntityRef, type RecordRef } from './model.js'
@@ -58,7 +59,6 @@ export interface FieldsRevisionMutation {
   readonly parentRevisionId: string
 }
 export interface FieldsRevisionCommand extends FieldsRevisionMutation { readonly ref: RecordRef }
-const D1_MAX_BOUND_VALUE_BYTES = 1_000_000 as const
 
 const fieldsLifecycleErrorCodes: ReadonlySet<FieldsLifecycleErrorCode> = new Set<FieldsLifecycleErrorCode>([
   'validation', 'access-denied', 'not-found', 'stale-version', 'operation-conflict', 'integrity',
@@ -126,6 +126,7 @@ interface NodeRow extends Record<string, unknown> {
   valueRef: string | null
   valueJson: string | null
 }
+type SeenNode = { readonly nodeId: string; readonly definitionRevision: number; readonly updatedAt: unknown }
 interface BlockDocumentRow extends Record<string, unknown> {
   version: number
   document: unknown
@@ -286,13 +287,13 @@ export interface EntitySnapshot {
   readonly definitionVersions: Readonly<Record<string, number>>
   readonly values: Readonly<Record<string, FieldStorageValue>>
   readonly blockDocument?: StoredBlockDocument
-  /** Exact D1 source rows used to re-prove the preflight snapshot inside a host batch. */
-  readonly guardNodes: readonly NodeRow[]
+  /** Which rows were read, and when they were written. D1 looks in its batch whether they are still the same. */
+  readonly guardNodes: readonly SeenNode[]
   readonly guardBlockDocument: string | null
 }
 export async function snapshotEntity(db: FieldsRevisionReader, ref: EntityRef, context: FieldsContext, { publishedOnly = false } = {}): Promise<EntitySnapshot> {
-  const rows = await executeRows<NodeRow>(db, sql`
-    SELECT node_id AS "nodeId", entity_type AS "entityType", entity_id AS "entityId",
+  const rows = await executeRows<NodeRow & SeenNode>(db, sql`
+    SELECT node_id AS "nodeId", updated_at AS "updatedAt", entity_type AS "entityType", entity_id AS "entityId",
       group_key AS "groupKey", definition_revision AS "definitionRevision", field_key AS "fieldKey",
       path, parent_node_id AS "parentNodeId", row_id AS "rowId", layout_key AS "layoutKey",
       node_kind AS "nodeKind", ordinal, is_null AS "isNull", value_text AS "valueText",
@@ -343,7 +344,7 @@ async function readEntityBlock(db: FieldsRevisionReader, ref: EntityRef): Promis
   return rows[0]
 }
 
-async function projectEntitySnapshot(fields: Awaited<ReturnType<typeof projectFieldNodes>>, rows: readonly NodeRow[],
+async function projectEntitySnapshot(fields: Awaited<ReturnType<typeof projectFieldNodes>>, rows: readonly SeenNode[],
   block: BlockDocumentRow | undefined): Promise<EntitySnapshot> {
   const { definitionVersions, values, decoded } = fields
   const blockDocument = block ? storedBlock(parseJson(block.document, 'blockDocument')) : undefined
@@ -354,7 +355,7 @@ async function projectEntitySnapshot(fields: Awaited<ReturnType<typeof projectFi
     values,
     decoded,
     ...(blockDocument ? { blockDocument } : {}),
-    guardNodes: Object.freeze([...rows]),
+    guardNodes: rows.map(({ nodeId, definitionRevision, updatedAt }) => ({ nodeId, definitionRevision, updatedAt })),
     guardBlockDocument: block ? (typeof block.document === 'string' ? block.document : JSON.stringify(block.document)) : null,
   })
 }
@@ -371,48 +372,17 @@ export async function snapshotAfter(db: FieldsRevisionReader, before: EntitySnap
 }
 
 /** True as long as the values and the block document of a record are the ones in the snapshot. For D1. */
-export function snapshotStillHolds(ref: EntityRef, snapshot: EntitySnapshot): SQL {
-  const blockGuard = snapshot.guardBlockDocument === null
-    ? sql`NOT EXISTS (SELECT 1 FROM field_block_documents WHERE entity_type=${ref.entityType} AND entity_id=${ref.entityId})`
-    : sql`EXISTS (SELECT 1 FROM field_block_documents WHERE entity_type=${ref.entityType} AND entity_id=${ref.entityId} AND document=${snapshot.guardBlockDocument})`
-  if (snapshot.guardNodes.length === 0) {
-    return sql`NOT EXISTS (SELECT 1 FROM field_value_nodes WHERE entity_type=${ref.entityType} AND entity_id=${ref.entityId})
-      AND ${blockGuard}`
-  }
-  const expectedNodes = JSON.stringify(snapshot.guardNodes.map((row) => ({
-    nodeId: row.nodeId,
-    entityType: row.entityType,
-    entityId: row.entityId,
-    groupKey: row.groupKey,
-    definitionRevision: Number(row.definitionRevision),
-    fieldKey: row.fieldKey,
-    path: row.path,
-    parentNodeId: row.parentNodeId,
-    rowId: row.rowId,
-    layoutKey: row.layoutKey,
-    nodeKind: row.nodeKind,
-    ordinal: Number(row.ordinal),
-    isNull: row.isNull,
-    valueText: row.valueText,
-    valueNumber: row.valueNumber,
-    valueBoolean: row.valueBoolean,
-    valueDateTime: row.valueDateTime,
-    valueRef: row.valueRef,
-    valueJson: row.valueJson,
-  })))
-  const expectedNodeBytes = new TextEncoder().encode(expectedNodes).byteLength
-  if (expectedNodeBytes > D1_MAX_BOUND_VALUE_BYTES) throw new FieldsLifecycleError('validation', `D1 revision snapshot guard requires ${expectedNodeBytes} bound-value bytes; maximum is ${D1_MAX_BOUND_VALUE_BYTES}`, 'd1BoundValueBytes')
-  const expected = sql`SELECT
-      json_extract(value,'$.nodeId'), json_extract(value,'$.entityType'), json_extract(value,'$.entityId'), json_extract(value,'$.groupKey'),
-      json_extract(value,'$.definitionRevision'), json_extract(value,'$.fieldKey'), json_extract(value,'$.path'), json_extract(value,'$.parentNodeId'),
-      json_extract(value,'$.rowId'), json_extract(value,'$.layoutKey'), json_extract(value,'$.nodeKind'), json_extract(value,'$.ordinal'),
-      json_extract(value,'$.isNull'), json_extract(value,'$.valueText'), json_extract(value,'$.valueNumber'), json_extract(value,'$.valueBoolean'),
-      json_extract(value,'$.valueDateTime'), json_extract(value,'$.valueRef'), json_extract(value,'$.valueJson')
-    FROM json_each(${expectedNodes})`
-  const current = sql`SELECT node_id,entity_type,entity_id,group_key,definition_revision,field_key,path,parent_node_id,row_id,layout_key,node_kind,ordinal,
-      is_null,value_text,value_number,value_boolean,value_date_time,value_ref,value_json
-    FROM field_value_nodes WHERE entity_type=${ref.entityType} AND entity_id=${ref.entityId}`
-  return sql`NOT EXISTS (${expected} EXCEPT ${current}) AND NOT EXISTS (${current} EXCEPT ${expected}) AND ${blockGuard}`
+/**
+ * Whoever writes a value makes a new row or sets `updated_at`, so this also sees a change of a text that is too long to send along.
+ */
+export function snapshotStillHolds(ref: EntityRef, { guardNodes, guardBlockDocument }: EntitySnapshot): SQL {
+  const ofRecord = sql`entity_type = ${ref.entityType} AND entity_id = ${ref.entityId}`
+  const seen = JSON.stringify(guardNodes.map(({ nodeId, definitionRevision, updatedAt }) => [nodeId, Number(definitionRevision), updatedAt]))
+  return sql`(SELECT COUNT(*) FROM field_value_nodes WHERE ${ofRecord}) = ${guardNodes.length}
+    AND NOT EXISTS (SELECT node_id, definition_revision, updated_at FROM field_value_nodes WHERE ${ofRecord}
+      EXCEPT SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]') FROM json_each(${seen}))
+    AND ${guardBlockDocument === null ? sql`NOT EXISTS (SELECT 1 FROM field_block_documents WHERE ${ofRecord})`
+      : sql`EXISTS (SELECT 1 FROM field_block_documents WHERE ${ofRecord} AND document = ${guardBlockDocument})`}`
 }
 
 const captureRequestHash = (ref: EntityRef, { expectedVersion, parentRevisionId }: FieldsRevisionMutation) =>
@@ -511,6 +481,7 @@ export async function captureFieldsRevision(db: FieldsDb, actor: Actor, input: F
       await assertOldFieldsMoved(reader, db, d1)
       const current = await readExpectedSnapshot(reader, entity, input.expectedVersion, context)
       const revision = buildRevision(entity, input.parentRevisionId, current, context.actor.userId)
+      if (d1) assertFitsRow(revision)
       return { checks: d1 ? [snapshotStillHolds(entity, current)] : [], writes: [insertRevisionStatement(revision)], saved: { id: revision.id }, result: revision }
     },
   })
@@ -737,10 +708,9 @@ async function planRestore(db: FieldsRevisionReader, ref: EntityRef, source: Fie
   } : undefined
   const snapshot = await projectEntitySnapshot(await projectFieldNodes(db, nodes.map(node => ({ ...node })), context), [], block)
   const revision = buildRevision(ref, parentRevisionId, snapshot, userId)
-  bytes(revision.definitionVersions)
-  bytes(revision.values)
+  if (d1) assertFitsRow(revision)
   const writes = [sql`DELETE FROM field_value_nodes WHERE entity_type = ${ref.entityType} AND entity_id = ${ref.entityId}`]
-  if (nodes.length) writes.push(...(d1 ? [insertRestoredNodes(nodes)] : nodes.map(insertNode)))
+  if (nodes.length) writes.push(...(d1 ? insertNodesOnD1(nodes) : nodes.map(insertNode)))
   if (source.blockDocument && block) writes.push(blockSnapshotStatement(ref, source.blockDocument, block.definitionVersions, parentRevisionId, userId, block.version))
   else if (current.blockDocument) writes.push(deleteBlockSnapshot(ref))
   writes.push(insertRevisionStatement(revision))
@@ -768,15 +738,26 @@ export async function restoreFieldsRevision(
 }
 
 function boundedRestoreValue(value: unknown): string {
-  const bytes = JSON.stringify(value)
-  if (new TextEncoder().encode(bytes).byteLength > D1_MAX_BOUND_VALUE_BYTES) {
-    throw new FieldsLifecycleError('validation', 'revision restore exceeds the D1 bound-value limit', 'd1BoundValueBytes')
-  }
-  return bytes
+  if (bytesOf(value) > D1_JSON_BYTES) throw new FieldsLifecycleError('validation', 'revision restore exceeds the D1 bound-value limit', 'd1BoundValueBytes')
+  return JSON.stringify(value)
 }
 
-/** All nodes of a record in one statement, for D1. */
-export function insertRestoredNodes(nodes: readonly FieldValueNodeRow[]): SQL {
+/** A version of a record is one row. */
+function assertFitsRow({ definitionVersions, values, blockDocument }: FieldsRevision): void {
+  if (bytesOf([definitionVersions, values, blockDocument ?? null]) > D1_ROW_BYTES) throw new FieldsLifecycleError('validation', 'the record is too large for D1 to keep as a version', 'd1BoundValueBytes')
+}
+
+/** The rows in as few statements as D1 allows. One that is too long for the others goes by itself. */
+export function insertNodesOnD1(nodes: readonly FieldValueNodeRow[]): SQL[] {
+  return byBytes(nodes, D1_JSON_BYTES).map((part) => {
+    const [node] = part
+    if (part.length > 1 || bytesOf(node) <= D1_JSON_BYTES) return insertNodesAsJson(part)
+    if (bytesOf(node!.valueText ?? node!.valueJson) > D1_ROW_BYTES) throw new FieldsLifecycleError('validation', 'a value is too large for D1', 'd1BoundValueBytes')
+    return insertNode(node!)
+  })
+}
+
+function insertNodesAsJson(nodes: readonly FieldValueNodeRow[]): SQL {
   const now = new Date().toISOString()
   return sql`INSERT INTO field_value_nodes (node_id, entity_type, entity_id, group_key, definition_revision,
     field_key, path, parent_node_id, row_id, layout_key, node_kind, ordinal, is_null, value_text, value_number,
@@ -787,7 +768,7 @@ export function insertRestoredNodes(nodes: readonly FieldValueNodeRow[]): SQL {
       json_extract(value, '$.layoutKey'), json_extract(value, '$.nodeKind'), json_extract(value, '$.ordinal'),
       json_extract(value, '$.isNull'), json_extract(value, '$.valueText'), json_extract(value, '$.valueNumber'),
       json_extract(value, '$.valueBoolean'), json_extract(value, '$.valueDateTime'), json_extract(value, '$.valueRef'),
-      json_extract(value, '$.valueJson'), ${now}, ${now} FROM json_each(${boundedRestoreValue(
+      json_extract(value, '$.valueJson'), ${now}, ${now} FROM json_each(${JSON.stringify(
         // SQLite would shorten a number with many digits, so it goes as text.
         nodes.map((node) => node.valueNumber === null ? node : { ...node, valueNumber: String(node.valueNumber) }),
       )})`

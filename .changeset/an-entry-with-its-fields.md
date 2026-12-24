@@ -25,3 +25,5 @@ The calls that prepared a part of a D1 batch are gone. Use these, or put several
 - Gone from `@openprim/fields`: the types `D1BlockDocumentMutationOptions`, `D1FieldsRestoreMutation` and `D1FieldsRestoreResult`.
 - New in `@openprim/fields`: `saveBlocks`, `recordOptions`, and `parentRevisionId` for `listFieldsRevisions`, which finds the fields that belong to one version of yours.
 - New in `@openprim/content`: `updateEntry` and `restoreRevision` take a `revisionId` of yours for the version that they keep.
+
+On D1, `saveEntry` keeps the fields and blocks as one version, which can have about 1.9 MB. For an entry with more, it refuses. Shorten a field with `setValues` first, which keeps no version.

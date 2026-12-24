@@ -1,6 +1,7 @@
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import { isD1Client } from '@openprim/db/locking'
+import { byBytes, bytesOf, D1_JSON_BYTES } from '../d1-size.js'
 import { FieldsLifecycleError } from '../definition-lifecycle.js'
 import { legacyFieldGroupToFinalDefinition } from '../definitions-pure.js'
 import { registerFieldGroups } from '../groups.js'
@@ -29,8 +30,6 @@ export interface MoveOldFieldsOptions {
 
 const CHUNK_BYTES = 500_000
 const D1_CHUNKS_PER_CALL = 10
-/** D1 takes 2 MB for one value, and a statement gets the nodes as one. */
-const D1_JSON_BYTES = 1_000_000
 
 /**
  * Copies what earlier versions saved in `field_values` and `field_groups` to the tables that are used now. Run it once, after
@@ -204,24 +203,6 @@ function inChunks(nodes: readonly MigratedFieldValueNode[]): MigratedFieldValueN
   }
   return byBytes([...together.values()], CHUNK_BYTES).map((parts) => parts.flat())
 }
-
-/** Fills each part up to the limit. Something that is larger by itself gets a part of its own. */
-function byBytes<T>(items: readonly T[], limit: number): T[][] {
-  const parts: T[][] = []
-  let bytes = Infinity
-  for (const item of items) {
-    const size = bytesOf(item)
-    if (bytes + size > limit) {
-      parts.push([])
-      bytes = 0
-    }
-    parts.at(-1)!.push(item)
-    bytes += size
-  }
-  return parts
-}
-
-const bytesOf = (value: unknown): number => new TextEncoder().encode(JSON.stringify(value)).byteLength
 
 function inserts(db: FieldsDb, nodes: readonly MigratedFieldValueNode[]): SQLWrapper[] {
   const now = new Date()

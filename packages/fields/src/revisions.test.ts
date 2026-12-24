@@ -200,8 +200,16 @@ describe('fields revisions', () => {
     expect(await diffFieldsRevisions(client, actor, { ref: entry, leftRevisionId: source.id, rightRevisionId: restored.revision.id }, options)).toEqual({ valuePaths: [], blockNodes: [] })
   }, 30_000)
 
-  it('refuses a record that is too large for D1', async () => {
+  it('keeps and restores more than D1 takes in one value', async () => {
     const { client, expectedVersion } = await d1RevisionFixture(10, 110_000)
+    const command = { ref: entry, expectedVersion, operationId: 'revision:d1-more', parentRevisionId: 'content-revision-more' }
+    const { id } = await captureFieldsRevision(client, actor, command, options)
+    const restored = await restoreFieldsRevision(client, actor, { ...command, operationId: 'restore:d1-more', revisionId: id }, options)
+    expect((await getValues(client, entry)).version).toBe(restored.version)
+  }, 30_000)
+
+  it('refuses to keep a version that is too large for D1', async () => {
+    const { client, expectedVersion } = await d1RevisionFixture(10, 200_000)
     await expect(captureFieldsRevision(client, actor, { ref: entry, expectedVersion, operationId: 'revision:d1-oversized', parentRevisionId: 'content-revision-oversized' }, options)).rejects.toMatchObject({ code:'validation', field:'d1BoundValueBytes' })
   }, 30_000)
 
