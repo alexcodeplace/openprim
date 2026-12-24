@@ -895,7 +895,7 @@
       ]
     },
     "@openprim/entitlements": {
-      "version": "0.4.1",
+      "version": "0.4.2",
       "directory": "packages/entitlements",
       "description": "Subscription plans and feature gating for TypeScript apps: who has which plan, and what it includes. Drizzle and Postgres.",
       "deps": [
@@ -1668,7 +1668,7 @@
       ]
     },
     "@openprim/tenancy": {
-      "version": "0.5.1",
+      "version": "0.5.2",
       "directory": "packages/tenancy",
       "description": "Teams, roles and permissions (RBAC) for multi-tenant TypeScript apps. Drizzle on Postgres or Cloudflare D1.",
       "deps": [],
