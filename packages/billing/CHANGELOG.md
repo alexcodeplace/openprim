@@ -1,5 +1,25 @@
 # @openprim/billing
 
+## 0.6.1
+
+### Patch Changes
+
+- d57d0ee: `paypal` refuses `sandbox: true` at once when `apiBaseUrl` is the address of PayPal's live site. Leave one of the two out. Every other `apiBaseUrl` goes with `sandbox` as before.
+- d556d55: The README of each of these packages begins with an install line that has everything its first example needs. The first examples of `commerce-catalog`, `commerce-checkout-react` and `commerce-inventory` are new, and the others import all that they use.
+- c144438: Refunds in currencies without decimals. **Update both packages together.** `ledger` is an optional peer of `billing` now, so your package manager tells you when yours is too old. It doesn't install it for you.
+  
+  - **ISK and UGX with Stripe.** When Stripe reports a refund again that version 0.5.0 or earlier had booked, it is found, and not booked a second time. Those versions booked a hundred times the amount, as Stripe counts these two. The old entry stays as it is, so correct it with one of your own if you have not done that yet.
+  - **`paypal.refundSale`** refunds a payment of a subscription in every currency that a subscription can have, such as JPY, HUF, TWD and CHF. Before, it knew six of them.
+  
+  In `@openprim/ledger`, `sameAs` of `appendEntry` takes `otherDeltas`: other amounts that the entry may be saved with.
+- c144438: `stripeSaved` charges saved payment methods also when you set `apiVersion`, or your own Stripe client, to version `2026-09-30.endive` or later. Stripe refused such a charge with `payment_method_types_no_longer_supported`, and took nothing. With the version that this package uses by itself, nothing changes.
+- Updated dependencies [338591b]
+- Updated dependencies [69bc953]
+- Updated dependencies [c144438]
+- Updated dependencies [9680577]
+  - @openprim/util@0.6.1
+  - @openprim/ledger@0.3.1
+
 ## 0.6.0
 
 ### Minor Changes

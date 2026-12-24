@@ -1,5 +1,14 @@
 # @openprim/db
 
+## 0.5.1
+
+### Patch Changes
+
+- 69bc953: The README of each of these packages begins with an install line that has everything its first example needs, and the examples of `ai`, `cache` and `realtime` are new.
+- Updated dependencies [338591b]
+- Updated dependencies [69bc953]
+  - @openprim/util@0.6.1
+
 ## 0.5.0
 
 ### Minor Changes

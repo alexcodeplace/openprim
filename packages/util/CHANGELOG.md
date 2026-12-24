@@ -1,5 +1,12 @@
 # @openprim/util
 
+## 0.6.1
+
+### Patch Changes
+
+- 338591b: `useList`: "Load more" works from the moment the first page is on the screen. A press right after it appeared could be lost.
+- 69bc953: The README of each of these packages begins with an install line that has everything its first example needs, and the examples of `ai`, `cache` and `realtime` are new.
+
 ## 0.6.0
 
 ### Minor Changes

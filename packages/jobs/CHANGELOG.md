@@ -1,5 +1,14 @@
 # @openprim/jobs
 
+## 0.6.1
+
+### Patch Changes
+
+- 69bc953: The README of each of these packages begins with an install line that has everything its first example needs, and the examples of `ai`, `cache` and `realtime` are new.
+- 6a201ff: `pushSchema` of `/engine-better-auth`, `/oidc-provider-better-auth`, `@openprim/jobs` and `/outbox` throws when your app already has another table with the same name, such as `session`, `account`, `jobs` or `outbox`. Before, the first sign-in or job failed.
+- Updated dependencies [69bc953]
+  - @openprim/db@0.5.1
+
 ## 0.6.0
 
 ### Minor Changes

@@ -1,5 +1,12 @@
 # @openprim/uploads
 
+## 0.4.1
+
+### Patch Changes
+
+- 69bc953: The README of each of these packages begins with an install line that has everything its first example needs, and the examples of `ai`, `cache` and `realtime` are new.
+- 9680577: Several servers can start at the same moment and all call `pushSchema`, or the other installers such as `pushAccountsSchema`. They create the tables one after the other. Inside a transaction of yours, the other servers wait until it has ended, so give every installer in it that transaction and not your `db`.
+
 ## 0.4.0
 
 ### Minor Changes

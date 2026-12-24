@@ -1,5 +1,14 @@
 # @openprim/menus-react
 
+## 0.2.1
+
+### Patch Changes
+
+- cb415d5: `useMenuTree` keeps showing a change that is still being saved when the menu loads again meanwhile. When one of two changes fails, no entry of the other one goes missing.
+- Updated dependencies [338591b]
+- Updated dependencies [69bc953]
+  - @openprim/util@0.6.1
+
 ## 0.2.0
 
 ### Minor Changes
