@@ -1,6 +1,7 @@
 import type { TransactionalDatabase } from '@openprim/db'
 import { d1 as openprimD1, type PortableQuerier } from '@openprim/db/d1'
 import { pglite } from '@openprim/db/pglite'
+import { system } from '@openprim/util/actor'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -176,6 +177,70 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('invitations on %s'
     await expect(make({ send: undefined }).sendWaiting()).rejects.toBeInstanceOf(TypeError)
   })
 
+  it.each([['an error', () => ({ data: null, error: { message: 'no such domain' } })], ['a bad answer', () => new Response(null, { status: 500 })]])('stay when send gives back %s', async (_what, answer) => {
+    const onError = vi.fn()
+    expect(await make({ send: async () => answer(), onError }).invite(await as('adam'), { email: 'new@example.com', roleKey: 'viewer' })).toMatchObject({ sentAt: null })
+    expect(onError).toHaveBeenCalledTimes(1)
+    now = new Date(now.getTime() + 3 * 60_000)
+    expect(await make({ send: async (email) => { sent.push(email); return { data: { id: '1' }, error: null } } }).sendWaiting()).toBe(1)
+    expect(await make().find(sent[0]!.secret)).not.toBeNull()
+  })
+
+  it('work as long as the one who invited may give the role, or until somebody else stands behind them', async () => {
+    await invite()
+    await make({ send: undefined }).invite(await as('adam'), { email: 'waits@example.com', roleKey: 'viewer' })
+    const { secret } = sent[0]!
+    const nina = { userId: 'nina', email: 'new@example.com' }
+    const isOver = async () => {
+      expect(await make().find(secret)).toBeNull()
+      await expect(make().accept(secret, nina)).rejects.toSatisfy(isInvitationOverError)
+    }
+    await store.setMemberRole(id, 'adam', 'viewer')
+    await isOver()
+    await store.setMemberRole(id, 'adam', 'admin')
+    expect(await make().find(secret)).not.toBeNull()
+    await store.freezeMember(id, 'adam')
+    await isOver()
+    await store.removeMember(id, 'adam')
+    await isOver()
+    // Nor does an email go out whose link would open nothing.
+    expect(await make().sendWaiting()).toBe(0)
+    expect(await memberIds()).not.toContain('nina')
+
+    const waits = (await make().list(await as('olga'))).find(({ email }) => email === 'waits@example.com')!
+    await make().sendAgain(await as('olga'), waits.id)
+    expect(await make().accept(sent[1]!.secret, { userId: 'walt', email: 'waits@example.com' })).toMatchObject({ roleKey: 'viewer' })
+    // The first link works again, and there is no second email.
+    expect(await invite('new@example.com', 'viewer', 'olga')).toMatchObject({ invitedBy: 'adam', sentAt: now })
+    expect(sent).toHaveLength(2)
+    expect(await make().accept(secret, nina)).toMatchObject({ roleKey: 'viewer' })
+  })
+
+  it('give no role that can do more by now than the one who invited, and none that is gone', async () => {
+    await invite()
+    const { secret } = sent[0]!
+    for (const changed of [{ ...roles, viewer: ['billing:manage'] }, { owner: roles.owner, admin: roles.admin }]) {
+      const later = make({ roles: changed })
+      expect(await later.find(secret)).toBeNull()
+      await expect(later.accept(secret, { userId: 'nina', email: 'new@example.com' })).rejects.toSatisfy(isInvitationOverError)
+    }
+    expect(await make().find(secret)).not.toBeNull()
+  })
+
+  it('come from members and from the app itself, and from nobody else', async () => {
+    const outside = { userId: 'support', tenantId: id, capabilities: roles.owner }
+    await expect(make().invite(outside, { email: 'new@example.com', roleKey: 'viewer' })).rejects.toMatchObject(DENIED)
+    await make().invite({ ...system, tenantId: id }, { email: 'boss@example.com', roleKey: 'owner' })
+    await expect(make().sendAgain(outside, (await make().list(outside))[0]!.id)).rejects.toMatchObject(DENIED)
+    expect(await make().accept(sent[0]!.secret, { userId: 'bea', email: 'boss@example.com' })).toMatchObject({ roleKey: 'owner' })
+  })
+
+  it('know an address with capital letters and with a plus', async () => {
+    await invite('Dan+Work@Example.com')
+    await expect(make().accept(sent[0]!.secret, { userId: 'dan', email: 'dan@example.com' })).rejects.toSatisfy(isInvitationAddressError)
+    expect(await make().accept(sent[0]!.secret, { userId: 'dan', email: 'dan+WORK@example.com' })).toMatchObject({ userId: 'dan' })
+  })
+
   it('count for each person, whatever team they are for', async () => {
     const other = await store.createTenant({ slug: 'other', name: 'Other', ownerId: 'olga' })
     await invite('a@example.com', 'viewer', 'olga')
@@ -279,6 +344,31 @@ it('are saved in the transaction of the app, and the email goes out after it', a
     expect(await invited.sendWaiting()).toBe(1)
     expect(send).toHaveBeenCalledTimes(1)
   } finally {
+    await stop()
+  }
+}, 60_000)
+
+it('wait a minute for an email and not longer', async () => {
+  const { db, stop } = await postgres()
+  try {
+    await pushSchema(db)
+    const { id } = await dbTenants(db).createTenant({ slug: 'acme', name: 'Acme', ownerId: 'olga' })
+    let started = () => {}
+    const sending = new Promise<void>((resolve) => { started = resolve })
+    const onError = vi.fn()
+    const invited = createInvitations({
+      db, roles, manage: 'members:manage', rateLimit: { limit: async () => ({ success: true }) }, onError,
+      send: () => { started(); return new Promise(() => {}) },
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const inviting = invited.invite({ userId: 'olga', tenantId: id, capabilities: roles.owner }, { email: 'new@example.com', roleKey: 'viewer' })
+    await sending
+    await vi.advanceTimersByTimeAsync(60_000)
+    vi.useRealTimers()
+    expect(await inviting).toMatchObject({ sentAt: null })
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'send took longer than a minute' }), expect.anything())
+  } finally {
+    vi.useRealTimers()
     await stop()
   }
 }, 60_000)

@@ -11,6 +11,8 @@ export const invitations = pgTable('tenancy_invitations', {
   roleKey: text('role_key').notNull(),
   /** The user who invited them. */
   invitedBy: text('invited_by').notNull(),
+  /** The member whose rights it rests on: who invited, or who sent it again or changed it last. Null when the app itself did. */
+  vouchedBy: text('vouched_by'),
   createdAt: time('created_at').notNull(),
   expiresAt: time('expires_at').notNull(),
   /** Of the link in the last email. Null before the first one. The link itself is nowhere. */
@@ -37,6 +39,7 @@ const creationSql = (at: 'timestamptz' | 'text'): readonly string[] => [
     email text NOT NULL,
     role_key text NOT NULL,
     invited_by text NOT NULL,
+    vouched_by text,
     created_at ${at} NOT NULL,
     expires_at ${at} NOT NULL,
     secret_hash text,

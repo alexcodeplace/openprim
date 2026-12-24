@@ -4,7 +4,8 @@ import { writeOnce } from '@openprim/db/one-write'
 import type { D1Client, PortableQuerier } from '@openprim/db/d1'
 import { and, asc, eq, sql, type SQL } from 'drizzle-orm'
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core'
-import { AlreadyMemberError, LastOwnerError, NotAMemberError, NotTheOwnerError, SlugTakenError, TenantNotFoundError, type Membership, type TenancyStore, type Tenant } from '../index.js'
+import { AlreadyMemberError, LastOwnerError, MemberChangedError, NotAMemberError, NotTheOwnerError, SlugTakenError, TenantNotFoundError, type Membership, type MemberState, type TenancyStore, type Tenant } from '../index.js'
+import { holdTeam } from './hold.js'
 import { members, tenants, type TenantSchema } from './schema.js'
 
 export { pushSchema } from './migrate.js'
@@ -35,31 +36,34 @@ export function dbTenants<S extends TenantSchema>(client: TransactionalDatabase<
   const inTurn = <T>(work: (on: Querier<S>) => Promise<T>): Promise<T> =>
     isD1Client(client) ? work(db) : db.transaction(work, { isolationLevel: 'read committed' })
 
-  /**
-   * Two owners who leave at the same moment wait for each other here, so the second one finds out that they are the last. In a transaction of
-   * the app at `repeatable read`, the second one would not see it. At `serializable`, Postgres stops one of them.
-   */
-  async function waitForOthers(on: Querier<S>, tenantId: string): Promise<void> {
-    const [team] = await on.select({ level: sql<string>`current_setting('transaction_isolation')` }).from(tenants).where(eq(tenants.id, tenantId)).for('no key update')
-    if (team?.level === 'repeatable read') throw new TypeError('a change of members needs a transaction at read committed, and yours is at repeatable read')
+  const isStill = (was?: MemberState) => was && and(eq(members.roleKey, was.roleKey), eq(members.status, was.status))
+  /** After a statement that changed nothing: whether there is such a member. Throws when it is not the one that somebody looked at. */
+  async function isThere(on: Querier<S>, tenantId: string, userId: string, was?: MemberState): Promise<boolean> {
+    const now = await first(on.select(membership).from(members).where(isMember(tenantId, userId)))
+    if (was && now && (now.roleKey !== was.roleKey || now.status !== was.status)) throw new MemberChangedError('this member was changed', tenantId, userId)
+    return now !== null
   }
 
   /** Runs a statement after which this member may be no owner any more. Null when there is no such member. */
-  const unlessLastOwner = <T>(tenantId: string, userId: string, act: (on: Querier<S>, where: SQL) => PromiseLike<T[]>): Promise<T | null> =>
+  const unlessLastOwner = <T>(tenantId: string, userId: string, was: MemberState | undefined, act: (on: Querier<S>, where: SQL) => PromiseLike<T[]>): Promise<T | null> =>
     inTurn(async (on) => {
-      // On D1, the check is a part of the statement.
-      if (!isD1Client(client)) await waitForOthers(on, tenantId)
-      const done = await first(act(on, and(isMember(tenantId, userId), isReplaceable(tenantId, userId))!))
-      if (!done && await first(on.select(membership).from(members).where(isMember(tenantId, userId)))) {
+      // Two owners who leave at the same moment wait for each other, so the second one finds out that they are the last. On D1, the check is a
+      // part of the statement.
+      if (!isD1Client(client)) await holdTeam(on, tenantId, 'no key update')
+      const done = await first(act(on, and(isMember(tenantId, userId), isReplaceable(tenantId, userId), isStill(was))!))
+      if (!done && await isThere(on, tenantId, userId, was)) {
         throw new LastOwnerError('the last owner has to stay', tenantId, userId)
       }
       return done
     })
 
-  async function change(tenantId: string, userId: string, set: PgUpdateSetSource<typeof members>, { mayLeaveOwners }: { mayLeaveOwners: boolean }): Promise<Membership> {
+  async function change(tenantId: string, userId: string, set: PgUpdateSetSource<typeof members>, { mayLeaveOwners, was }: { mayLeaveOwners: boolean; was: MemberState | undefined }): Promise<Membership> {
     const update = (on: Querier<S>, where: SQL) => on.update(members).set(set).where(where).returning(membership)
-    const changed = mayLeaveOwners ? await unlessLastOwner(tenantId, userId, update) : await first(update(db, isMember(tenantId, userId)))
-    if (!changed) throw new NotAMemberError('not a member', tenantId, userId)
+    const changed = mayLeaveOwners ? await unlessLastOwner(tenantId, userId, was, update) : await first(update(db, and(isMember(tenantId, userId), isStill(was))!))
+    if (!changed) {
+      await isThere(db, tenantId, userId, was)
+      throw new NotAMemberError('not a member', tenantId, userId)
+    }
     return changed
   }
 
@@ -96,15 +100,15 @@ export function dbTenants<S extends TenantSchema>(client: TransactionalDatabase<
       const tenant = await first(on.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, tenantId)))
       throw tenant ? new AlreadyMemberError('already a member', tenantId, userId) : new TenantNotFoundError('tenant not found', tenantId)
     }),
-    async removeMember(tenantId, userId) {
-      await unlessLastOwner(tenantId, userId, (on, where) => on.delete(members).where(where).returning(membership))
+    async removeMember(tenantId, userId, was) {
+      await unlessLastOwner(tenantId, userId, was, (on, where) => on.delete(members).where(where).returning(membership))
     },
-    setMemberRole: (tenantId, userId, roleKey) => change(tenantId, userId, { roleKey }, { mayLeaveOwners: roleKey !== ownerRole }),
-    freezeMember: (tenantId, userId) => change(tenantId, userId, {
+    setMemberRole: (tenantId, userId, roleKey, was) => change(tenantId, userId, { roleKey }, { mayLeaveOwners: roleKey !== ownerRole, was }),
+    freezeMember: (tenantId, userId, was) => change(tenantId, userId, {
       status: 'frozen',
       // Both read the row as it was. Whoever is frozen already keeps what they had.
       frozenFrom: sql`case when ${members.status} = 'frozen' then ${members.frozenFrom} else ${members.status} end`,
-    }, { mayLeaveOwners: true }),
+    }, { mayLeaveOwners: true, was }),
     async activateMember(tenantId, userId, from) {
       // The status is part of the statement, so somebody who is frozen at this moment stays frozen.
       const status = from === 'frozen' ? sql`coalesce(${members.frozenFrom}, 'active')` : 'active'
@@ -121,7 +125,7 @@ export function dbTenants<S extends TenantSchema>(client: TransactionalDatabase<
       .where(and(eq(members.userId, userId), eq(members.status, 'active'), eq(tenants.status, 'active'))).orderBy(asc(tenants.name), asc(tenants.id)),
     handOver: (tenantId, from, to, then) => writeOnce(client as PortableQuerier<S>, {}, async (reader) => {
       const on = reader as unknown as Querier<S>
-      if (!isD1Client(client)) await waitForOthers(on, tenantId)
+      if (!isD1Client(client)) await holdTeam(on, tenantId, 'no key update')
       const [owner, next] = [await first(on.select(membership).from(members).where(isMember(tenantId, from))), await first(on.select(membership).from(members).where(isMember(tenantId, to)))]
       if (owner?.status !== 'active' || owner.roleKey !== ownerRole) throw new NotTheOwnerError('not an owner of this team', tenantId, from)
       if (from === to || next?.status !== 'active') throw new NotAMemberError('not an active member', tenantId, to)

@@ -57,6 +57,18 @@ describe.each([['Postgres', postgres], ['D1', d1], ['the memory', memory]] as co
     expect((await store.getTenant(other.id))!.ownerId).toBe('eve')
   })
 
+  it('change a member only while they are what somebody saw', async () => {
+    const seen = { roleKey: 'viewer', status: 'active' } as const
+    await store.setMemberRole(id, 'bob', 'owner', seen)
+    for (const change of [() => store.removeMember(id, 'bob', seen), () => store.freezeMember(id, 'bob', seen), () => store.setMemberRole(id, 'bob', 'editor', seen), () => store.setMemberRole(id, 'bob', 'owner', seen)]) {
+      await expect(change()).rejects.toMatchObject({ name: 'MemberChangedError', publicError: { status: 409 } })
+    }
+    await expect(store.removeMember(id, 'ann', { roleKey: 'owner', status: 'frozen' })).rejects.toMatchObject({ name: 'MemberChangedError' })
+    expect(await rolesNow()).toEqual({ ann: 'owner', bob: 'owner' })
+    await store.removeMember(id, 'bob', { roleKey: 'owner', status: 'active' })
+    await expect(store.removeMember(id, 'ann', { roleKey: 'owner', status: 'active' })).rejects.toBeInstanceOf(LastOwnerError)
+  })
+
   it('of a user are the active ones in which they are active, by name', async () => {
     const zoo = await store.createTenant({ slug: 'zoo', name: 'Zoo', ownerId: 'bob' })
     const closed = await store.createTenant({ slug: 'closed', name: 'Closed', ownerId: 'bob' })
@@ -95,10 +107,10 @@ describe('dbTenants in a transaction of the app', () => {
     expect(await dbTenants(db).listMembers(id)).toEqual([{ tenantId: id, userId: 'bob', roleKey: 'owner', status: 'active' }])
   })
 
-  it('refuses a level at which two owners could leave at once', async () => {
-    const { id } = await dbTenants(db).createTenant({ slug: 'level', name: 'Level', ownerId: 'ann' })
+  it.each(['repeatable read', 'serializable'] as const)('refuses the level %s, at which two owners could leave at once', async (isolationLevel) => {
+    const { id } = await dbTenants(db).createTenant({ slug: isolationLevel.replace(' ', '-'), name: 'Level', ownerId: 'ann' })
     await dbTenants(db).addMember({ tenantId: id, userId: 'bob', roleKey: 'owner', status: 'active' })
-    await expect(db.transaction((tx) => dbTenants(tx).removeMember(id, 'bob'), { isolationLevel: 'repeatable read' })).rejects.toThrow('read committed')
+    await expect(db.transaction((tx) => dbTenants(tx).removeMember(id, 'bob'), { isolationLevel })).rejects.toThrow('read committed')
     expect(await dbTenants(db).listMembers(id)).toHaveLength(2)
   })
 })

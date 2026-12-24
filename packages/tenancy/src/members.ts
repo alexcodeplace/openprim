@@ -43,10 +43,8 @@ export type Members<P extends { userId: string } = { userId: string }> = {
 
 export function createMembers<P extends { userId: string } = { userId: string }>({ store, roles, manage, see = manage, people }: MembersOptions<P>): Members<P> {
   const rules = createRoleRules({ roles, manage })
-  const change = async (actor: Actor, userId: string, roleKey?: string) => {
-    await rules.assertMayChange(store, actor, userId, roleKey)
-    return teamOf(actor, manage)
-  }
+  /** Says who they are, so that the store changes them only if nobody else did in between, such as an owner who gave them a higher role. */
+  const mayChange = async (actor: Actor, userId: string, roleKey?: string) => ({ was: await rules.assertMayChange(store, actor, userId, roleKey), tenantId: teamOf(actor, manage) })
 
   return {
     async teamsOf(userId) {
@@ -62,16 +60,25 @@ export function createMembers<P extends { userId: string } = { userId: string }>
     },
     assertMayGive: rules.assertMayGive,
     async assertMayChange(actor, userId, roleKey) { await rules.assertMayChange(store, actor, userId, roleKey) },
-    setRole: async (actor, userId, roleKey) => store.setMemberRole(await change(actor, userId, roleKey), userId, roleKey),
-    remove: async (actor, userId) => store.removeMember(await change(actor, userId), userId),
-    freeze: async (actor, userId) => store.freezeMember(await change(actor, userId), userId),
+    async setRole(actor, userId, roleKey) {
+      const { tenantId, was } = await mayChange(actor, userId, roleKey)
+      return store.setMemberRole(tenantId, userId, roleKey, was)
+    },
+    async remove(actor, userId) {
+      const { tenantId, was } = await mayChange(actor, userId)
+      await store.removeMember(tenantId, userId, was)
+    },
+    async freeze(actor, userId) {
+      const { tenantId, was } = await mayChange(actor, userId)
+      return store.freezeMember(tenantId, userId, was)
+    },
     async unfreeze(actor, userId) {
-      const tenantId = await change(actor, userId)
+      const { tenantId } = await mayChange(actor, userId)
       if (!store.activateMember) throw new TypeError('your TenancyStore has no activateMember, so nobody can be let in')
       return store.activateMember(tenantId, userId, 'frozen')
     },
     async approve(actor, userId) {
-      const tenantId = await change(actor, userId)
+      const { tenantId } = await mayChange(actor, userId)
       if (!store.activateMember) throw new TypeError('your TenancyStore has no activateMember, so nobody can be let in')
       const member = await store.activateMember(tenantId, userId, 'pending_approval')
       if (member.status === 'frozen') throw new MembershipFrozenError('this member is frozen', tenantId, userId)
@@ -83,7 +90,7 @@ export function createMembers<P extends { userId: string } = { userId: string }>
       if (!member) throw new NotAMemberError('not a member', tenantId, actor.userId)
       // Without this entry, nobody would know any more that they were kept out, and an open invitation would let them in again.
       if (member.status === 'frozen') throw new MembershipFrozenError('this member is frozen', tenantId, actor.userId)
-      await store.removeMember(tenantId, actor.userId)
+      await store.removeMember(tenantId, actor.userId, member)
     },
     async handOver(actor, userId, then) {
       if (!store.handOver) throw new TypeError('your TenancyStore has no handOver')

@@ -43,7 +43,8 @@ throws `AlreadyMemberError`. The last active owner can't be removed, frozen or g
 
 These calls don't ask who makes them. For the page on which people change their team, take the ones below, which do.
 
-In a transaction of yours, `dbTenants(tx)` saves its changes together with yours, or none of them. D1 has no transactions.
+In a transaction of yours, `dbTenants(tx)` saves its changes together with yours, or none of them. Leave it at `read committed`, which is what Postgres does by
+itself: at another level, two owners could leave at once, so most changes of members throw there. D1 has no transactions.
 
 ## The page of a team
 
@@ -66,7 +67,8 @@ await members.teamsOf(signedInUserId) // [{ id, slug, name, ownerId, roleKey }],
 ```
 
 - Nobody gives a role that can do more than they can themselves, or changes a member who can. Nobody changes themselves. Both throw
-  `PermissionDeniedError`, and a role that you don't have throws `UnknownRoleError`.
+  `PermissionDeniedError`, and a role that you don't have throws `UnknownRoleError`. When somebody else changes the member at the same moment, it is
+  a `MemberChangedError`, a 409.
 - `freeze`, `unfreeze` and `approve` follow the same rules. `leave(actor)` is for everybody, except the last owner and members who are frozen.
 - With `handOver`, the owner gets another role, `{ roleKey: 'viewer' }`, or leaves. It is one step, so the team always has an owner. The new one
   has to be an active member.
@@ -105,11 +107,15 @@ await invitations.accept(secret, { userId, email }) // the user who is signed in
   throws `InvitationAddressError`, and the link still works. With `{ userId, anyAddress: true }`, everybody who has the link can come in.
 - A link works once and for 7 days, or as many `days` as you say. The database keeps only its hash. The `#` keeps it out of the logs of your server.
 - `takeBack(actor, id)` ends it. `sendAgain(actor, id)` sends a new link and ends the one before.
-- For an address with an open invitation, `invite` changes the role and sends no second email. When you remove somebody, look at the invitations that they
-  made: those stay open.
+- For an address with an open invitation, `invite` changes the role and sends no second email.
+- **An invitation works as long as the one who made it is an active member who may give this role.** When they leave, are frozen or get a lower role, it opens
+  nothing. It stays in the list, and works again when another member calls `sendAgain`, or `invite` with the same address.
+- Your own code can invite with `{ ...system, tenantId }`, with `system` from `@openprim/util/actor`. Those rest on nobody. Anybody else who is no active
+  member of the team can't.
 - Nobody can find out who has an account. With `people`, as above but with an `email` for each, `invite` throws `AlreadyMemberError` for a member of this
   team, whom everybody who may invite can see anyway.
-- When `send` fails, the invitation stays, with `sentAt: null`. Call `invitations.sendWaiting()` from a timer, and it tries again.
+- `send` has failed when it throws, takes longer than a minute, or gives back an `error` or a `Response` that is not ok. The invitation stays, with
+  `sentAt: null`. Call `invitations.sendWaiting()` from a timer, and it tries again.
 - `alsoSave: (change, db) => [auditStatement(db, …)]` saves an entry in your log together with every change, or neither. `auditStatement` is from `@openprim/audit`.
 - It needs the tables of `dbTenants`. With Drizzle Kit, export `invitations` beside `tenants` and `members`. For D1, `invitationsD1Sql()` gives the statements.
 
@@ -140,6 +146,8 @@ If you have team tables already, implement `TenancyStore` over them:
   invited gets in without an approval.
 - `listTeamsOf` and `handOver` are optional, too. Without them, `teamsOf` and `handOver` of `createMembers` throw. Let `handOver` change both members and
   `ownerId` in one transaction, and look there whether the one who hands over is still an owner.
+- `removeMember`, `setMemberRole` and `freezeMember` get what the member was as `was`. Make it a part of the statement, and throw `MemberChangedError` when
+  it does not fit any more, so that nobody changes a member who got a higher role a moment ago.
 - Put a unique index on the slug. Without one, a second team with the same slug can be the answer of `getTenantBySlug`.
 
 For tests, `createMemoryTenancyStore` keeps everything in memory. It takes `ownerRole` and keeps the last owner, too, but doesn't

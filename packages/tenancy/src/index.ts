@@ -27,6 +27,9 @@ export type Membership = {
   status: MembershipStatus
 }
 
+/** What a member was when somebody looked whether they may be changed. */
+export type MemberState = Pick<Membership, 'roleKey' | 'status'>
+
 /** A team that somebody is in. */
 export type TeamOfUser = Pick<Tenant, 'id' | 'slug' | 'name' | 'ownerId'> & {
   /** What they are in this team. */
@@ -50,10 +53,11 @@ export type TenancyStore = {
   getTenantBySlug(slug: string): Promise<Tenant | null>
   suspendTenant(tenantId: string): Promise<Tenant>
   addMember(membership: Membership): Promise<Membership>
-  removeMember(tenantId: string, userId: string): Promise<void>
-  setMemberRole(tenantId: string, userId: string, roleKey: string): Promise<Membership>
+  /** With `was`, here and below: only while the member is still that. Otherwise it changes nothing and throws `MemberChangedError`. */
+  removeMember(tenantId: string, userId: string, was?: MemberState): Promise<void>
+  setMemberRole(tenantId: string, userId: string, roleKey: string, was?: MemberState): Promise<Membership>
   /** Remembers the status that the member had, for `activateMember`. Freezing somebody twice changes nothing. */
-  freezeMember(tenantId: string, userId: string): Promise<Membership>
+  freezeMember(tenantId: string, userId: string, was?: MemberState): Promise<Membership>
   /**
    * Changes a member who has the status `from` at this moment, and leaves everybody else as they are. An invited one becomes active. A
    * frozen one gets back the status from before, so whoever was only invited still has to be approved. Returns the member as they are
@@ -189,6 +193,19 @@ export class LastOwnerError extends TenancyError {
   }
 }
 
+/** Somebody else changed this member at the same moment. Look at them again, and then decide. */
+export class MemberChangedError extends TenancyError {
+  get publicError() { return { code: 'MEMBER_CHANGED', status: 409 } }
+  override readonly name = 'MemberChangedError'
+  constructor(
+    message: string,
+    readonly tenantId: string,
+    readonly userId: string,
+  ) {
+    super(message)
+  }
+}
+
 /** Only an owner can hand a team over. */
 export class NotTheOwnerError extends TenancyError {
   get publicError() { return { code: 'NOT_THE_OWNER', status: 403 } }
@@ -301,6 +318,11 @@ export function createMemoryTenancyStore({ ownerRole = 'owner' }: { ownerRole?: 
     if (owners.length === 1 && owners[0]?.userId === userId) throw new LastOwnerError('the last owner has to stay', tenantId, userId)
   }
 
+  const assertStill = (tenantId: string, userId: string, was?: MemberState) => {
+    const now = memberships.get(memberKey(tenantId, userId))
+    if (was && now && (now.roleKey !== was.roleKey || now.status !== was.status)) throw new MemberChangedError('this member was changed', tenantId, userId)
+  }
+
   return {
     async createTenant(input) {
       // The owner becomes a member with rights, so a visitor without a user ID must never be the same person.
@@ -340,12 +362,14 @@ export function createMemoryTenancyStore({ ownerRole = 'owner' }: { ownerRole?: 
       beforeFreeze.delete(key)
       return membership
     },
-    async removeMember(tenantId, userId) {
+    async removeMember(tenantId, userId, was) {
+      assertStill(tenantId, userId, was)
       keepAnOwner(tenantId, userId)
       memberships.delete(memberKey(tenantId, userId))
       beforeFreeze.delete(memberKey(tenantId, userId))
     },
-    async setMemberRole(tenantId, userId, roleKey) {
+    async setMemberRole(tenantId, userId, roleKey, was) {
+      assertStill(tenantId, userId, was)
       const key = memberKey(tenantId, userId)
       const existing = memberships.get(key)
       if (!existing) throw new NotAMemberError('not a member', tenantId, userId)
@@ -354,7 +378,8 @@ export function createMemoryTenancyStore({ ownerRole = 'owner' }: { ownerRole?: 
       memberships.set(key, updated)
       return updated
     },
-    async freezeMember(tenantId, userId) {
+    async freezeMember(tenantId, userId, was) {
+      assertStill(tenantId, userId, was)
       const key = memberKey(tenantId, userId)
       const existing = memberships.get(key)
       if (!existing) throw new NotAMemberError('not a member', tenantId, userId)

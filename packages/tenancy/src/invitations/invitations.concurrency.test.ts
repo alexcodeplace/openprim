@@ -53,6 +53,39 @@ describe('at the same moment', () => {
     expect((await store.getTenant(id))!.ownerId).toBe(owners[0]!.userId)
   })
 
+  it('somebody who is added while they accept stays what they were added as', async () => {
+    await make().invite(ann(), { email: 'new@example.com', roleKey: 'viewer' })
+    const other = await pg.pool.connect()
+    try {
+      await other.query('begin')
+      const { rows: [session] } = await other.query<{ pid: number }>('select pg_backend_pid() as pid')
+      await other.query("insert into tenancy_members (tenant_id, user_id, role_key, status) values ($1, 'nina', 'editor', 'active')", [id])
+      const accepting = make().accept(sent[0]!.secret, { userId: 'nina', email: 'new@example.com' }).catch((error: unknown) => error)
+      await vi.waitFor(async () => {
+        const { rows } = await pg.pool.query<{ n: string }>('select count(*) as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [session!.pid])
+        expect(Number(rows[0]!.n)).toBeGreaterThan(0)
+      }, { timeout: 10_000, interval: 10 })
+      await other.query('commit')
+      expect(await accepting).toEqual({ tenantId: id, userId: 'nina', roleKey: 'editor', status: 'active' })
+    } finally {
+      await other.query('rollback')
+      other.release()
+    }
+    expect(await store.getMembership(id, 'nina')).toMatchObject({ roleKey: 'editor' })
+  })
+
+  it('adding and accepting give one member and no error of the database', async () => {
+    for (const n of FIVE) {
+      await make().invite(ann(), { email: `${n}@example.com`, roleKey: 'viewer' })
+      const [added, accepted] = await Promise.allSettled([
+        store.addMember({ tenantId: id, userId: `user-${n}`, roleKey: 'viewer', status: 'active' }), make().accept(sent.at(-1)!.secret, { userId: `user-${n}`, email: `${n}@example.com` }),
+      ])
+      expect(accepted).toMatchObject({ status: 'fulfilled' })
+      if (added!.status === 'rejected') expect(added!.reason).toMatchObject({ name: 'AlreadyMemberError' })
+    }
+    expect(await store.listMembers(id)).toHaveLength(6)
+  })
+
   it.each(['remove', 'freeze'] as const)('a new owner whom somebody wants to %s: the team keeps an active owner', async (how) => {
     await store.addMember({ tenantId: id, userId: 'bob', roleKey: 'viewer', status: 'active' })
     // Somebody holds the team, so that both wait and then come one after the other.

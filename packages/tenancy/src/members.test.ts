@@ -76,6 +76,22 @@ describe('members', () => {
     await expect(page.leave(await as('stranger'))).rejects.toMatchObject({ name: 'NotAMemberError' })
   })
 
+  it('stay when they get a higher role, or are kept out, between the look and the change', async () => {
+    const changing = (change: () => Promise<unknown>) => createMembers({ store: { ...store, getMembership: async (teamId, userId) => {
+      const member = await store.getMembership(teamId, userId)
+      await change()
+      return member
+    } }, roles, manage: 'members:manage' })
+    const adam = await as('adam'), vic = await as('vic')
+    for (const act of [(on: Members) => on.remove(adam, 'vic'), (on: Members) => on.freeze(adam, 'vic'), (on: Members) => on.setRole(adam, 'vic', 'admin')]) {
+      await store.setMemberRole(id, 'vic', 'viewer')
+      await expect(act(changing(() => store.setMemberRole(id, 'vic', 'owner')))).rejects.toMatchObject({ name: 'MemberChangedError' })
+      expect(await store.getMembership(id, 'vic')).toMatchObject({ roleKey: 'owner', status: 'active' })
+    }
+    await expect(changing(() => store.freezeMember(id, 'vic')).leave(vic)).rejects.toMatchObject({ name: 'MemberChangedError' })
+    expect(await store.getMembership(id, 'vic')).toMatchObject({ status: 'frozen' })
+  })
+
   it('become the owner only through the owner', async () => {
     await expect(page.handOver(await as('adam'), 'vic', { leave: true })).rejects.toMatchObject({ name: 'NotTheOwnerError' })
     const olga = await as('olga')

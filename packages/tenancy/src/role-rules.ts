@@ -33,7 +33,15 @@ export function createRoleRules({ roles, manage }: RoleRuleOptions) {
     if (!mayExist(roles, roleKey)) throw new UnknownRoleError(roleKey)
   }
 
+  /** The same for somebody who is not here now: whether a member with `held` may give `roleKey`. */
+  async function mayGive({ userId, tenantId, roleKey: held }: Pick<Membership, 'userId' | 'tenantId' | 'roleKey'>, roleKey: string): Promise<boolean> {
+    if (!mayExist(roles, roleKey)) return false
+    const own = new Set(await resolveCapabilities({ userId, tenantId, roleKey: held }))
+    return own.has(manage) && (await resolveCapabilities({ userId, tenantId, roleKey })).every((each) => own.has(each))
+  }
+
   return {
+    mayGive,
     assertHolds,
     assertMayGive,
     async assertMayChange(store: Pick<TenancyStore, 'getMembership'>, actor: Actor, userId: string, roleKey?: string): Promise<Membership> {
