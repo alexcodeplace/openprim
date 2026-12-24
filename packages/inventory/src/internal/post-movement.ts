@@ -468,7 +468,7 @@ export async function postMovement(
         quantityRemaining: numericField(layer, 'qty_remaining'),
         unitCost: numericField(layer, 'unit_cost'),
       }))
-      // Versions up to 0.1.7 kept goods in the layers that had gone out before they came in.
+      // Versions up to 0.1.8 kept goods in the layers that had gone out before they came in.
       const goneAlready = sumOf(fifoLayers) - Math.max(0, currentOnHand)
       if (goneAlready > 0) fifoLayers = consumeFifo(fifoLayers, goneAlready).updatedLayers
 
@@ -563,7 +563,7 @@ const nextCreatedAt = ({ tenantId, itemId, locationId }: Position) => sql`GREATE
     AND earlier.location_id = ${locationId}::uuid
 ))`
 
-/** The reference of a correction: whose cost it corrects, what came in, the ID of the corrected movement, and how many. Up to 0.1.7 it had no ID. */
+/** The reference of a correction: whose cost it corrects, what came in, the ID of the corrected movement, and how many. Up to 0.1.8 it had no ID. */
 const CORRECTION = /^(.*?):trueup:[^:]+(?::([^:]+))?:q:(\d+(?:\.\d+)?)$/s
 
 /**

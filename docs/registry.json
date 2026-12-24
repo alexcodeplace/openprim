@@ -908,7 +908,7 @@
       ]
     },
     "@openprim/fields": {
-      "version": "0.5.1",
+      "version": "0.5.2",
       "directory": "packages/fields",
       "description": "Custom fields and content blocks for any record, with filters. Drizzle on Postgres or Cloudflare D1.",
       "deps": [
@@ -1119,7 +1119,7 @@
       ]
     },
     "@openprim/inventory": {
-      "version": "0.1.8",
+      "version": "0.1.9",
       "directory": "packages/inventory",
       "description": "Stock across several locations: receipts, transfers, counts and cost of goods.",
       "deps": [
