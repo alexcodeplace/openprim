@@ -11,7 +11,7 @@ import type {
   ContentDefinitionAuthorization,
   ContentDefinitionEffects,
 } from './definition-lifecycle.js'
-import type { ContentPrincipal } from './authz.js'
+import type { Actor } from '@openprim/util/actor'
 import { readRows, type ContentSqlReader } from './rows.js'
 
 export type ContentStatusDateLabel = 'published' | 'scheduled' | 'lastModified' | 'created'
@@ -190,7 +190,7 @@ export async function resolveContentStatus(
 
 export function planCreateContentStatus(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: { definition: ContentStatusDefinition; operationId: string },
   authorization: ContentDefinitionAuthorization,
   opts: { codeStatuses?: readonly CodeContentStatus[] },
@@ -199,19 +199,19 @@ export function planCreateContentStatus(
     invalid('must be an object', 'definition')
   }
   const definition = normalizeContentStatusDefinition(input.definition)
-  return planCreateContentDefinition(db, principal, { ...input, kind: 'status', definition, code: opts.codeStatuses }, authorization,
+  return planCreateContentDefinition(db, actor, { ...input, kind: 'status', definition, code: opts.codeStatuses }, authorization,
     (normalized, canonicalHash) => ({ ...normalized, origin: 'db', version: 1, revision: 1, active: true, canonicalHash }))
 }
 
 export async function createContentStatus(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: { definition: ContentStatusDefinition; operationId: string },
   authorization: ContentDefinitionAuthorization,
   effects: ContentDefinitionEffects,
   opts: { codeStatuses?: readonly CodeContentStatus[] } = {},
 ): Promise<ResolvedContentStatus> {
-  return executeContentDefinitionCreation(db, await planCreateContentStatus(db, principal, input, authorization, opts), effects)
+  return executeContentDefinitionCreation(db, await planCreateContentStatus(db, actor, input, authorization, opts), effects)
 }
 
 export const __contentStatusInternals = Object.freeze({ statusRows, parseStatus, bool })

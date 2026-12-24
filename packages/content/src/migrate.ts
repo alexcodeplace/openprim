@@ -1,7 +1,7 @@
 import * as drizzle from 'drizzle-orm'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
 import { planTerms, readArchiveTerm, writeTerms, type ArchiveMode } from './archive-terms.js'
-import { assertRight, type Actor } from './actor.js'
+import { assertCan, type Actor } from '@openprim/util/actor'
 import {
   UUID_RE,
   type ContentEntry,
@@ -13,7 +13,7 @@ import {
 } from './model.js'
 import { contentEntries, contentEntryTerms, contentStatusDefinitions, contentTerms, contentTypeDefinitions, type ContentSchema } from './schema.js'
 
-export type { Actor } from './actor.js'
+export type { Actor } from '@openprim/util/actor'
 export type { Sanitize } from './model.js'
 
 export type ContentArchiveEntry = Omit<ContentEntry, keyof ContentEntryCompletion> & Partial<ContentEntryCompletion>
@@ -269,7 +269,7 @@ export async function exportContent(
   actor: Actor,
   opts: { types?: string[]; includeSettings?: boolean } = {},
 ): Promise<ContentArchive> {
-  assertRight(actor, 'content.export')
+  assertCan(actor, 'content.export')
   const types = opts?.types?.length ? opts.types : undefined
   const rows = await db
     .select(readCols())
@@ -435,7 +435,7 @@ async function runImport(
       throw new ContentMigrateError(`replace aborted, nothing was deleted: ${conflicts.slice(0, 5).join('; ')}${more}`)
     }
   }
-  if (termPlan.create.length + termPlan.change.length + termPlan.moved.length > 0) assertRight(actor, 'content.manageTerms')
+  if (termPlan.create.length + termPlan.change.length + termPlan.moved.length > 0) assertCan(actor, 'content.manageTerms')
 
   const closed: string[] = []
   let imported = 0
@@ -476,7 +476,7 @@ export async function importContent(
   archive: ContentArchive,
   { mode, sanitize }: { mode: 'merge' | 'replace'; sanitize: Sanitize },
 ): Promise<ContentImportReport> {
-  assertRight(actor, 'content.import')
+  assertCan(actor, 'content.import')
   assertSanitize(sanitize)
 
   if (!archive || !Array.isArray(archive.entries)) {

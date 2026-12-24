@@ -56,7 +56,7 @@ async function fixture(initial = 'draft') {
     VALUES ('book', 'code', 1, 1, 1, 'book-hash', ${JSON.stringify(definition)}, ${stamp}, ${stamp})`)
   await addStatus(initial)
   await client.execute(sql`INSERT INTO content_terms (id, taxonomy, slug, name, parent_id, depth) VALUES ('topic-1', 'topic', 'news', 'News', NULL, 0)`)
-  await client.execute(sql`INSERT INTO active_creators VALUES (${admin.id})`)
+  await client.execute(sql`INSERT INTO active_creators VALUES (${admin.userId})`)
   return { client, addStatus }
 }
 
@@ -104,7 +104,7 @@ describe('prepareCreateContentEntryD1', () => {
       expect(await client.execute(sql`SELECT id FROM content_entries`)).toEqual([])
       await client.batch(contribution.items)
       expect(await client.execute(sql`SELECT id, title, body, status, author, template_key FROM content_entries`))
-        .toEqual([{ id: entry.id, title: entry.title, body: entry.body, status: entry.status, author: admin.id, template_key: 'default' }])
+        .toEqual([{ id: entry.id, title: entry.title, body: entry.body, status: entry.status, author: admin.userId, template_key: 'default' }])
       expect(await client.execute(sql`SELECT entry_id, term_id FROM content_entry_terms`))
         .toEqual([{ entry_id: entry.id, term_id: 'topic-1' }])
       expect(await client.execute(sql`SELECT operation_id, kind, entry_id FROM setup_outbox`))
@@ -122,7 +122,7 @@ describe('prepareCreateContentEntryD1', () => {
         .rejects.toMatchObject({ code: 'access-denied' })
 
       await postgres.db.execute(sql`UPDATE content_entries SET visibility = 'private' WHERE id = ${reference.id}`)
-      const canCreateAndRead = { ...admin, capabilities: new Set(['create', 'read']) }
+      const canCreateAndRead = { ...admin, capabilities: ['create', 'read'] }
       await expect(postgres.db.transaction(tx => createContentEntry(tx, input, canCreateAndRead, writeDeps())))
         .rejects.toMatchObject({ code: 'access-denied' })
       const privateParentInput = { ...input, operationId: 'create:child', slug: 'child', parentId: reference.id }
@@ -143,7 +143,7 @@ describe('prepareCreateContentEntryD1', () => {
         return client.execute<Row>(statement)
       },
     }
-    const none = { id: 'other', capabilities: new Set<string>() }
+    const none = { userId: 'other', capabilities: [] }
     await expect(prepareCreateContentEntryD1(observed, { ...input, parentId: 'missing' }, none, deps))
       .rejects.toMatchObject({ code: 'access-denied', detail: 'content type is unavailable' })
     expect(queries).toHaveLength(1)
@@ -153,7 +153,7 @@ describe('prepareCreateContentEntryD1', () => {
     const planned = await prepareCreateContentEntryD1(client, input, admin, deps)
     await client.batch(planned.items)
     const { id } = planned.result.entry
-    const canCreateAndRead = { ...admin, capabilities: new Set(['create', 'read']) }
+    const canCreateAndRead = { ...admin, capabilities: ['create', 'read'] }
     const replay = await prepareCreateContentEntryD1(client, input, canCreateAndRead, deps)
     await client.execute(sql`INSERT INTO content_password_credentials
       (entry_id, credential_version, credential, created_at, updated_at) VALUES (${id}, 'v1', 'private', ${stamp}, ${stamp})`)
@@ -177,7 +177,7 @@ describe('prepareCreateContentEntryD1', () => {
     const child = await prepareCreateContentEntryD1(client, childInput, admin, deps)
     await client.execute(sql`UPDATE content_entries SET visibility = 'private' WHERE id = ${childInput.parentId}`)
     await expect(client.batch(child.items)).rejects.toSatisfy(isD1BatchError)
-    const reader = { id: 'writer', capabilities: new Set(['create', 'read']) }
+    const reader = { userId: 'writer', capabilities: ['create', 'read'] }
     for (const parentId of [childInput.parentId, 'missing']) {
       await expect(prepareCreateContentEntryD1(client, { ...childInput, parentId }, reader, deps))
         .rejects.toMatchObject({ code: 'invalid-parent', message: expect.stringContaining('parent is unavailable') })
@@ -209,14 +209,14 @@ describe('prepareCreateContentEntryD1', () => {
       .rejects.toMatchObject({ code: 'capability-unavailable' })
     const guarded: ContentD1CreateDependencies = {
       ...deps,
-      prepareAuthority: (db, ctx) => [db.prepare(sql`SELECT CASE WHEN EXISTS (SELECT 1 FROM active_creators WHERE id = ${ctx.principal.id})
+      prepareAuthority: (db, ctx) => [db.prepare(sql`SELECT CASE WHEN EXISTS (SELECT 1 FROM active_creators WHERE id = ${ctx.actor.userId})
         THEN 1 ELSE json_extract('not-json', '$') END`)],
     }
     const authorized = await prepareCreateContentEntryD1(client, delegated, admin, guarded)
     await client.execute(sql`DELETE FROM active_creators`)
     await expect(client.batch(authorized.items)).rejects.toSatisfy(isD1BatchError)
 
-    await client.execute(sql`INSERT INTO active_creators VALUES (${admin.id})`)
+    await client.execute(sql`INSERT INTO active_creators VALUES (${admin.userId})`)
     const lateFailure = await prepareCreateContentEntryD1(client, delegated, admin, {
       ...guarded,
       async prepareEffects(db, events) {

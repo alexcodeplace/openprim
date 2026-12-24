@@ -1,6 +1,6 @@
 import { searchEntities } from '@openprim/search'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { Actor } from './actor.js'
+import { system, type Actor } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
 import { createEntry, publish, setEntryPassword, updateEntry } from './entries.js'
 import { registerContentTypes } from './register.js'
@@ -8,7 +8,7 @@ import { createContentSearchProvider, pushSearch } from './search.js'
 import { safeSnippet } from './search-snippet.js'
 import { pushSchema } from './tables.js'
 
-const editor: Actor = { userId: 'editor', capabilities: { has: () => true } }
+const editor: Actor = { ...system, userId: 'editor' }
 const options = { sanitize: (html: string) => html }
 const passwords = { hash: async () => ({ credential: 'x', version: 'v1' }), verify: async () => true, issueProof: async () => 'p', verifyProof: async () => true }
 

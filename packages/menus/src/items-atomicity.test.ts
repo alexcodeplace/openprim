@@ -7,7 +7,7 @@ import { addMenuItem, moveMenuItem, removeMenuItem, reorderMenuItems, updateMenu
 import { getMenuTree } from './read.js'
 import { saveMenu } from './save.js'
 
-const admin = { id: 'admin', canManageMenus: true }
+const admin = { userId: 'admin', capabilities: ['menus.manage'] }
 // poolMax > 1: concurrent calls get their own connections, so the pool does not serialize them.
 const h = await makePgHarness({ poolMax: 4 })
 

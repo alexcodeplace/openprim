@@ -29,7 +29,7 @@ const definition: OptionsPageDefinition = {
   readCapability: 'options.read', writeCapability: 'options.write', manageCapability: 'options.manage',
 }
 const context: FieldsContext = {
-  principal: { id: 'administrator', capabilities: new Set(['options.manage']) },
+  actor: { userId: 'administrator', capabilities: ['options.manage'] },
   authorization: { assert: () => undefined, assertDefinitionMigration: () => ({ policyVersion: 'v1' }) },
 }
 const input = (operationId: string): D1OptionsPageMutationInput => ({
@@ -106,7 +106,7 @@ describe('native Options Page definitions', () => {
       .rejects.toMatchObject({ code: 'operation-conflict' })
     await expect(prepareUpdateOptionsPageD1(db, 'site', { title: 'Altered' }, 1, context, input('old-version')))
       .rejects.toMatchObject({ code: 'stale-version' })
-    const another = { ...context, principal: { ...context.principal!, id: 'another-admin' } }
+    const another = { ...context, actor: { ...context.actor!, userId: 'another-admin' } }
     await expect(prepareCreateOptionsPageD1(db, definition, another, input('create-site')))
       .rejects.toMatchObject({ code: 'operation-conflict' })
   })

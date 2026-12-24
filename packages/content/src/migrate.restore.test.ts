@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
 import { createD1Client } from '@openprim/db/sqlite/d1'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
-import type { Actor } from './actor.js'
+import { system, type Actor } from '@openprim/util/actor'
 import { getEntry } from './entries.js'
 import { exportContent, importContent, ContentMigrateError, type ContentArchive } from './migrate.js'
 import { registerContentTypes } from './register.js'
@@ -12,7 +12,7 @@ import { contentSchema, type ContentSchema } from './schema.js'
 import { pushSchema } from './tables.js'
 
 type Db = Querier<ContentSchema>
-const admin: Actor = { userId: 'admin', capabilities: { has: () => true } }
+const admin: Actor = { ...system, userId: 'admin' }
 const types = [{ key: 'post', name: 'Post', public: true }, { key: 'page', name: 'Page', public: true, hierarchical: true }]
 const sanitize = (raw: string) => raw.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -108,7 +108,7 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('restoring an archi
     await site(db)
     const archive = asFile(await exportContent(db, admin))
     const empty = await open()
-    await expect(importContent(empty, { userId: 'admin', capabilities: ['content.import'] }, archive, { mode: 'merge', sanitize })).rejects.toMatchObject({ name: 'ContentAuthorizationError' })
+    await expect(importContent(empty, { userId: 'admin', capabilities: ['content.import'] }, archive, { mode: 'merge', sanitize })).rejects.toMatchObject({ name: 'PermissionDeniedError' })
     expect(await count(empty, 'content_entries')).toBe(0)
   })
 

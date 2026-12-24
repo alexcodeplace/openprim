@@ -22,7 +22,8 @@ import {
   type FieldBlockDefinition,
   type ReusableBlockResolver,
 } from './blocks.js'
-import type { FieldsAuthorization, FieldsContext, FieldsPrincipal } from './types.js'
+import type { FieldsAuthorization, FieldsContext } from './types.js'
+import type { Actor } from '@openprim/util/actor'
 
 const group: FieldGroup = Object.freeze({
   key: 'block_fields',
@@ -42,9 +43,9 @@ let teardown: (() => Promise<void>) | undefined
 afterEach(async () => { await teardown?.(); teardown = undefined })
 
 function context(): FieldsContext {
-  const principal: FieldsPrincipal = Object.freeze({ id: 'editor-1', capabilities: new Set(['fields.manage']) })
+  const actor: Actor = Object.freeze({ userId: 'editor-1', capabilities: ['fields.manage'] })
   const authorization: FieldsAuthorization = Object.freeze({ assert: () => undefined, assertDefinitionMigration: () => ({ policyVersion: 'policy-1' }) })
-  return Object.freeze({ principal, authorization })
+  return Object.freeze({ actor, authorization })
 }
 async function fixture(definition = group) {
   const harness = await makePgHarness(); teardown = harness.teardown

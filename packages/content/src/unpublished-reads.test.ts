@@ -3,7 +3,8 @@ import { Miniflare } from 'miniflare'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createD1Client } from '@openprim/db/sqlite/d1'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
-import { authorizeContentAction, type ContentPrincipal } from './authz.js'
+import type { Actor } from '@openprim/util/actor'
+import { authorizeContentAction } from './authz.js'
 import { bookType } from './lifecycle.test-helpers.js'
 import { buildContentQueryPredicate } from './query.js'
 import type { ResolvedContentType } from './registry.js'
@@ -37,15 +38,15 @@ const statuses = [status('published', true), status('draft', false), status('sch
 const entries = statuses.flatMap(({ key }) => ['writer', 'other'].flatMap((author) => (['public', 'members', 'private'] as const).map((visibility) =>
   ({ id: crypto.randomUUID(), slug: `${key}-${author}-${visibility}`, author, status: key, visibility }))))
 const isPublic = (entry: (typeof entries)[number]) => entry.status === 'published' && entry.visibility === 'public'
-const principals: [string, ContentPrincipal, (entry: (typeof entries)[number]) => boolean][] = [
-  ['a reader', { id: 'reader', capabilities: new Set(['read']) }, isPublic],
-  ['a member', { id: 'reader', member: true, capabilities: new Set(['read']) }, (entry) => entry.status === 'published' && entry.visibility !== 'private'],
-  ['an author who may not edit', { id: 'writer', capabilities: new Set(['read']) }, isPublic],
-  ['an author', { id: 'writer', capabilities: new Set(['read', 'edit_own']) }, (entry) => isPublic(entry) || (entry.author === 'writer' && entry.visibility !== 'private')],
-  ['an author who may read private entries', { id: 'writer', capabilities: new Set(['read', 'edit_own', 'read_private']) },
+const principals: [string, Actor, (entry: (typeof entries)[number]) => boolean][] = [
+  ['a reader', { userId: 'reader', capabilities: ['read'] }, isPublic],
+  ['a member', { userId: 'reader', capabilities: ['read', 'content.members'] }, (entry) => entry.status === 'published' && entry.visibility !== 'private'],
+  ['an author who may not edit', { userId: 'writer', capabilities: ['read'] }, isPublic],
+  ['an author', { userId: 'writer', capabilities: ['read', 'edit_own'] }, (entry) => isPublic(entry) || (entry.author === 'writer' && entry.visibility !== 'private')],
+  ['an author who may read private entries', { userId: 'writer', capabilities: ['read', 'edit_own', 'read_private'] },
     (entry) => entry.author === 'writer' || (entry.status === 'published' && entry.visibility !== 'members')],
-  ['an editor', { id: 'editor', capabilities: new Set(['read', 'edit_others']) }, (entry) => entry.visibility !== 'private'],
-  ['an editor who also writes', { id: 'writer', capabilities: new Set(['read', 'edit_others']) }, (entry) => entry.visibility !== 'private'],
+  ['an editor', { userId: 'editor', capabilities: ['read', 'edit_others'] }, (entry) => entry.visibility !== 'private'],
+  ['an editor who also writes', { userId: 'writer', capabilities: ['read', 'edit_others'] }, (entry) => entry.visibility !== 'private'],
 ]
 
 describe.each([['Postgres', postgres], ['D1', d1]] as const)('entries that are not published, or for members, on %s', (_name, open) => {
@@ -53,8 +54,8 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('entries that are n
     const { dialect, run } = await open(), stamp = '2026-08-22T00:00:00.000Z'
     for (const entry of entries) await run(sql`INSERT INTO content_entries (id, slug, type, title, body, status, visibility, author, created_at, updated_at, last_edited_by)
       VALUES (${entry.id}, ${entry.slug}, 'book', 'Title', '', ${entry.status}, ${entry.visibility}, ${entry.author}, ${stamp}, ${stamp}, 'writer')`)
-    for (const [who, principal, mayRead] of principals) {
-      const predicate = buildContentQueryPredicate({}, { principal, types: [type], statuses }, dialect)
+    for (const [who, actor, mayRead] of principals) {
+      const predicate = buildContentQueryPredicate({}, { actor, types: [type], statuses }, dialect)
       const listed = await run(sql`SELECT slug FROM content_entries WHERE ${predicate}`) as { slug: string }[]
       expect(listed.map(({ slug }) => slug).sort(), who).toEqual(entries.filter(mayRead).map(({ slug }) => slug).sort())
     }
@@ -62,8 +63,8 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('entries that are n
 })
 
 it('a single read follows the same rule', () => {
-  for (const [who, principal, mayRead] of principals) for (const entry of entries) {
-    const read = () => authorizeContentAction({ principal, type, operation: 'read', entry, status: statuses.find(({ key }) => key === entry.status)! })
+  for (const [who, actor, mayRead] of principals) for (const entry of entries) {
+    const read = () => authorizeContentAction({ actor, type, operation: 'read', entry, status: statuses.find(({ key }) => key === entry.status)! })
     if (mayRead(entry)) expect(read, `${who}: ${entry.slug}`).not.toThrow()
     else expect(read, `${who}: ${entry.slug}`).toThrow(/edit|membership|readPrivate/)
   }

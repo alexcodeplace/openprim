@@ -24,7 +24,7 @@ export {
   type EntryQuery,
   type EntryList,
 } from './entries.js'
-export type { Actor, ContentRight } from './actor.js'
+export type { Actor } from '@openprim/util/actor'
 export { registerContentTypes } from './register.js'
 export { contentMigrationSql, pushSchema } from './tables.js'
 export { moveOldContent, type MovedContent } from './move-old-content.js'
@@ -110,7 +110,6 @@ export {
   authorizeContentAction,
   resolveRequiredContentCapabilities,
   ContentAuthorizationError,
-  type ContentPrincipal,
   type ContentAuthorizationOperation,
   type ContentAuthorizationInput,
 } from './authz.js'

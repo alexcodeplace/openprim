@@ -21,7 +21,7 @@ it('adds a relative navigation link on SQLite', async () => {
       select: sqliteDb.select.bind(sqliteDb),
       insert: sqliteDb.insert.bind(sqliteDb),
     } as unknown as Querier<MenusSchema>
-    const admin = { id: 'admin', canManageMenus: true }
+    const admin = { userId: 'admin', capabilities: ['menus.manage'] }
     const menu = await createMenu(db, admin, { key: 'primary', label: 'Primary' })
     const target = { kind: 'url' as const, url: '/contact' }
     const item = await addMenuItem(db, admin, menu.id, { label: 'Contact', target })

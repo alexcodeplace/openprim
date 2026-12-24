@@ -5,7 +5,7 @@ import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { normalizeContentTypeDefinition } from './registry.js'
 import { exportContent, type ContentExportAudit } from './export.js'
 import { parseContentImport, type ContentImportLimits } from './import.js'
-import type { ContentPrincipal } from './authz.js'
+import type { Actor } from '@openprim/util/actor'
 
 const fixed='2026-08-22T00:00:00.000Z'
 const entryId='33333333-3333-4333-8333-333333333333'
@@ -44,7 +44,7 @@ describe('native content export',()=>{
     const db = await fixture()
     await insertProtectedEntry(db)
     await db.execute(sql`UPDATE content_entries SET status = 'published' WHERE id = ${entryId}`)
-    const run = (capabilities: string[], includeRevisions: boolean) => db.transaction((tx) => exportContent(tx, { id: 'other', capabilities: new Set(capabilities) },
+    const run = (capabilities: string[], includeRevisions: boolean) => db.transaction((tx) => exportContent(tx, { userId: 'other', capabilities: capabilities },
       { typeKeys: ['book'], includeRevisions, limits }, { audit }))
     const read = ['read', 'read_protected']
     expect((await run(read, false)).entries).toHaveLength(1)
@@ -63,7 +63,7 @@ describe('native content export',()=>{
 
   it('preflights read authority before entry lookup and requires audited manageType override for canExport=false',async()=>{
     const db=await fixture();await advanceType(db,false)
-    const none:ContentPrincipal=Object.freeze({id:'none',capabilities:new Set<string>()})
+    const none:Actor=Object.freeze({userId:'none',capabilities:[]})
     await db.execute(sql`ALTER TABLE content_entries RENAME TO content_entries_hidden`)
     await expect(db.transaction((tx)=>exportContent(tx,none,{typeKeys:['book'],includeRevisions:false,limits},{audit}))).rejects.toMatchObject({name:'ContentAuthorizationError'})
   })

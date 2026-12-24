@@ -64,10 +64,10 @@ async function postgres(): Promise<Site> {
   const journal = createDbContentImportJournal()
   return {
     query: (query) => db.transaction((tx) => tx.execute(query)) as never,
-    plan: (bundle, request) => db.transaction((tx) => planContentImport(tx, request.authorization ?? allow, admin, bundle, planInput(request))),
-    start: (bundle, plan) => db.transaction((tx) => startContentImport(tx, journal, allow, admin, bundle, startInput(plan))),
-    resume: (bundle, plan, session, deps = clean) => db.transaction((tx) => resumeContentImport(tx, journal, allow, admin, bundle, session.id, command(plan, session), deps)),
-    publish: (plan, session) => db.transaction((tx) => publishContentImport(tx, journal, allow, effects, admin, session.id, command(plan, session))),
+    plan: (bundle, request) => db.transaction((tx) => planContentImport(tx, admin, request.authorization ?? allow, bundle, planInput(request))),
+    start: (bundle, plan) => db.transaction((tx) => startContentImport(tx, admin, journal, allow, bundle, startInput(plan))),
+    resume: (bundle, plan, session, deps = clean) => db.transaction((tx) => resumeContentImport(tx, admin, journal, allow, bundle, session.id, command(plan, session), deps)),
+    publish: (plan, session) => db.transaction((tx) => publishContentImport(tx, admin, journal, allow, effects, session.id, command(plan, session))),
     export: (type) => db.transaction((tx) => exportContent(tx, admin, { typeKeys: [type], includeRevisions: true, limits }, { audit: { recordOverride: async () => {} } })),
   }
 }
@@ -87,10 +87,10 @@ async function d1(): Promise<Site> {
   }
   return {
     query: (query) => client.execute(query) as never,
-    plan: (bundle, request) => planContentImport(db, request.authorization ?? allow, admin, bundle, planInput(request)),
-    start: async (bundle, plan) => commit(await prepareStartContentImportD1(db, allow, admin, bundle, startInput(plan)) as never),
-    resume: async (bundle, plan, session, deps = clean) => commit(await prepareResumeContentImportD1(db, allow, admin, bundle, session.id, command(plan, session), deps) as never),
-    publish: async (plan, session) => commit(await preparePublishContentImportD1(db, allow, admin, session.id, command(plan, session)) as never),
+    plan: (bundle, request) => planContentImport(db, admin, request.authorization ?? allow, bundle, planInput(request)),
+    start: async (bundle, plan) => commit(await prepareStartContentImportD1(db, admin, allow, bundle, startInput(plan)) as never),
+    resume: async (bundle, plan, session, deps = clean) => commit(await prepareResumeContentImportD1(db, admin, allow, bundle, session.id, command(plan, session), deps) as never),
+    publish: async (plan, session) => commit(await preparePublishContentImportD1(db, admin, allow, session.id, command(plan, session)) as never),
     export: (type) => exportContentD1(client as never, admin, { typeKeys: [type], includeRevisions: true, limits }),
     statements: () => sent,
   }
@@ -293,7 +293,7 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
     const status = await bundleOf({ types: [{ key: 'book', taxonomies, statusKeys }], statuses: [{ key: 'live' }, { key: 'review', label: 'Changed' }], taxonomies })
     expect(asked(await site.plan(status, { types: ['book'] }), 'page')).toEqual(['manageType', 'migrateAll'])
 
-    const onlyBooks: ContentImportAuthorization = { assert: async (_db, _principal, _action, input) => {
+    const onlyBooks: ContentImportAuthorization = { assert: async (_db, _actor, _action, input) => {
       if (input.requiredAuthority.some(({ typeKey }) => typeKey !== 'book')) throw new Error('not allowed')
       return { policyVersion: 'policy-1' }
     } }

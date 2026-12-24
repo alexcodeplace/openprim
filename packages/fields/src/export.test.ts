@@ -6,7 +6,8 @@ import { makePgHarness } from './pg-harness.js'
 import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
 import { canonicalFieldGroupHash, type FieldGroup } from './schema.js'
-import { createFieldTypeRegistry, type FieldsAction, type FieldsAuthorization, type FieldsContext, type FieldsPrincipal } from './types.js'
+import { createFieldTypeRegistry, type FieldsAction, type FieldsAuthorization, type FieldsContext } from './types.js'
+import type { Actor } from '@openprim/util/actor'
 import type { EntityRef } from './model.js'
 import { encodeFieldValueNodes, type FieldValueMap } from './values.js'
 import { exportFields, exportFieldsD1, exportOptionsPageBackup } from './index.js'
@@ -27,12 +28,12 @@ afterEach(async()=>{await teardown?.();teardown=undefined})
 
 async function fixture(){const harness=await makePgHarness();teardown=harness.teardown;for(const statement of fieldsRecursiveEavForwardMigrationSql('postgres'))await harness.db.execute(sql.raw(statement));for(const statement of fieldsRuntimeMigrationSql('postgres'))await harness.db.execute(sql.raw(statement));return harness}
 function context():FieldsContext{
-  const principal:FieldsPrincipal=Object.freeze({id:'exporter',capabilities:new Set(['fields.manage'])})
+  const actor:Actor=Object.freeze({userId:'exporter',capabilities:['fields.manage']})
   const authorization:FieldsAuthorization=Object.freeze({
-    assert:(_principal:FieldsPrincipal,action:FieldsAction,ref:EntityRef)=>{if(action==='read'&&ref.entityType==='content'&&ref.entityId==='entry-denied')throw new Error('denied')},
+    assert:(_actor:Actor,action:FieldsAction,ref:EntityRef)=>{if(action==='read'&&ref.entityType==='content'&&ref.entityId==='entry-denied')throw new Error('denied')},
     assertDefinitionMigration:()=>({policyVersion:'policy-1'}),
   })
-  return Object.freeze({principal,authorization})
+  return Object.freeze({actor,authorization})
 }
 const fixed = '2026-08-22T00:00:00.000Z'
 async function backupFixture(dialect: 'd1' | 'postgres'): Promise<FieldsReader> {
@@ -200,7 +201,7 @@ describe('native fields export',()=>{
     await expect(parseFieldsImport(bytes(prohibited), limits, createFieldTypeRegistry())).rejects.toMatchObject({ code: 'validation' })
 
     const denied = { ...context(), authorization: { ...context().authorization as FieldsAuthorization,
-      assert(_actor: FieldsPrincipal, action: FieldsAction, target: EntityRef) {
+      assert(_actor: Actor, action: FieldsAction, target: EntityRef) {
         if (action === 'manageDefinitions' && target.entityId === source.key) throw new Error('denied')
       },
     } }

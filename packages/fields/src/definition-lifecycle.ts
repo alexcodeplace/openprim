@@ -12,6 +12,7 @@ import { canonicalFieldGroupHash, isFieldDefinitionVersionError, parseFieldGroup
 import { requireAuthorizedFieldsContext, type AuthorizedFieldsContext, type FieldsAction, type FieldsContext } from './types.js'
 import type { CodeOptionsPage, OptionsPageDeactivateStrategy, OptionsPageImpact } from './options.js'
 import type { CodeFieldBlock, FieldBlockChangeStrategy, FieldBlockDefinitionImpact } from './blocks.js'
+import { can } from '@openprim/util/actor'
 
 export type FieldsLifecycleErrorCode =
   | 'validation'
@@ -145,18 +146,18 @@ export function authorizedFieldsContext(context: FieldsContext): AuthorizedField
 }
 export async function assertFieldsAuthorized(context: FieldsContext, action: FieldsAction, ref: EntityRef): Promise<AuthorizedFieldsContext> {
   const authorized = authorizedFieldsContext(context)
-  try { await authorized.authorization.assert(authorized.principal, action, ref) }
+  try { await authorized.authorization.assert(authorized.actor, action, ref) }
   catch { throw new FieldsLifecycleError('access-denied', 'fields operation is unavailable') }
   return authorized
 }
-export function assertPrincipalCapability(context: AuthorizedFieldsContext, capability: string): void {
-  if (!context.principal.capabilities.has(capability)) throw new FieldsLifecycleError('access-denied', 'fields operation is unavailable')
+export function assertCapability(context: AuthorizedFieldsContext, capability: string): void {
+  if (!can(context.actor, capability)) throw new FieldsLifecycleError('access-denied', 'fields operation is unavailable')
 }
 export async function assertDefinitionMigration(context: FieldsContext, entityTypes: readonly string[]): Promise<{ context: AuthorizedFieldsContext; policyVersion: string }> {
   const authorized = authorizedFieldsContext(context)
   try {
-    await authorized.authorization.assert(authorized.principal, 'manageDefinitions', { entityType: 'fields-definition', entityId: '*' })
-    const result = await authorized.authorization.assertDefinitionMigration(authorized.principal, Object.freeze([...new Set(entityTypes)].sort()))
+    await authorized.authorization.assert(authorized.actor, 'manageDefinitions', { entityType: 'fields-definition', entityId: '*' })
+    const result = await authorized.authorization.assertDefinitionMigration(authorized.actor, Object.freeze([...new Set(entityTypes)].sort()))
     if (!result || typeof result.policyVersion !== 'string' || result.policyVersion.length === 0) throw new Error('invalid policy version')
     return { context: authorized, policyVersion: result.policyVersion }
   } catch {
@@ -165,7 +166,7 @@ export async function assertDefinitionMigration(context: FieldsContext, entityTy
 }
 
 export function principalScope(context: AuthorizedFieldsContext): string {
-  return `${context.principal.system === true ? 'system' : 'principal'}:${context.principal.id}`
+  return `principal:${context.actor.userId}`
 }
 export async function fieldsRequestHash(value: unknown): Promise<string> { return canonicalFieldsMigrationHash(value) }
 
@@ -1079,7 +1080,7 @@ function groupMigrationEvent(plan: NewFieldGroupChange, operationId: string): Fi
   if (plan.strategy.kind !== 'migrateValues') return null
   const droppedPaths = plan.strategy.mappings.filter(mapping => mapping.to === null).map(mapping => mapping.from)
   if (droppedPaths.length === 0) return null
-  return Object.freeze({ kind: 'fieldGroupValuesDropped', operationId, principalId: plan.authorized.principal.id,
+  return Object.freeze({ kind: 'fieldGroupValuesDropped', operationId, principalId: plan.authorized.actor.userId,
     groupKey: plan.groupKey, authorizationPolicyVersion: plan.migration.policyVersion, valueCorpusVersion: plan.corpus.version,
     valueCorpusHash: plan.corpus.hash, affectedCounts: plan.corpus.counts, droppedPaths: Object.freeze(droppedPaths) })
 }
@@ -1115,7 +1116,7 @@ export async function applyFieldGroupChange(
     if(!destructive)throw new FieldsLifecycleError('backup-invalid','destructive dependencies are required')
     const scopeHash=await fieldsRequestHash({definitionKind:'group',definitionKey:groupKey,strategy,authorizationPolicyVersion:migration.policyVersion,corpusVersion:corpus.version,corpusHash:corpus.hash,previewToken:impactToken,affectedCounts:corpus.counts})
     const backup=await verifyFieldsBackup(tx,{backupId:strategy.backupId,expectedScopeHash:scopeHash,corpusVersion:corpus.version,corpusHash:corpus.hash,counts:corpus.counts},destructive.backups)
-    const event:FieldsDestructiveEvent=Object.freeze({operationId,principalId:authorized.principal.id,definitionKind:'group',definitionKey:groupKey,strategy:freezeStorage(strategy,'strategy'),authorizationPolicyVersion:migration.policyVersion,corpusVersion:corpus.version,corpusHash:corpus.hash,previewToken:impactToken,affectedCounts:corpus.counts,backup})
+    const event:FieldsDestructiveEvent=Object.freeze({operationId,principalId:authorized.actor.userId,definitionKind:'group',definitionKey:groupKey,strategy:freezeStorage(strategy,'strategy'),authorizationPolicyVersion:migration.policyVersion,corpusVersion:corpus.version,corpusHash:corpus.hash,previewToken:impactToken,affectedCounts:corpus.counts,backup})
     await destructive.effects.audit.record(tx,event)
     await destructive.effects.outbox.enqueue(tx,event)
     await purgeGroupCorpus(tx,groupKey,corpus)
@@ -1315,7 +1316,7 @@ async function prepareFieldGroupPurge(db: Pick<D1Client, 'prepare'>, reader: Fie
   const payload = await projectCompleteGroupBackup(reader, current, corpus, context)
   const byteCount = groupD1Encoder.encode(JSON.stringify(payload)).byteLength
   if (byteCount > maximumGroupBackupBytes) throw new FieldsLifecycleError('capability-unavailable', 'field group backup exceeds D1 capacity')
-  const restorativeWrites = await groupRestoreDataD1(reader, payload, context, authorized.principal.id)
+  const restorativeWrites = await groupRestoreDataD1(reader, payload, context, authorized.actor.userId)
   for (const write of restorativeWrites) assertGroupD1StatementBounds(write)
   const scope = { definitionKind: 'group' as const, definitionKey: groupKey, strategy: freezeStorage(strategy, 'strategy'),
     authorizationPolicyVersion: migration.policyVersion, corpusVersion: corpus.version, corpusHash: corpus.hash,
@@ -1327,7 +1328,7 @@ async function prepareFieldGroupPurge(db: Pick<D1Client, 'prepare'>, reader: Fie
   if (backup.byteCount !== byteCount || !Array.isArray(prepared.items) || prepared.items.length === 0) {
     throw new FieldsLifecycleError('backup-invalid', 'field group backup bytes or witness are incomplete')
   }
-  const event = Object.freeze({ ...scope, operationId, principalId: authorized.principal.id, backup })
+  const event = Object.freeze({ ...scope, operationId, principalId: authorized.actor.userId, backup })
   const [audit, outbox] = await Promise.all([deps.prepareAudit(db, event), deps.prepareOutbox(db, event)])
   if (!Array.isArray(audit) || !audit.length || !Array.isArray(outbox) || !outbox.length) {
     throw new FieldsLifecycleError('capability-unavailable', 'field group purge requires prepared audit and outbox')
@@ -1822,7 +1823,7 @@ async function readOptionsRestoreSource(db: Pick<D1Client, 'execute'>, key: stri
       [...(payload.values ?? []), ...(payload.revisions ?? [])].some(({ ref }) => ref.entityType !== 'options' || ref.entityId !== key)) {
     throw new FieldsLifecycleError('backup-invalid', 'backup does not contain exactly the requested Options Page corpus')
   }
-  assertPrincipalCapability(authorized, page.definition.manageCapability)
+  assertCapability(authorized, page.definition.manageCapability)
   return { authorized, policyVersion, manifest: verified, payload, page, current, codePages, options }
 }
 
@@ -1987,7 +1988,7 @@ export async function prepareRestoreOptionsPageBackupD1(db: Pick<D1Client, 'exec
   const immutable = sql`INSERT INTO field_options_definition_versions (options_key,revision,canonical_hash,definition,origin,created_at)
     VALUES (${pageKey},${next.currentRevision},${next.canonicalHash},${next.definition},'db',${now})`
   const data = await backupRestoreDataD1(reader, payload, context, { replaceValues: true })
-  const event: FieldsBackupRestoreEvent = Object.freeze({ kind: 'backupRestored', operationId, principalId: authorized.principal.id,
+  const event: FieldsBackupRestoreEvent = Object.freeze({ kind: 'backupRestored', operationId, principalId: authorized.actor.userId,
     authorizationPolicyVersion: policyVersion, manifest, destinationCorpusHash, restoredCounts })
   const [audit, outbox] = await Promise.all([input.prepareAudit(prepare, event), input.prepareOutbox(prepare, event)])
   if (!Array.isArray(audit) || audit.length === 0 || !Array.isArray(outbox) || outbox.length === 0) {
@@ -2143,8 +2144,8 @@ export async function prepareRestoreFieldGroupBackupD1(db: Pick<D1Client, 'execu
   const update = sql`UPDATE field_group_definitions SET origin='db',version=${version},active=${group.definition.active},current_revision=${revision},
     canonical_hash=${canonicalHash},definition=${definition},shadowed_db_version=NULL,host_session_id=NULL,updated_at=${now}
     WHERE key=${groupKey} AND version=${current.version}`
-  const data = await groupRestoreDataD1(reader, payload, context, authorized.principal.id)
-  const event: FieldsBackupRestoreEvent = Object.freeze({ kind: 'backupRestored', operationId, principalId: authorized.principal.id,
+  const data = await groupRestoreDataD1(reader, payload, context, authorized.actor.userId)
+  const event: FieldsBackupRestoreEvent = Object.freeze({ kind: 'backupRestored', operationId, principalId: authorized.actor.userId,
     authorizationPolicyVersion: policyVersion, manifest, destinationCorpusHash, restoredCounts })
   const [audit, outbox] = await Promise.all([input.prepareAudit(prepare, event), input.prepareOutbox(prepare, event)])
   if (!Array.isArray(audit) || !audit.length || !Array.isArray(outbox) || !outbox.length) {
@@ -2269,14 +2270,14 @@ export async function restoreFieldsBackup(
     const validated=await blocksModule.validateBlockDocument(document,registry,reusableResolver,context,blocksModule.DEFAULT_BLOCK_POLICY)
     const versions=remapDefinitionVersions(item.definitionVersions,groupRevisions,blockRevisions)
     const current=await lifecycleExecute<Record<string,unknown>>(tx,sql`SELECT version FROM field_block_documents WHERE entity_type=${item.ref.entityType} AND entity_id=${item.ref.entityId} LIMIT 1`),version=Number(current[0]?.version??0)+1,now=new Date().toISOString()
-    await tx.execute(sql`INSERT INTO field_block_documents (entity_type,entity_id,version,document,definition_versions,parent_revision_id,updated_by,updated_at) VALUES (${item.ref.entityType},${item.ref.entityId},${version},${blocksModule.serializeBlockDocument(validated)},${JSON.stringify(versions)},${item.parentRevisionId},${authorized.principal.id},${now}) ON CONFLICT (entity_type,entity_id) DO UPDATE SET version=EXCLUDED.version,document=EXCLUDED.document,definition_versions=EXCLUDED.definition_versions,parent_revision_id=EXCLUDED.parent_revision_id,updated_by=EXCLUDED.updated_by,updated_at=EXCLUDED.updated_at`)
+    await tx.execute(sql`INSERT INTO field_block_documents (entity_type,entity_id,version,document,definition_versions,parent_revision_id,updated_by,updated_at) VALUES (${item.ref.entityType},${item.ref.entityId},${version},${blocksModule.serializeBlockDocument(validated)},${JSON.stringify(versions)},${item.parentRevisionId},${authorized.actor.userId},${now}) ON CONFLICT (entity_type,entity_id) DO UPDATE SET version=EXCLUDED.version,document=EXCLUDED.document,definition_versions=EXCLUDED.definition_versions,parent_revision_id=EXCLUDED.parent_revision_id,updated_by=EXCLUDED.updated_by,updated_at=EXCLUDED.updated_at`)
   }
   for (const item of payload.reusableBlocks ?? []) {
     const document=remappedReusable.get(item.id)!.document
     const validated=await blocksModule.validateBlockDocument(document,registry,reusableResolver,context,blocksModule.DEFAULT_BLOCK_POLICY)
     const versions=remapDefinitionVersions(item.definitionVersions,groupRevisions,blockRevisions)
     const current=await lifecycleExecute<Record<string,unknown>>(tx,sql`SELECT version FROM field_reusable_blocks WHERE id=${item.id} LIMIT 1`),version=Number(current[0]?.version??0)+1,now=new Date().toISOString()
-    await tx.execute(sql`INSERT INTO field_reusable_blocks (id,version,document,definition_versions,deleted_at,updated_by,updated_at) VALUES (${item.id},${version},${blocksModule.serializeBlockDocument(validated)},${JSON.stringify(versions)},${item.deletedAt ?? null},${authorized.principal.id},${now}) ON CONFLICT (id) DO UPDATE SET version=EXCLUDED.version,document=EXCLUDED.document,definition_versions=EXCLUDED.definition_versions,deleted_at=EXCLUDED.deleted_at,updated_by=EXCLUDED.updated_by,updated_at=EXCLUDED.updated_at`)
+    await tx.execute(sql`INSERT INTO field_reusable_blocks (id,version,document,definition_versions,deleted_at,updated_by,updated_at) VALUES (${item.id},${version},${blocksModule.serializeBlockDocument(validated)},${JSON.stringify(versions)},${item.deletedAt ?? null},${authorized.actor.userId},${now}) ON CONFLICT (id) DO UPDATE SET version=EXCLUDED.version,document=EXCLUDED.document,definition_versions=EXCLUDED.definition_versions,deleted_at=EXCLUDED.deleted_at,updated_by=EXCLUDED.updated_by,updated_at=EXCLUDED.updated_at`)
   }
 
   for (const item of payload.revisions ?? []) {
@@ -2292,7 +2293,7 @@ export async function restoreFieldsBackup(
 
   const restoredCounts=restoredPayloadCounts(payload)
   const result:FieldsBackupRestoreResult=Object.freeze({operationId,manifestId:manifest.id,destinationCorpusHash,restoredCounts})
-  const event:FieldsBackupRestoreEvent=Object.freeze({kind:'backupRestored',operationId,principalId:authorized.principal.id,authorizationPolicyVersion:migration.policyVersion,manifest:verified,destinationCorpusHash,restoredCounts})
+  const event:FieldsBackupRestoreEvent=Object.freeze({kind:'backupRestored',operationId,principalId:authorized.actor.userId,authorizationPolicyVersion:migration.policyVersion,manifest:verified,destinationCorpusHash,restoredCounts})
   await effects.audit.record(tx,event)
   await effects.outbox.enqueue(tx,event)
   await writeFieldsReceipt(tx,{operationId,kind:'fields:restore-backup',context:authorized,requestHash,result:freezeStorage(result,'restore result')})

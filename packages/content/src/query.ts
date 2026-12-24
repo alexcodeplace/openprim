@@ -14,7 +14,8 @@ import {
 import type { Dialect, Querier } from '@openprim/db'
 import { isD1Client } from '@openprim/db/locking'
 import type { PortableQuerier } from '@openprim/db/sqlite/d1'
-import { isPublishedStatus, type ContentPrincipal } from './authz.js'
+import { isPublishedStatus } from './authz.js'
+import { can, type Actor } from '@openprim/util/actor'
 import { UUID_RE, type ContentEntry, type ContentMediaRef, type ContentVisibility, type TermRef } from './model.js'
 import type { ResolvedContentType } from './registry.js'
 import { finishedImport, readRows } from './rows.js'
@@ -45,7 +46,7 @@ export interface ContentListQuery {
   direction?: 'asc' | 'desc'
 }
 export interface ContentQueryContext {
-  principal: ContentPrincipal
+  actor: Actor
   types: readonly ResolvedContentType[]
   statuses: readonly ResolvedContentStatus[]
 }
@@ -185,18 +186,18 @@ function oneOf(column: SQLWrapper, values: readonly string[], dialect: Dialect):
 }
 
 function authorizedTypeStatusPredicate(context: ContentQueryContext, dialect: Dialect): SQL {
-  if (!context.principal || typeof context.principal.id !== 'string' || !context.principal.capabilities) fail('principal is required', 'principal')
-  const { principal } = context
+  if (typeof context.actor?.userId !== 'string') fail('actor is required', 'actor')
+  const { actor } = context
   const statuses = statusMap(context)
-  const readable = context.types.filter(type => principal.capabilities.has(type.capabilities.read))
+  const readable = context.types.filter(type => can(actor, type.capabilities.read))
   if (readable.length === 0 || statuses.size === 0) return sql`FALSE`
   const scopes = readable.map(type => {
     const visibility: ContentVisibility[] = ['public']
     // As in authorizeContentAction: whoever may edit an entry also reads it before it is published, and when it is for members.
-    const edits = principal.capabilities.has(type.capabilities.editOthers) ? 'all'
-      : principal.capabilities.has(type.capabilities.editOwn) ? 'own' : 'none'
-    if (principal.member === true || principal.system === true || edits === 'all') visibility.push('members')
-    if (principal.capabilities.has(type.capabilities.readPrivate)) visibility.push('private')
+    const edits = can(actor, type.capabilities.editOthers) ? 'all'
+      : can(actor, type.capabilities.editOwn) ? 'own' : 'none'
+    if (can(actor, 'content.members') || edits === 'all') visibility.push('members')
+    if (can(actor, type.capabilities.readPrivate)) visibility.push('private')
     return { type, visibility, edits }
   })
   const live = isNull(contentEntries.deletedAt)
@@ -233,7 +234,7 @@ function authorizedTypeStatusPredicate(context: ContentQueryContext, dialect: Di
             )
             OR (
               json_extract(authorized_type.value, '$.edits') = 'own'
-              AND ${contentEntries.author} = ${principal.id}
+              AND ${contentEntries.author} = ${actor.userId}
               AND (
                 ${contentEntries.visibility} = 'members'
                 OR ${contentEntries.visibility} IN (SELECT value FROM json_each(authorized_type.value, '$.visibility'))
@@ -245,7 +246,7 @@ function authorizedTypeStatusPredicate(context: ContentQueryContext, dialect: Di
 
   const branches: SQL[] = []
   const allStatusKeys = [...statuses.keys()]
-  const own = eq(contentEntries.author, principal.id)
+  const own = eq(contentEntries.author, actor.userId)
   for (const { type, visibility, edits } of scopes) {
     const statusBranches: SQL[] = []
     for (const key of type.statusKeys ?? allStatusKeys) {
@@ -309,7 +310,7 @@ export function buildContentQueryPredicate(
   }
   // Otherwise a search would tell which words a protected body contains.
   if (query.search !== undefined) {
-    const open = context.types.filter((type) => mayReadProtected(context.principal, type)).map((type) => type.key)
+    const open = context.types.filter((type) => mayReadProtected(context.actor, type)).map((type) => type.key)
     const unprotected = sql`NOT EXISTS (SELECT 1 FROM content_password_credentials pc WHERE pc.entry_id = content_entries.id)`
     if (open.length < context.types.length) conditions.push(open.length ? or(unprotected, oneOf(contentEntries.type, open, dialect))! : unprotected)
   }
@@ -377,8 +378,8 @@ export async function readEntries(
   }
 }
 
-function mayReadProtected(principal: ContentPrincipal, type: ResolvedContentType): boolean {
-  return principal.capabilities.has(type.capabilities.readProtected)
+function mayReadProtected(actor: Actor, type: ResolvedContentType): boolean {
+  return can(actor, type.capabilities.readProtected)
 }
 
 interface QueryRow extends Record<string, unknown> {
@@ -425,10 +426,10 @@ function termsByEntries(ids: readonly string[], rows: readonly QueryTermRow[]): 
   return map
 }
 
-/** The body of a password-protected entry is left empty for a principal without the type's `readProtected` capability. */
+/** The body of a password-protected entry is left empty for a actor without the type's `readProtected` capability. */
 function projectRows(rows: readonly QueryRow[], termRows: readonly QueryTermRow[], context: ContentQueryContext): ContentEntry[] {
   const terms = termsByEntries(rows.map((row) => row.id), termRows)
-  const open = new Set(context.types.filter((type) => mayReadProtected(context.principal, type)).map((type) => type.key))
+  const open = new Set(context.types.filter((type) => mayReadProtected(context.actor, type)).map((type) => type.key))
   return rows.map((row) => Object.freeze({
     id:row.id,slug:row.slug,type:row.type,title:row.title,body:bool(row.passwordProtected)&&!open.has(row.type)?'':row.body,status:row.status,visibility:row.visibility,
     publishedAt:row.publishedAt===null?null:date(row.publishedAt,'publishedAt'),author:row.author,terms:terms.get(row.id) ?? [],

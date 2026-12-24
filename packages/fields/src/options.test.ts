@@ -15,7 +15,8 @@ import {
   setOptionsValues,
   updateOptionsPage,
 } from './options.js'
-import type { FieldsAuthorization, FieldsContext, FieldsPrincipal } from './types.js'
+import type { FieldsAuthorization, FieldsContext } from './types.js'
+import type { Actor } from '@openprim/util/actor'
 
 const group: FieldGroup = Object.freeze({
   key: 'options_profile',
@@ -34,9 +35,9 @@ let teardown: (() => Promise<void>) | undefined
 afterEach(async () => { await teardown?.(); teardown = undefined })
 
 function context(capabilities: readonly string[] = ['options.read','options.write','options.manage']): FieldsContext {
-  const principal: FieldsPrincipal = Object.freeze({ id: 'admin-1', capabilities: new Set(capabilities) })
+  const actor: Actor = Object.freeze({ userId: 'admin-1', capabilities: capabilities })
   const authorization: FieldsAuthorization = Object.freeze({ assert: () => undefined, assertDefinitionMigration: () => ({ policyVersion: 'policy-1' }) })
-  return Object.freeze({ principal, authorization })
+  return Object.freeze({ actor, authorization })
 }
 async function fixture() {
   const harness = await makePgHarness(); teardown = harness.teardown
@@ -80,7 +81,7 @@ describe('options pages', () => {
     const legacyHash = await fieldsRequestHash({ kind: 'update-options-page', key: 'site', expectedVersion: 1, patch: omit })
     const existing = { operationId: 'legacy-update' }
     await db.execute(sql`INSERT INTO fields_operation_receipts (operation_id, kind, principal_scope, request_hash, result)
-      VALUES (${existing.operationId}, 'fields:update-options-page', 'principal:admin-1', ${legacyHash}, '{"key":"site","version":1}')`)
+      VALUES (${existing.operationId}, 'fields:update-options-page', 'actor:admin-1', ${legacyHash}, '{"key":"site","version":1}')`)
     await expect(db.transaction(tx => updateOptionsPage(tx, 'site', omit, 1, context(), existing))).resolves.toEqual(original)
     await expect(db.transaction(tx => updateOptionsPage(tx, 'site', clear, 1, context(), existing)))
       .rejects.toMatchObject({ code: 'operation-conflict' })

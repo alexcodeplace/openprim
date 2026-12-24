@@ -1,8 +1,8 @@
 import { isD1Client } from '@openprim/db/locking'
 import { isD1BatchError, type D1BatchItem, type D1Client } from '@openprim/db/sqlite/d1'
 import { sql, type SQLWrapper } from 'drizzle-orm'
-import { principalOf, type Actor } from './actor.js'
-import { authorizeContentAction, ContentAuthorizationError, type ContentAuthorizationOperation, type ContentPrincipal } from './authz.js'
+import type { Actor } from '@openprim/util/actor'
+import { authorizeContentAction, ContentAuthorizationError, visitor, type ContentAuthorizationOperation } from './authz.js'
 import { ContentHierarchyError, preparePermanentContentDelete, preparePermanentContentDeleteD1 } from './hierarchy.js'
 import {
   applyPermanentContentDelete, ContentLifecycleError, createContentEntry, nonEmptyString, prepareApplyPermanentContentDeleteD1, prepareContentCommandD1,
@@ -57,12 +57,12 @@ export interface EntryContentOptions {
 
 /** Saves a new entry as a draft. */
 export async function createEntry(db: ContentDb, actor: Actor, input: ContentWriteInput, options: EntryContentOptions & Omit<EntryChangeOptions, 'version'>): Promise<ContentEntry> {
-  const principal = principalOf(actor), deps = writeDependencies(options, { isNew: true })
+  const deps = writeDependencies(options, { isNew: true })
   const command = { ...input, operationId: options.operationId ?? crypto.randomUUID() }
   return write(db, actor, options, {
-    postgres: (tx, hooks) => createContentEntry(tx, command, principal, { ...deps, hooks }),
+    postgres: (tx, hooks) => createContentEntry(tx, command, actor, { ...deps, hooks }),
     d1: async (client, batch) => {
-      const { items, result } = await prepareCreateContentEntryD1(client, command, principal, { ...deps, ...batch, prepareAuthority: () => [checkedBefore(client)] })
+      const { items, result } = await prepareCreateContentEntryD1(client, command, actor, { ...deps, ...batch, prepareAuthority: () => [checkedBefore(client)] })
       return { items, result: result.entry }
     },
   })
@@ -70,15 +70,15 @@ export async function createEntry(db: ContentDb, actor: Actor, input: ContentWri
 
 /** Changes the fields that are in `patch`. The rest stays. */
 export async function updateEntry(db: ContentDb, actor: Actor, id: string, patch: ContentUpdatePatch, options: EntryContentOptions & EntryChangeOptions): Promise<ContentEntry> {
-  const principal = principalOf(actor), deps = writeDependencies(options)
+  const deps = writeDependencies(options)
   const command = { patch, expectedUpdatedAt: options.version, operationId: options.operationId ?? crypto.randomUUID() }
   return write(db, actor, options, {
     postgres: async (tx, hooks) => {
       await lockEntry(tx, id)
-      return updateContentEntry(tx, id, command, principal, { ...deps, hooks })
+      return updateContentEntry(tx, id, command, actor, { ...deps, hooks })
     },
     d1: async (client, batch) => {
-      const { items, result } = await prepareContentCommandD1(client, id, command, principal, { ...deps, ...batch, prepareAuthority: () => [checkedBefore(client)] })
+      const { items, result } = await prepareContentCommandD1(client, id, command, actor, { ...deps, ...batch, prepareAuthority: () => [checkedBefore(client)] })
       return { items, result: result.entry }
     },
   })
@@ -116,7 +116,7 @@ export function setStatus(db: ContentDb, actor: Actor, id: string, status: strin
 
 /** Deletes the entry and its history. Entries below it move up to its parent. */
 export async function remove(db: ContentDb, actor: Actor, id: string, options: EntryChangeOptions = {}): Promise<void> {
-  const principal = principalOf(actor), operationId = options.operationId ?? crypto.randomUUID()
+  const operationId = options.operationId ?? crypto.randomUUID()
   const removedBefore = async (reader: Reader) => options.operationId !== undefined
     && (await readRows(reader, sql`SELECT 1 AS found FROM content_tombstones WHERE operation_id = ${operationId} AND entry_id = ${id}`)).length > 0
   const selected = async (reader: Reader) => {
@@ -130,12 +130,12 @@ export async function remove(db: ContentDb, actor: Actor, id: string, options: E
     postgres: async (tx, hooks) => {
       await lockEntry(tx, id)
       if (await removedBefore(tx)) return
-      await applyPermanentContentDelete(tx, await preparePermanentContentDelete(tx, await selected(tx), principal), operationId, principal, { hooks })
+      await applyPermanentContentDelete(tx, await preparePermanentContentDelete(tx, await selected(tx), actor), operationId, actor, { hooks })
     },
     d1: async (client, batch) => {
       if (await removedBefore(client)) return { items: [], result: undefined }
-      const plan = await preparePermanentContentDeleteD1(client, await selected(client), principal)
-      return { items: (await prepareApplyPermanentContentDeleteD1(client, plan, operationId, principal, batch)).items, result: undefined }
+      const plan = await preparePermanentContentDeleteD1(client, await selected(client), actor)
+      return { items: (await prepareApplyPermanentContentDeleteD1(client, plan, operationId, actor, batch)).items, result: undefined }
     },
   })
 }
@@ -231,7 +231,7 @@ export async function listEntries(db: ContentDb, actor: Actor | null, query: Ent
 
 export async function readContext(db: ContentDb, actor: Actor | null) {
   const [types, statuses] = [await resolveContentTypes(db), await resolveContentStatuses(db)]
-  return { principal: principalOf(actor), types, statuses }
+  return { actor: actor ?? visitor, types, statuses }
 }
 
 export interface EntryPasswordOptions extends Omit<EntryChangeOptions, 'operationId'> {
@@ -240,14 +240,13 @@ export interface EntryPasswordOptions extends Omit<EntryChangeOptions, 'operatio
 
 /** Visitors need this password for the text of the entry. `null` takes it away. */
 export async function setEntryPassword(db: ContentDb, actor: Actor, id: string, password: string | null, { passwords, version, onChange }: EntryPasswordOptions): Promise<ContentEntry> {
-  const principal = principalOf(actor)
   const hashed = password === null ? null : await passwords.hash(nonEmptyString(password, 'password', 4096))
   return withOneError(() => writeOnce(db, `entry ${id}`, async (reader) => {
     if (!isD1Client(db)) await lockEntry(reader, id)
     const before = await readEntry(reader, id)
     if (!before) throw unavailable()
     const { type, status } = await resolveExactTypeStatus(reader, before)
-    authorizeContentAction({ principal, type, status, operation: 'edit', entry: before })
+    authorizeContentAction({ actor, type, status, operation: 'edit', entry: before })
     if (version && version.getTime() !== before.updatedAt.getTime()) throw changedSince()
     const [current] = await readRows<{ version: string }>(reader, sql`SELECT credential_version AS version FROM content_password_credentials WHERE entry_id = ${id}`)
     if (hashed && current?.version === hashed.version) throw new ContentLifecycleError('integrity', 'every new password needs a version of its own, or the proof of the old one still opens the entry')
@@ -287,25 +286,25 @@ export async function openEntry(
 
 /** What an entry was before each change, the newest first. */
 export async function listRevisions(db: ContentDb, actor: Actor, id: string, { limit, cursor }: { limit?: number; cursor?: string | null } = {}): Promise<{ items: readonly ContentRevision[]; nextCursor: string | null }> {
-  const { items, nextCursor } = await reading(db, (reader) => listContentRevisions(reader, id, principalOf(actor), { limit, ...(cursor == null ? {} : { before: Number(cursor) }) }))
+  const { items, nextCursor } = await reading(db, (reader) => listContentRevisions(reader, id, actor, { limit, ...(cursor == null ? {} : { before: Number(cursor) }) }))
   return { items, nextCursor: nextCursor === null ? null : String(nextCursor) }
 }
 
 export function getRevision(db: ContentDb, actor: Actor, id: string, revisionId: string): Promise<ContentRevision> {
-  return reading(db, (reader) => getContentRevision(reader, id, revisionId, principalOf(actor)))
+  return reading(db, (reader) => getContentRevision(reader, id, revisionId, actor))
 }
 
 /** Makes the entry what it was in this revision. What it is now becomes a revision, so you can go back. */
 export async function restoreRevision(db: ContentDb, actor: Actor, id: string, revisionId: string, options: EntryContentOptions & EntryChangeOptions): Promise<ContentEntry> {
-  const principal = principalOf(actor), deps = writeDependencies(options)
+  const deps = writeDependencies(options)
   const command = { expectedUpdatedAt: options.version, operationId: options.operationId ?? crypto.randomUUID() }
   return write(db, actor, options, {
     postgres: async (tx, hooks) => {
       await lockEntry(tx, id)
-      return restoreContentRevision(tx, id, revisionId, command, principal, { ...deps, hooks })
+      return restoreContentRevision(tx, id, revisionId, command, actor, { ...deps, hooks })
     },
     d1: async (client, batch) => {
-      const { items, result } = await prepareRestoreContentRevisionD1(client, id, revisionId, command, principal, { ...deps, ...batch, prepareAuthority: () => [checkedBefore(client)] })
+      const { items, result } = await prepareRestoreContentRevisionD1(client, id, revisionId, command, actor, { ...deps, ...batch, prepareAuthority: () => [checkedBefore(client)] })
       return { items, result: result.entry }
     },
   })
@@ -329,7 +328,6 @@ interface StatusChange extends EntryChangeOptions {
 const isLive = ({ published, transitionInput }: ResolvedContentStatus) => published || transitionInput !== 'none'
 
 async function changeStatus(db: ContentDb, actor: Actor, id: string, to: string, { at, only, right, ...options }: StatusChange): Promise<ContentEntry> {
-  const principal = principalOf(actor)
   const command = { expectedUpdatedAt: options.version, operationId: options.operationId ?? crypto.randomUUID() }
   /** What has to happen to this entry, or nothing. */
   const decide = async (reader: Reader) => {
@@ -341,7 +339,7 @@ async function changeStatus(db: ContentDb, actor: Actor, id: string, to: string,
     if (!target) throw new ContentLifecycleError('validation', 'is not registered', 'status')
     const publishes = isLive(status) || isLive(target)
     try {
-      authorizeContentAction({ principal, type, status, operation: right ?? (to === 'trashed' ? 'delete' : publishes ? 'publish' : 'edit'), entry: before })
+      authorizeContentAction({ actor, type, status, operation: right ?? (to === 'trashed' ? 'delete' : publishes ? 'publish' : 'edit'), entry: before })
     } catch {
       throw unavailable()
     }
@@ -351,7 +349,7 @@ async function changeStatus(db: ContentDb, actor: Actor, id: string, to: string,
       : to === 'trashed' ? { action: 'trash' }
       : before.status === 'trashed' && to === 'draft' ? { action: 'restore' }
       : { transition: transitionTo(target, at) }
-    const capability = publishes ? 'publish' as const : before.author === principal.id ? 'editOwn' as const : 'editOthers' as const
+    const capability = publishes ? 'publish' as const : before.author === actor.userId ? 'editOwn' as const : 'editOthers' as const
     return { before, step, types, statuses, rules: [{ from: '*', to, capability }] }
   }
   return write(db, actor, options, {
@@ -359,14 +357,14 @@ async function changeStatus(db: ContentDb, actor: Actor, id: string, to: string,
       await lockEntry(tx, id)
       const { before, step, ...deps } = await decide(tx)
       if (!step) return before
-      if (step.date) return setContentDate(tx, id, { ...command, date: step.date }, principal, { hooks })
-      if (step.action) return (step.action === 'trash' ? trashContent : restoreContent)(tx, id, command, principal, { ...deps, hooks })
-      return transitionContent(tx, id, { ...command, ...step.transition! }, principal, { ...deps, hooks })
+      if (step.date) return setContentDate(tx, id, { ...command, date: step.date }, actor, { hooks })
+      if (step.action) return (step.action === 'trash' ? trashContent : restoreContent)(tx, id, command, actor, { ...deps, hooks })
+      return transitionContent(tx, id, { ...command, ...step.transition! }, actor, { ...deps, hooks })
     },
     d1: async (client, batch) => {
       const { before, step, rules } = await decide(client)
       if (!step) return { items: [], result: before }
-      const { items, result } = await prepareContentCommandD1(client, id, { ...command, ...step }, principal, { ...batch, rules, sanitize: (html) => html })
+      const { items, result } = await prepareContentCommandD1(client, id, { ...command, ...step }, actor, { ...batch, rules, sanitize: (html) => html })
       return { items, result: result.entry }
     },
   })
@@ -463,8 +461,8 @@ function writeDependencies({ sanitize, templates, mayAssign, mayUseMedia }: Entr
     sanitize,
     templates,
     authors: {
-      assertAssign: async (principal: ContentPrincipal, userId) => { if (isNew && userId !== principal.id) await assign(userId) },
-      assertTransfer: (_principal, _from, userId) => assign(userId),
+      assertAssign: async (actor: Actor, userId) => { if (isNew && userId !== actor.userId) await assign(userId) },
+      assertTransfer: (_actor, _from, userId) => assign(userId),
     },
     ...(mayUseMedia ? { capabilities: { validateMediaRef: async (media: ContentMediaRef) => {
       if (!await mayUseMedia(media)) throw new ContentLifecycleError('validation', 'is not available', 'featuredMedia')

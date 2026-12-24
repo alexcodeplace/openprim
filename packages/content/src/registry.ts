@@ -6,7 +6,7 @@ import type {
   ContentDefinitionEffects,
   ContentDefinitionEvent,
 } from './definition-lifecycle.js'
-import type { ContentPrincipal } from './authz.js'
+import type { Actor } from '@openprim/util/actor'
 import { completeContentType, type ContentTypeInput } from './define-type.js'
 import { readRows, type ContentSqlReader } from './rows.js'
 
@@ -431,8 +431,8 @@ export interface DefinitionReceiptPayload {
   result: ContentSchemaValue
 }
 
-export function principalScope(principal: ContentPrincipal): string {
-  return `${principal.tenantId ?? ''}:${principal.id}`
+export function principalScope(actor: Actor): string {
+  return `${actor.tenantId ?? ''}:${actor.userId}`
 }
 
 export async function readDefinitionReceipt(db: ContentDefinitionExecutor, operationId: string, expectedKind?: string): Promise<DefinitionReceiptPayload | undefined> {
@@ -485,7 +485,7 @@ export type ContentDefinitionCreation<T> = {
 
 export async function planCreateContentDefinition<T extends { key: string }, R>(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: { definition: T; operationId: string; kind: 'type' | 'status'; code?: readonly { key: string }[] },
   authorization: ContentDefinitionAuthorization,
   resolveResult: (definition: T, canonicalHash: string) => R,
@@ -495,13 +495,13 @@ export async function planCreateContentDefinition<T extends { key: string }, R>(
   if (typeof operationId !== 'string' || !operationId.trim() || operationId.length > 256) {
     throw new ContentDefinitionError('invalid-definition', 'operation id must be a bounded string', 'operationId')
   }
-  const { policyVersion } = await authorization.assert(db, principal, kind === 'type' ? 'createType' : 'createStatus', key)
+  const { policyVersion } = await authorization.assert(db, actor, kind === 'type' ? 'createType' : 'createStatus', key)
   if (input.code?.some(candidate => candidate.key === key)) {
     throw new ContentDefinitionError('definition-conflict', 'database definition cannot shadow a code-owned key', 'key')
   }
 
   const requestHash = await canonicalContentMigrationHash({ definition, operationId })
-  const scope = principalScope(principal)
+  const scope = principalScope(actor)
   const journalKind = `definition:create:${kind}`
   const claim = sql`SELECT kind, state, payload FROM content_lifecycle_journal WHERE operation_id = ${operationId}`
   const [journal] = await db.execute<{ kind: string; state: string; payload: unknown }>(claim)
@@ -532,7 +532,7 @@ export async function planCreateContentDefinition<T extends { key: string }, R>(
   const now = new Date().toISOString()
   const result = Object.freeze(resolveResult(definition, canonicalHash))
   const event: ContentDefinitionEvent = {
-    id: crypto.randomUUID(), version: 1, kind: 'dbDefinitionCreated', operationId, principalId: principal.id,
+    id: crypto.randomUUID(), version: 1, kind: 'dbDefinitionCreated', operationId, principalId: actor.userId,
     definitionKind: kind, definitionKey: key, definitionHash: canonicalHash, revision: 1, authorizationPolicyVersion: policyVersion,
   }
   return {
@@ -565,25 +565,25 @@ export async function executeContentDefinitionCreation<T>(
 
 export function planCreateContentType(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: { definition: ContentTypeDefinition; operationId: string },
   authorization: ContentDefinitionAuthorization,
   opts: { codeTypes?: readonly CodeContentType[] },
 ): Promise<ContentDefinitionCreation<ResolvedContentType>> {
   const definition = normalizeContentTypeDefinition({ ...input.definition, active: true })
-  return planCreateContentDefinition(db, principal, { ...input, kind: 'type', definition, code: opts.codeTypes }, authorization,
+  return planCreateContentDefinition(db, actor, { ...input, kind: 'type', definition, code: opts.codeTypes }, authorization,
     (normalized, canonicalHash) => ({ ...normalized, origin: 'db', version: 1, revision: 1, canonicalHash }))
 }
 
 export async function createContentType(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: { definition: ContentTypeDefinition; operationId: string },
   authorization: ContentDefinitionAuthorization,
   effects: ContentDefinitionEffects,
   opts: { codeTypes?: readonly CodeContentType[] } = {},
 ): Promise<ResolvedContentType> {
-  return executeContentDefinitionCreation(db, await planCreateContentType(db, principal, input, authorization, opts), effects)
+  return executeContentDefinitionCreation(db, await planCreateContentType(db, actor, input, authorization, opts), effects)
 }
 
 export const __contentRegistryInternals = Object.freeze({

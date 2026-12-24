@@ -76,7 +76,8 @@
   },
   "dependencies": {
     "@openprim/db": "workspace:^",
-    "@openprim/search": "workspace:^"
+    "@openprim/search": "workspace:^",
+    "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
     "drizzle-orm": "catalog:"
@@ -86,7 +87,6 @@
     "@embedded-postgres/linux-x64": "18.4.0-beta.17",
     "@openprim/db": "workspace:*",
     "@openprim/search": "workspace:*",
-    "@openprim/util": "workspace:*",
     "@tooling/pg-template": "workspace:^",
     "@tooling/tsdown-config": "workspace:*",
     "@tooling/vitest-config": "workspace:^",

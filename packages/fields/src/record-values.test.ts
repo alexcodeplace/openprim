@@ -1,9 +1,9 @@
 import { sql } from 'drizzle-orm'
 import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { Actor } from './actor.js'
+import { isPermissionDeniedError, type Actor } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
-import { isFieldAuthorizationError, isFieldValidationError, isFieldValuesChangedError } from './errors.js'
+import { isFieldValidationError, isFieldValuesChangedError } from './errors.js'
 import { registerFieldGroups } from './groups.js'
 import { pushSchema } from './migrate.js'
 import type { SimpleFieldGroup } from './model.js'
@@ -97,8 +97,8 @@ describe.each(await bothDatabases())('values of a record on %s', (_name, { db, t
   })
 
   it('needs the right to edit, and values that fit', async () => {
-    await expect(setValues(db, { userId: 'x' }, p1, { attrs: { material: 'x' } })).rejects.toSatisfy(isFieldAuthorizationError)
-    await expect(removeValues(db, { userId: 'x', capabilities: new Set(['fields.manage']) }, p1)).rejects.toSatisfy(isFieldAuthorizationError)
+    await expect(setValues(db, { userId: 'x', capabilities: [] }, p1, { attrs: { material: 'x' } })).rejects.toSatisfy(isPermissionDeniedError)
+    await expect(removeValues(db, { userId: 'x', capabilities: ['fields.manage'] }, p1)).rejects.toSatisfy(isPermissionDeniedError)
     const wrong = [
       [{ attrs: { material: 'x'.repeat(21) } }, 'attrs.material'], [{ attrs: { price: 'free' } }, 'attrs.price'], [{ attrs: { colors: ['green'] } }, 'attrs.colors'],
       [{ attrs: { size: 1 } }, 'attrs.size'], [{ other: {} }, 'other'], [{ sections: {} }, 'sections'],

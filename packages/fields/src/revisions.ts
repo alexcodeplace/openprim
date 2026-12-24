@@ -502,7 +502,7 @@ export async function prepareCaptureFieldsRevisionD1(
     values: current.values,
     ...(current.blockDocument ? { blockDocument: current.blockDocument } : {}),
     createdAt,
-    createdBy: authorized.principal.id,
+    createdBy: authorized.actor.userId,
     sourceVersion: current.version,
   })
   const guard = db.prepare(mustHold(snapshotStillHolds(ref, current)))
@@ -512,7 +512,7 @@ export async function prepareCaptureFieldsRevisionD1(
     ) VALUES (
       ${revision.id},${ref.entityType},${ref.entityId},${mutation.parentRevisionId},NULL,'revision',NULL,
       ${JSON.stringify(current.definitionVersions)},${JSON.stringify(current.values)},
-      ${current.blockDocument ? JSON.stringify(current.blockDocument) : null},${createdAt.toISOString()},${authorized.principal.id},${current.version}
+      ${current.blockDocument ? JSON.stringify(current.blockDocument) : null},${createdAt.toISOString()},${authorized.actor.userId},${current.version}
     )`)
   const receipt = db.prepare(sql`INSERT INTO fields_operation_receipts
     (operation_id,kind,principal_scope,request_hash,result,created_at)
@@ -651,7 +651,7 @@ async function capture(
     ...(autosave ? { parentAutosaveId: autosave.parentAutosaveId, retentionClass: autosave.retentionClass } : {}),
     kind,
     snapshot: current,
-    createdBy: authorized.principal.id,
+    createdBy: authorized.actor.userId,
   })
   await writeFieldsReceipt(tx, {
     operationId: mutation.operationId,
@@ -894,7 +894,7 @@ export async function restoreFieldsRevision(
   if (source.blockDocument) {
     const version = Number((await readEntityBlock(tx, ref))?.version ?? 0) + 1
     await tx.execute(blockSnapshotStatement(ref, source.blockDocument, restoredBlockPins(source.blockDocument),
-      mutation.parentRevisionId, authorized.principal.id, version))
+      mutation.parentRevisionId, authorized.actor.userId, version))
   } else if (current.blockDocument) {
     await tx.execute(deleteBlockSnapshot(ref))
   }
@@ -906,7 +906,7 @@ export async function restoreFieldsRevision(
     parentRevisionId: mutation.parentRevisionId,
     kind: 'revision',
     snapshot: restored,
-    createdBy: authorized.principal.id,
+    createdBy: authorized.actor.userId,
   })
   await writeFieldsReceipt(tx, {
     operationId: mutation.operationId,
@@ -1016,7 +1016,7 @@ export async function prepareRestoreFieldsRevisionD1(
   } : undefined
   const projected = await projectEntitySnapshot(fields, [], projectedBlock)
   const revision = buildRevision({ id: crypto.randomUUID(), ref, parentRevisionId: mutation.parentRevisionId,
-    kind: 'revision', snapshot: projected, createdBy: authorized.principal.id })
+    kind: 'revision', snapshot: projected, createdBy: authorized.actor.userId })
   const version = projected.version
   const blockVersion = projectedBlock?.version ?? null
   const result = Object.freeze({ version, revision, blockDocument: await restoredBlockDocument(ref, revision, blockVersion) })
@@ -1024,7 +1024,7 @@ export async function prepareRestoreFieldsRevisionD1(
   if (nodes.length) instructions.push(insertRestoredNodes(nodes))
   if (source.blockDocument && projectedBlock) {
     instructions.push(blockSnapshotStatement(ref, source.blockDocument, projectedBlock.definitionVersions,
-      mutation.parentRevisionId, authorized.principal.id, projectedBlock.version))
+      mutation.parentRevisionId, authorized.actor.userId, projectedBlock.version))
   } else if (current.blockDocument) {
     instructions.push(deleteBlockSnapshot(ref))
   }

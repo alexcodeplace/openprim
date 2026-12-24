@@ -43,7 +43,7 @@ const group: FieldGroup = {
   ],
 }
 const context: FieldsContext = {
-  principal: { id: 'admin', capabilities: new Set(['fields.manage']) },
+  actor: { userId: 'admin', capabilities: ['fields.manage'] },
   authorization: {
     assert: () => undefined,
     assertDefinitionMigration: () => ({ policyVersion: 'definition-policy' }),

@@ -12,16 +12,14 @@ export {
 export { queryEntities } from './query.js'
 export { pushSchema, fieldsMigrationSql, moveOldFields, type MovedFields } from './migrate.js'
 export { canonicalFieldsMigrationHash, escapeFieldPathSegment, fieldPath } from './migrations/recursive-eav.js'
-export type { Actor, FieldsRight } from './actor.js'
+export type { Actor } from '@openprim/util/actor'
 export type { FieldsDb } from './one-write.js'
 export type { EntityRef, EntityType, Facet, SimpleFieldDefinition, SimpleFieldGroup } from './model.js'
 
 export {
   FieldValidationError,
-  FieldAuthorizationError,
   FieldValuesChangedError,
   isFieldValidationError,
-  isFieldAuthorizationError,
   isFieldValuesChangedError,
 } from './errors.js'
 
@@ -127,7 +125,6 @@ export {
   type SanitizedFieldHtml,
   type FieldPresentation,
   type FieldsContext,
-  type FieldsPrincipal,
   type FieldsAuthorization,
   type FieldsAction,
   type AuthorizedFieldsContext,

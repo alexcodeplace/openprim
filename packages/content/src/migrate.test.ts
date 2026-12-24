@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
 import { contentEntries, contentSchema, type ContentSchema } from './schema.js'
-import type { Actor } from './actor.js'
+import type { Actor } from '@openprim/util/actor'
 import { ContentAuthorizationError } from './authz.js'
 import { exportContent, importContent, ContentMigrateError } from './migrate.js'
 import { pushSchema } from './tables.js'
@@ -63,7 +63,7 @@ describe('exportContent', () => {
 
   it('needs the right content.export', async () => {
     await put(d, 'secret', { status: 'draft' })
-    for (const actor of [{ userId: 'u' }, { userId: 'u', capabilities: ['content.import'] }, undefined as never]) await expect(exportContent(d, actor)).rejects.toBeInstanceOf(ContentAuthorizationError)
+    for (const actor of [{ userId: 'u', capabilities: [] }, { userId: 'u', capabilities: ['content.import'] }]) await expect(exportContent(d, actor)).rejects.toMatchObject({ name: 'PermissionDeniedError' })
   })
 })
 
@@ -220,8 +220,8 @@ describe('importContent', () => {
     await put(d, 'seed-a')
     const archive = await exportContent(d, editor)
     await d.delete(contentEntries)
-    for (const actor of [{ userId: 'u' }, { userId: 'u', capabilities: ['content.export'] }, undefined as never]) {
-      await expect(importContent(d, actor, archive, { mode: 'merge', sanitize })).rejects.toBeInstanceOf(ContentAuthorizationError)
+    for (const actor of [{ userId: 'u', capabilities: [] }, { userId: 'u', capabilities: ['content.export'] }]) {
+      await expect(importContent(d, actor, archive, { mode: 'merge', sanitize })).rejects.toMatchObject({ name: 'PermissionDeniedError' })
     }
     expect(await d.select().from(contentEntries)).toHaveLength(0)
   })

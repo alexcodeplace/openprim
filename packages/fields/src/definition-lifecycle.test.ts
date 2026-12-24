@@ -5,7 +5,8 @@ import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-ea
 import { fieldsRuntimeMigrationSql } from './revisions.js'
 import { encodeFieldValueNodes } from './values.js'
 import type { FieldGroup, FieldValueNodeRow } from './schema.js'
-import type { FieldsAuthorization, FieldsContext, FieldsPrincipal } from './types.js'
+import type { FieldsAuthorization, FieldsContext } from './types.js'
+import type { Actor } from '@openprim/util/actor'
 import {
   applyFieldGroupChange,
   createFieldGroup,
@@ -41,12 +42,12 @@ let teardown: (() => Promise<void>) | undefined
 afterEach(async () => { await teardown?.(); teardown = undefined })
 
 function context(): FieldsContext {
-  const principal: FieldsPrincipal = Object.freeze({ id: 'admin-1', capabilities: new Set(['fields.manage']) })
+  const actor: Actor = Object.freeze({ userId: 'admin-1', capabilities: ['fields.manage'] })
   const authorization: FieldsAuthorization = Object.freeze({
     assert: () => undefined,
     assertDefinitionMigration: () => ({ policyVersion: 'policy-1' }),
   })
-  return Object.freeze({ principal, authorization })
+  return Object.freeze({ actor, authorization })
 }
 async function fixture() {
   const harness = await makePgHarness(); teardown = harness.teardown

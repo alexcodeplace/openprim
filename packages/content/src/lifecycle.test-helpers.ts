@@ -4,7 +4,7 @@ import { contentSchema } from './schema.js'
 import { createContentStatus, type ContentStatusDefinition } from './status.js'
 import { createContentType, type ContentTypeCapabilities, type ContentTypeDefinition, type ContentTypeLabels } from './registry.js'
 import type { ContentDefinitionEffects, ContentDefinitionAuthorization } from './definition-lifecycle.js'
-import type { ContentPrincipal } from './authz.js'
+import type { Actor } from '@openprim/util/actor'
 import type { ContentOutbox, ContentWriteDependencies } from './lifecycle.js'
 
 export function capabilities(): ContentTypeCapabilities {
@@ -41,8 +41,8 @@ function status(key:string): ContentStatusDefinition {
   if(key==='trashed') return {key,label:'Trashed',published:false,internal:true,excludeFromSearch:true,publiclyQueryable:false,showInAdminAll:false,showInAdminStatusFilter:false,dateLabel:'lastModified',transitionInput:'none'}
   return {key,label:'Draft',published:false,internal:false,excludeFromSearch:true,publiclyQueryable:false,showInAdminAll:true,showInAdminStatusFilter:true,dateLabel:'lastModified',transitionInput:'none'}
 }
-export const admin: ContentPrincipal = Object.freeze({ id:'admin', capabilities:new Set(Object.values(capabilities())) })
-export const reader: ContentPrincipal = Object.freeze({ id:'reader', capabilities:new Set(['read']) })
+export const admin: Actor = Object.freeze({ userId:'admin', capabilities:Object.values(capabilities()) })
+export const reader: Actor = Object.freeze({ userId:'reader', capabilities:['read'] })
 const definitionAuth: ContentDefinitionAuthorization = { assert: async()=>({policyVersion:'p1'}) }
 const definitionEffects: ContentDefinitionEffects = { audit:{record:async()=>{}}, outbox:{enqueue:async()=>{}} }
 

@@ -1,14 +1,17 @@
+import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { isPermissionDeniedError } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
-import { isMenuAuthorizationError, isMenuDepthExceededError, isMenuLimitExceededError, isMenuUrlSchemeError } from './errors.js'
-import { updateMenuItem } from './items.js'
+import { isMenuDepthExceededError, isMenuLimitExceededError, isMenuUrlSchemeError } from './errors.js'
+import { addMenuItem, moveMenuItem, removeMenuItem, reorderMenuItems, updateMenuItem } from './items.js'
 import { menuLinks } from './links.js'
-import { updateMenu } from './menus.js'
+import { createMenu, deleteMenu, updateMenu } from './menus.js'
 import { pushSchema } from './migrate.js'
 import { getMenuTree } from './read.js'
 import { saveMenu, type MenuEntry } from './save.js'
+import type { MenuChange } from './tree-change.js'
 
-const admin = { id: 'admin', canManageMenus: true }
+const admin = { userId: 'admin', capabilities: ['menus.manage'] }
 const link = (label: string, children: MenuEntry[] = []): MenuEntry => ({ label, target: { kind: 'url', url: `/${label}` }, children })
 const page = (id: string, children: MenuEntry[] = []): MenuEntry => ({ label: id, target: { kind: 'entity', entityType: 'page', entityId: id }, children })
 
@@ -73,7 +76,7 @@ describe.each(await bothDatabases())('whole menus on %s', (_name, h) => {
     await expect(saveMenu(h.db, admin, { key: 'wrong', items: [deep] })).rejects.toSatisfy(isMenuDepthExceededError)
     await expect(saveMenu(h.db, admin, { key: 'wrong', items: Array.from({ length: 201 }, (_, i) => link(`l${i}`)) })).rejects.toSatisfy(isMenuLimitExceededError)
     await expect(saveMenu(h.db, admin, { key: 'wrong', items: [{ label: 'x', target: { kind: 'url', url: 'javascript:alert(1)' } }] })).rejects.toSatisfy(isMenuUrlSchemeError)
-    await expect(saveMenu(h.db, { id: 'reader' }, { key: 'wrong', items: [] })).rejects.toSatisfy(isMenuAuthorizationError)
+    await expect(saveMenu(h.db, { userId: 'reader', capabilities: [] }, { key: 'wrong', items: [] })).rejects.toSatisfy(isPermissionDeniedError)
     expect(await getMenuTree(h.db, 'wrong')).toBeNull()
     expect((await saveMenu(h.db, admin, { key: 'full', items: Array.from({ length: 200 }, (_, i) => link(`l${i}`)) })).items).toHaveLength(200)
   })
@@ -90,5 +93,35 @@ describe.each(await bothDatabases())('whole menus on %s', (_name, h) => {
     expect(links).toEqual([plain('home', '/home'), plain('about', '/about', [plain('team', '/about/team')]), plain('jobs', '/jobs')])
     expect(await menuLinks(h.db, 'links')).toEqual([plain('home', '/home')])
     expect(await menuLinks(h.db, 'nowhere')).toBeNull()
+  })
+
+  it('tells about every change, and saves your queries together with it', async () => {
+    await h.db.execute(sql`CREATE TABLE menu_log (action text NOT NULL)`)
+    const seen: MenuChange[] = []
+    const onChange = (change: MenuChange) => {
+      seen.push(change)
+      return [sql`INSERT INTO menu_log (action) VALUES (${change.action})`]
+    }
+    const menu = await createMenu(h.db, admin, { key: 'told', label: 'Told' }, { onChange })
+    const target = { kind: 'url' as const, url: '/a' }
+    const a = await addMenuItem(h.db, admin, menu.id, { label: 'a', target }, { onChange }), b = await addMenuItem(h.db, admin, menu.id, { label: 'b', target }, { onChange })
+    await updateMenuItem(h.db, admin, a.id, { label: 'A' }, { onChange })
+    await reorderMenuItems(h.db, admin, menu.id, null, [b.id, a.id], { onChange })
+    await moveMenuItem(h.db, admin, a.id, { newParentId: b.id, newPosition: 0 }, { onChange })
+    await removeMenuItem(h.db, admin, b.id, { onChange })
+    await updateMenu(h.db, admin, menu.id, { label: 'New' }, { onChange })
+    await saveMenu(h.db, admin, { key: 'told', items: [link('c')] }, { onChange })
+    const failing = () => [sql`INSERT INTO no_such_table VALUES (1)`]
+    await expect(deleteMenu(h.db, admin, menu.id, { onChange: failing })).rejects.toThrow()
+    await expect(createMenu(h.db, admin, { key: 'untold', label: 'x' }, { onChange: failing })).rejects.toThrow()
+    expect(await getMenuTree(h.db, 'told')).toMatchObject({ menu: { label: 'New' }, items: [{ label: 'c' }] })
+    expect(await getMenuTree(h.db, 'untold')).toBeNull()
+    await deleteMenu(h.db, admin, menu.id, { onChange })
+
+    const actions = ['menu.created', 'item.added', 'item.added', 'item.updated', 'items.reordered', 'item.moved', 'item.removed', 'menu.updated', 'menu.saved', 'menu.removed']
+    expect(seen.map(({ action }) => action)).toEqual(actions)
+    expect(seen[3]).toMatchObject({ menuId: menu.id, itemId: a.id, userId: 'admin' })
+    const log = await h.db.execute(sql`SELECT count(*) AS n FROM menu_log`) as unknown as { rows?: { n: unknown }[] } | { n: unknown }[]
+    expect(Number((Array.isArray(log) ? log : log.rows!)[0]!.n)).toBe(actions.length)
   })
 })

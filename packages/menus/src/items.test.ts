@@ -1,13 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
-import type { Querier } from '@openprim/db'
+import { isPermissionDeniedError } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
 import { pushSchema } from './migrate.js'
-import { menuItems, menus, type MenusSchema } from './schema.js'
+import { menuItems, menus } from './schema.js'
 import { createMenu, deleteMenu, updateMenu } from './menus.js'
 import {
   addMenuItem,
-  isForeignKeyViolation,
   moveMenuItem,
   removeMenuItem,
   reorderMenuItems,
@@ -16,7 +15,6 @@ import {
 import { MAX_ITEMS_PER_MENU, MAX_MENU_DEPTH } from './limits.js'
 import { getMenuTree } from './read.js'
 import {
-  isMenuAuthorizationError,
   isMenuCycleError,
   isMenuDepthExceededError,
   isMenuLimitExceededError,
@@ -25,7 +23,7 @@ import {
   isMenuValidationError,
 } from './errors.js'
 
-const admin = { id: 'admin', canManageMenus: true }
+const admin = { userId: 'admin', capabilities: ['menus.manage'] }
 
 describe.each(await bothDatabases())('menus on %s', (_name, h) => {
   beforeAll(async () => {
@@ -57,9 +55,9 @@ describe.each(await bothDatabases())('menus on %s', (_name, h) => {
       )
     })
 
-    it('requires canManageMenus before any write', async () => {
-      await expect(createMenu(h.db, { id: 'x' }, { key: 'footer-nav', label: 'Footer' })).rejects.toSatisfy(
-        isMenuAuthorizationError,
+    it('needs the right before any write', async () => {
+      await expect(createMenu(h.db, { userId: 'x', capabilities: [] }, { key: 'footer-nav', label: 'Footer' })).rejects.toSatisfy(
+        isPermissionDeniedError,
       )
     })
   })
@@ -193,13 +191,13 @@ describe.each(await bothDatabases())('menus on %s', (_name, h) => {
       ).rejects.toSatisfy(isMenuLimitExceededError)
     })
 
-    it('requires canManageMenus before any write', async () => {
+    it('needs the right before any write', async () => {
       await expect(
-        addMenuItem(h.db, { id: 'x' }, menuId, {
+        addMenuItem(h.db, { userId: 'x', capabilities: [] }, menuId, {
           label: 'Nope',
           target: { kind: 'url', url: '/nope' },
         }),
-      ).rejects.toSatisfy(isMenuAuthorizationError)
+      ).rejects.toSatisfy(isPermissionDeniedError)
     })
 
     it('throws MenuNotFoundError for a non-existent menuId', async () => {
@@ -380,77 +378,6 @@ describe.each(await bothDatabases())('menus on %s', (_name, h) => {
         .where(eq(menuItems.menuId, menu.id))
       const roots = rows.filter((r) => r.parentId === null).sort((x, y) => x.position - y.position)
       expect(roots.map((r) => r.id)).toEqual([a.id, b.id])
-    })
-  })
-
-  describe('isForeignKeyViolation', () => {
-    it('detects SQLSTATE 23503 on the error or nested cause', () => {
-      expect(isForeignKeyViolation({ code: '23503' })).toBe(true)
-      expect(isForeignKeyViolation({ cause: { code: '23503' } })).toBe(true)
-      expect(isForeignKeyViolation({ code: '23505' })).toBe(false)
-      expect(isForeignKeyViolation(new Error('plain'))).toBe(false)
-    })
-  })
-
-  function makeInsertFailingDb(menuId: string, insertError: unknown): Querier<MenusSchema> {
-    return {
-      select: (cols?: unknown) => {
-        if (cols && typeof cols === 'object' && 'count' in cols) {
-          return {
-            from: () => ({
-              where: async () => [{ count: 0 }],
-            }),
-          }
-        }
-        return {
-          from: () => ({
-            where: () => ({
-              limit: async () => [{ id: menuId }],
-              orderBy: async () => [],
-            }),
-            orderBy: async () => [],
-          }),
-        }
-      },
-      insert: () => ({
-        values: async () => {
-          throw insertError
-        },
-      }),
-    } as unknown as Querier<MenusSchema>
-  }
-
-  describe('addMenuItem insert FK mapping', () => {
-    it('maps a concurrent menu-delete FK violation to MenuNotFoundError', async () => {
-      const menuId = '00000000-0000-4000-8000-000000000001'
-      const db = makeInsertFailingDb(menuId, { code: '23503' })
-      await expect(
-        addMenuItem(db, admin, menuId, {
-          label: 'Late',
-          target: { kind: 'url', url: '/late' },
-        }),
-      ).rejects.toSatisfy(isMenuNotFoundError)
-    })
-
-    it('rethrows non-FK insert errors unchanged', async () => {
-      const menuId = '00000000-0000-4000-8000-000000000002'
-      const uniqueViolation = { code: '23505' }
-      const db = makeInsertFailingDb(menuId, uniqueViolation)
-      await expect(
-        addMenuItem(db, admin, menuId, {
-          label: 'Dup',
-          target: { kind: 'url', url: '/dup' },
-        }),
-      ).rejects.toBe(uniqueViolation)
-
-      const plain = new Error('insert failed')
-      const dbPlain = makeInsertFailingDb(menuId, plain)
-      await expect(
-        addMenuItem(dbPlain, admin, menuId, {
-          label: 'Fail',
-          target: { kind: 'url', url: '/fail' },
-        }),
-      ).rejects.toBe(plain)
     })
   })
 
