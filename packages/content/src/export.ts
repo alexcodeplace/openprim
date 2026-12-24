@@ -41,7 +41,7 @@ export class ContentMigrateError extends Error {
 }
 
 export interface ContentExportOptions {
-  /** Only the entries of these types. */
+  /** Only the entries of these types. Leave it out for all of them. */
   types?: readonly string[]
   /** Also what the entries were before each change. It needs the right to change them, as `listRevisions` does. */
   revisions?: boolean
@@ -52,11 +52,12 @@ const D1_ATTEMPTS = 5
 /**
  * One file with all entries, to back up or to move. It needs the right `content.export`, and `readProtected` of every type that has
  * entries with a password. Without it, nothing is exported, because putting such a file back would take their texts away. Passwords are
- * never in it.
+ * never in it, and autosaves neither. Fields and blocks are records of `@openprim/fields`: take them with its `exportFields`.
  */
 export async function exportContent(db: ContentDb, actor: Actor, { types, revisions = false }: ContentExportOptions = {}): Promise<ContentArchive> {
   assertCan(actor, 'content.export')
-  const read = (reader: Querier<ContentSchema>) => readArchive(reader, actor, types?.length ? types : undefined, revisions)
+  if (types?.length === 0) throw new ContentMigrateError('types is empty. Leave it out to export every type')
+  const read = (reader: Querier<ContentSchema>) => readArchive(reader, actor, types, revisions)
   if (!isD1Client(db)) return transactional(db as Querier<ContentSchema>).transaction((tx) => read(tx as unknown as Querier<ContentSchema>), { isolationLevel: 'repeatable read' })
   // D1 has no transaction for reading. What two readings agree on was like that in between.
   let before = ''
@@ -95,6 +96,8 @@ async function readArchive(db: Querier<ContentSchema>, actor: Actor, types: read
     .orderBy(contentEntries.id)
   const allTypes = await readDefinitions(db, 'type'), allStatuses = await readDefinitions(db, 'status')
   const chosen = [...allTypes.values()].filter(({ key }) => !types || types.includes(key))
+  const unknown = types?.filter((key) => !allTypes.has(key) && !rows.some(({ type }) => type === key)) ?? []
+  if (unknown.length > 0) throw new ContentMigrateError(`there is no content type ${unknown.join(', ')}`)
   assertMayTake(actor, rows, chosen, allTypes, allStatuses, withRevisions)
 
   const links = await db.select().from(contentEntryTerms)
@@ -116,9 +119,10 @@ async function readArchive(db: Querier<ContentSchema>, actor: Actor, types: read
   })
 
   const revisions = withRevisions ? await readRevisions(db, types, new Set(rows.map(({ id }) => id))) : undefined
-  for (const { termIds } of (revisions ?? []) as unknown as { termIds: string[] }[]) termIds.forEach(use)
+  const kept = (revisions ?? []) as unknown as { termIds: string[]; snapshot?: { status?: string } }[]
+  for (const { termIds } of kept) termIds.forEach(use)
 
-  const statusKeys = new Set([...rows.map(({ status }) => status), ...chosen.flatMap(({ definition, versions }) => [definition, ...versions.map((version) => version.definition)]).flatMap(({ statusKeys: keys }) => keys ?? [])])
+  const statusKeys = new Set([...rows.map(({ status }) => status), ...kept.flatMap(({ snapshot }) => snapshot?.status ?? []), ...chosen.flatMap(({ definition, versions }) => [definition, ...versions.map((version) => version.definition)]).flatMap(({ statusKeys: keys }) => keys ?? [])])
   return {
     version: 1,
     exportedAt: new Date().toISOString(),

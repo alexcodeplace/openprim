@@ -87,6 +87,11 @@ describe.each(await bothDatabases())('the file with all content on %s', (name, {
     await expect(exportContent(db, system, { types: ['page'], revisions: true })).rejects.toMatchObject({ detail: expect.stringContaining('snapshot.metadata.credential') })
   })
 
+  it('says so when there is no such type, and when no type is chosen', async () => {
+    await expect(exportContent(db, system, { types: ['page', 'pages'] })).rejects.toMatchObject({ code: 'invalid', detail: expect.stringMatching(/ pages$/) })
+    await expect(exportContent(db, system, { types: [] })).rejects.toMatchObject({ code: 'invalid' })
+  })
+
   it.runIf(name === 'D1')('was all true at one moment', async () => {
     const { id } = await entry('page', { title: 'Before' })
     let changed = false
