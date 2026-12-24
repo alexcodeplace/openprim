@@ -101,30 +101,55 @@ describe('freshness-aware query preparation', () => {
 })
 
 describe('usePrefetchOnIntent', () => {
-  it('never suppresses equal keys from different QueryClients', async () => {
-    const a = client(), b = client(), run = vi.fn(async () => undefined)
-    const first = renderHook(() => usePrefetchOnIntent('same', run), { wrapper: wrapper(a) })
-    const second = renderHook(() => usePrefetchOnIntent('same', run), { wrapper: wrapper(b) })
+  const query = (key: string, queryFn: () => Promise<unknown> = async () => key, staleTime = 0) => queryOptions({ queryKey: [key], queryFn, staleTime })
+
+  it('loads the query of the next page into the cache that the page reads', async () => {
+    const qc = client(), queryFn = vi.fn(async () => 'orders'), options = query('orders', queryFn, 60_000)
+    const hook = renderHook(() => usePrefetchOnIntent(options), { wrapper: wrapper(qc) })
+    hook.result.current.onFocus(); await tick()
+    expect(await qc.fetchQuery(options)).toBe('orders'); expect(queryFn).toHaveBeenCalledOnce()
+    hook.result.current.onFocus(); await tick(); expect(queryFn).toHaveBeenCalledOnce()
+    await qc.invalidateQueries({ queryKey: ['orders'] })
+    hook.result.current.onFocus(); await tick(); expect(queryFn).toHaveBeenCalledTimes(2); hook.unmount(); qc.clear()
+  })
+  it('loads several queries for one link', async () => {
+    const qc = client()
+    const hook = renderHook(() => usePrefetchOnIntent([query('order'), query('customer')]), { wrapper: wrapper(qc) })
+    hook.result.current.onTouchStart(); await tick(); await tick()
+    expect([qc.getQueryData(['order']), qc.getQueryData(['customer'])]).toEqual(['order', 'customer']); hook.unmount(); qc.clear()
+  })
+  it('never mixes the same key of different QueryClients', async () => {
+    const a = client(), b = client(), run = vi.fn(async () => 'x')
+    const first = renderHook(() => usePrefetchOnIntent(query('same', run)), { wrapper: wrapper(a) })
+    const second = renderHook(() => usePrefetchOnIntent(query('same', run)), { wrapper: wrapper(b) })
     first.result.current.onFocus(); second.result.current.onFocus(); await tick()
     expect(run).toHaveBeenCalledTimes(2); first.unmount(); second.unmount(); a.clear(); b.clear()
   })
-  it('updates callbacks and rechecks a completed key on later focus', async () => {
-    const qc = client(), first = vi.fn(async () => undefined), next = vi.fn(async () => undefined)
-    const hook = renderHook(({ callback }) => usePrefetchOnIntent('key', callback), { wrapper: wrapper(qc), initialProps: { callback: first } })
-    hook.result.current.onFocus(); await tick(); hook.rerender({ callback: next }); hook.result.current.onFocus(); await tick()
-    expect(first).toHaveBeenCalledOnce(); expect(next).toHaveBeenCalledOnce(); hook.unmount(); qc.clear()
+  it('keeps the handlers when a screen draws again, and runs the latest query function', async () => {
+    const qc = client(), first = vi.fn(async () => 'old'), next = vi.fn(async () => 'new')
+    const hook = renderHook(({ run }) => usePrefetchOnIntent(query('key', run)), { wrapper: wrapper(qc), initialProps: { run: first } })
+    const handlers = hook.result.current
+    hook.rerender({ run: next }); expect(hook.result.current).toBe(handlers)
+    handlers.onFocus(); await tick(); expect(first).not.toHaveBeenCalled(); expect(next).toHaveBeenCalledOnce(); hook.unmount(); qc.clear()
   })
-  it('cancels old-key hover timers, brief passes and unmounts', async () => {
+  it('waits a moment under the mouse, and loads nothing when it only passes', async () => {
     vi.useFakeTimers()
-    const qc = client(), run = vi.fn(async () => undefined)
-    const hook = renderHook(({ key }) => usePrefetchOnIntent(key, run), { wrapper: wrapper(qc), initialProps: { key: 'old' } })
+    const qc = client(), run = vi.fn(async () => 'x')
+    const hook = renderHook(({ key }) => usePrefetchOnIntent(query(key, run)), { wrapper: wrapper(qc), initialProps: { key: 'old' } })
     hook.result.current.onPointerEnter(); hook.rerender({ key: 'new' }); await vi.advanceTimersByTimeAsync(90); expect(run).not.toHaveBeenCalled()
     hook.result.current.onPointerEnter(); hook.result.current.onPointerLeave(); await vi.advanceTimersByTimeAsync(90); expect(run).not.toHaveBeenCalled()
-    hook.result.current.onPointerEnter(); hook.unmount(); await vi.advanceTimersByTimeAsync(90); expect(run).not.toHaveBeenCalled(); qc.clear()
+    hook.result.current.onPointerEnter(); await vi.advanceTimersByTimeAsync(90); expect(run).toHaveBeenCalledOnce()
+    hook.result.current.onPointerEnter(); hook.unmount(); await vi.advanceTimersByTimeAsync(90); expect(run).toHaveBeenCalledOnce(); qc.clear()
   })
-  it('works after Strict Mode cleanup and explicit readiness gating', async () => {
-    const qc = client(), p = createPreloader(), run = vi.fn(async () => undefined)
-    const hook = renderHook(() => usePrefetchOnIntent('strict', run, { preloader: p }), {
+  it('loads nothing without a connection', async () => {
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    const qc = client(), run = vi.fn(async () => 'x')
+    const hook = renderHook(() => usePrefetchOnIntent(query('offline', run)), { wrapper: wrapper(qc) })
+    hook.result.current.onFocus(); await tick(); expect(run).not.toHaveBeenCalled(); onLine.mockRestore(); hook.unmount(); qc.clear()
+  })
+  it('waits for a preloader of your own, also after React runs effects twice', async () => {
+    const qc = client(), p = createPreloader(), run = vi.fn(async () => 'x')
+    const hook = renderHook(() => usePrefetchOnIntent(query('strict', run), { preloader: p }), {
       wrapper: ({ children }) => <StrictMode><QueryClientProvider client={qc}>{children}</QueryClientProvider></StrictMode>,
     })
     act(() => hook.result.current.onTouchStart()); await tick(); expect(run).not.toHaveBeenCalled()

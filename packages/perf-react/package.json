@@ -40,15 +40,12 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
+  "dependencies": {
+    "web-vitals": "catalog:"
+  },
   "peerDependencies": {
     "react": ">=18",
-    "react-dom": ">=18",
-    "web-vitals": ">=4 <7"
-  },
-  "peerDependenciesMeta": {
-    "web-vitals": {
-      "optional": true
-    }
+    "react-dom": ">=18"
   },
   "devDependencies": {
     "@testing-library/react": "catalog:",
@@ -62,7 +59,6 @@
     "react-dom": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:",
-    "web-vitals": "catalog:"
+    "vitest": "catalog:"
   }
 }
