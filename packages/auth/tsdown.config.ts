@@ -25,6 +25,7 @@ export default defineConfig(
       '@openprim/util/csrf',
       '@openprim/util/errors',
       '@openprim/util/outbound-fetch',
+      '@openprim/util/rate-limit',
       '@openprim/util/tokens',
       '@openprim/mail',
       'better-auth',

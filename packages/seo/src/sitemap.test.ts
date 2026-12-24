@@ -61,6 +61,16 @@ describe('@openprim/seo/sitemap', () => {
   })
 })
 
+it('refuses everything that is not a whole web address', () => {
+  const ok = 'https://example.com/p'
+  for (const wrong of ['javascript:alert(1)', '/about', '//example.com/p', 'data:text/html,x', '', 'https://example.com/\u0000']) {
+    expect(() => renderUrlSet([{ loc: wrong }])).toThrow(RangeError)
+    expect(() => renderUrlSet([{ loc: ok, hrefLangs: [{ hreflang: 'en', href: wrong }] }])).toThrow(RangeError)
+    expect(() => renderUrlSet([{ loc: ok, images: [{ loc: wrong }] }])).toThrow(RangeError)
+    expect(() => renderSitemapIndex([{ loc: wrong }])).toThrow(RangeError)
+  }
+})
+
 describe('@openprim/seo/sitemap image entries', () => {
   it('renders image:image entries with image:loc and declares the image namespace', () => {
     const xml = renderUrlSet([

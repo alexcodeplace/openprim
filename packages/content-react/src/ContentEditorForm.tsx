@@ -89,7 +89,7 @@ export function ContentEditorForm({ client, entry, onSaved, className }: Content
       <div>
         <label>
           Body
-          <RichTextEditor value={body} onChange={setBody} aria-label="Content body" />
+          <RichTextEditor value={body} onValueChange={setBody} aria-label="Content body" />
         </label>
       </div>
       {error ? <p role="alert">{error.message}</p> : null}

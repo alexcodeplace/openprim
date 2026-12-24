@@ -63,6 +63,8 @@ export async function POST(request: Request) {
 }
 ```
 
+When people can send files without signing in, add `visitorLimit: limitVisitors(…)` from `@openprim/util/rate-limit`. It counts before the file is read.
+
 The browser sends the file itself as the body, or a form with one file. The texts of the form arrive in `fields`, up to 64 KiB
 together. A request without a
 `content-length` is refused before it is read, the type comes from the bytes, and when `keep` fails the file is deleted. The file is read into

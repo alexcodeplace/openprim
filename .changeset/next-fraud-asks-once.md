@@ -19,7 +19,7 @@ The fraud checks ask your app for the partner and the buyer once, in one call. A
 | `getFraudConfig()` | gone. Pass `fraudConfig`, see below |
 | types `UserIdentityRingFields`, `PhoneBlindIndexRow`, `LinkConversionStats` | `FraudUser`, `FraudUser`, `LinkStats` |
 
-All of them but `users` are optional now: `userIdsWithEmail` belongs to the check `email-canonical`, `signupsByDomain` to `email-catchall-domain`, `userIdsWithCard` to `payment-instrument`, `purchasedAt` and `linkStats` to `velocity-conversion`. When a check is on and its function is missing, you get an error that names both.
+All of them but `users` are optional now, so TypeScript doesn't tell you when one is missing: `userIdsWithEmail` belongs to the check `email-canonical`, `signupsByDomain` to `email-catchall-domain`, `userIdsWithCard` to `payment-instrument`, `purchasedAt` and `linkStats` to `velocity-conversion`. When a check is on and its function is missing, you get an error that names both.
 
 **Calls**
 
@@ -42,6 +42,7 @@ All of them but `users` are optional now: `userIdsWithEmail` belongs to the chec
 | `ctx.referrerEmailCanonical`, `ctx.refereeEmailCanonical` | `ctx.referrer.emailIndex`, `ctx.referee.emailIndex` |
 | `ctx.refereeEmail`, `ctx.refereePhone` at `EARN` | gone, nothing filled them. At `SIGNUP` they stay |
 | `ProgramEarnCtx` with `evidence` and `countBuyersWithIp`, when you run the checks for a program yourself | also `countReferrersOf(userIds)` |
+| a check that calls `ctx.host.getPurchaseCreatedAt(…)`, for example | `needs: ['purchasedAt']` next to `key` and `points`, and `ctx.host.purchasedAt!(…)`. Then an app without that function gets an error that names it |
 
 What the checks find differently:
 

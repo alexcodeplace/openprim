@@ -17,6 +17,8 @@ export function useCheckoutConfirm(): {
   const confirming = useRef(false)
   // The newest state, also for an app that kept `confirm` while it waited for something else. `null` when the form is gone.
   const latest = useRef<typeof state | null>(null)
+  // While drawing too, so that a click in the moment the form appears finds it.
+  latest.current = state
   useEffect(() => { latest.current = state })
   useEffect(() => () => { latest.current = null }, [])
 

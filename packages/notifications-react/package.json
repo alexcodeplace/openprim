@@ -42,7 +42,8 @@
   },
   "dependencies": {
     "@openprim/notifications": "workspace:^",
-    "@openprim/ui-primitives": "workspace:^"
+    "@openprim/ui-primitives": "workspace:^",
+    "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
     "react": ">=18",

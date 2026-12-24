@@ -1,5 +1,7 @@
 # Native D1 Options Page backup restore
 
+Apps call `previewFieldsBackupRestore` and `restoreFieldsBackup` of `@openprim/fields`. On D1 the call runs the batch itself, and the host adds queries of its own through `onChange` instead of preparing guards.
+
 Fields owns preview and prepared restore for one Options Page and its complete backup from `exportOptionsPageBackup`. Use the callback restore parser, destination hash and typed result. The payload must name exactly the requested Options Page. Every value, revision and autosave belongs to that page. The remaining payload sections must be empty. The host provides the verified backup snapshot from an immutable row through the supplied read-only client. Preview and apply authorize the page before any backup lookup and require audited Options migration, page write authority and the current and backed-up manage capabilities where present.
 
 Validate the restored definition against the effective hierarchy, including code definitions. Restore creates a new immutable Options definition revision and advances the page version where a database definition exists. Validate pinned current values and historical definition dependencies. Preserve each backed-up revision and autosave identifier, parent, retention, timestamp, creator and source version. Reject existing revision IDs, staged state that could be overwritten, missing pinned definitions and unresolved private values before effects.

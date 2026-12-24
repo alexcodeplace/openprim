@@ -214,7 +214,8 @@ export async function reorderMenuItems(
   { onChange }: ChangeOptions = {},
 ): Promise<void> {
   assertCan(actor, 'menus.manage')
-  await changeMenu(db, actor, { menuId, onChange }, ({ items, q }) => {
+  await changeMenu(db, actor, { menuId, onChange }, ({ menu, items, q }) => {
+    if (!menu) throw new MenuNotFoundError('menu', menuId)
     const siblings = new Set(childIds(items, parentId))
     if (orderedIds.length !== siblings.size || new Set(orderedIds).size !== orderedIds.length) {
       throw new MenuValidationError('orderedIds', 'must include every sibling exactly once')
