@@ -308,7 +308,9 @@ Subscribe your webhook to these events at PayPal. `paypalOrderId` finds the orde
 | `PAYMENT.CAPTURE.DENIED` | PayPal refused a payment it was checking. |
 | `CHECKOUT.PAYMENT-APPROVAL.REVERSED` | The approval ran out. |
 
-### Subscriptions
+### Subscriptions of PayPal, call by call
+
+To keep subscriptions in your database, use [`dbSubscriptions`](#subscriptions). It makes these calls for you.
 
 ```ts
 // The buyer subscribes. Send them to `approvalUrl`, where they agree.
@@ -407,6 +409,183 @@ if (event.kind === 'refund_failed') {
   await db.transaction((tx) => confirmRefundFailed(event.refundKey, event, { ledger: dbLedger(tx) }))
 }
 ```
+
+## Subscriptions
+
+`dbSubscriptions` keeps the subscriptions of your teams or users in your Postgres database, from Stripe and from PayPal alike, and tells
+your app what each of them has. It connects to the plans of `@openprim/entitlements`, or to a table of your own:
+
+```sh
+npm install @openprim/billing @openprim/ledger @openprim/entitlements @openprim/db drizzle-orm stripe @electric-sql/pglite
+```
+
+```ts
+import { dbLedger, ledgerSchema, pushSchema as pushLedger } from '@openprim/ledger'
+import { definePlans, plansSchema, pushSchema as pushPlans } from '@openprim/entitlements/plans'
+import { pglite } from '@openprim/db/pglite'
+import { ingestWebhook } from '@openprim/billing'
+import { stripe } from '@openprim/billing/stripe'
+import { billingSchema, dbWebhookEvents, pushSchema as pushBilling } from '@openprim/billing/store-db'
+import { dbSubscriptions, pushSchema, subscriptionSchema } from '@openprim/billing/subscriptions'
+import { stripeSubscriptions } from '@openprim/billing/subscriptions/stripe'
+
+const db = pglite({ ...ledgerSchema, ...billingSchema, ...plansSchema, ...subscriptionSchema })
+await pushLedger(db) // these create the tables, once
+await pushBilling(db)
+await pushPlans(db)
+await pushSchema(db)
+
+const secretKey = process.env.STRIPE_SECRET_KEY!
+const payments = stripe({ secretKey, webhookSecret: process.env.STRIPE_WEBHOOK_SECRET! })
+const ledger = dbLedger(db)
+const plans = definePlans({ free: { limits: { seats: 1 } }, pro: { limits: { seats: 10 } } }, { default: 'free' })
+
+const subscriptions = dbSubscriptions(db, {
+  provider: stripeSubscriptions(secretKey, { plans: { pro: process.env.STRIPE_PRICE_PRO! } }),
+  ledger,
+  // In the transaction that saves the subscription, once for each real change.
+  onChange: (tx, { owner, plan, active, activeUntil }) => plans.setPlan(tx, owner, active ? plan : null, { until: activeUntil }),
+})
+
+// The button: send the buyer to this page of Stripe.
+const subscribe = (teamId: string) => subscriptions.start({
+  owner: teamId, plan: 'pro', returnUrl: 'https://app.example/plan', cancelUrl: 'https://app.example/plan',
+})
+
+// The address that you give to Stripe.
+const webhook = (request: Request) => ingestWebhook(request, {
+  provider: payments, dedupStore: dbWebhookEvents(db), ledger,
+  dispatch: async (event) => { await subscriptions.handle(event) },
+})
+```
+
+The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`. With Drizzle
+Kit, export `billingSubscriptions` and `billingSubscriptionOwners` from your schema file instead of calling `pushSchema`.
+
+Subscribe your webhook at Stripe to `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`,
+`customer.subscription.deleted`, `customer.subscription.paused`, `customer.subscription.resumed`, `invoice.paid`,
+`invoice.payment_failed`, `invoice.payment_action_required`, `refund.created`, `refund.updated` and `refund.failed`.
+
+### What your app hears
+
+`onChange` gets what the owner has now, over all their subscriptions:
+
+| Field | What it says |
+| --- | --- |
+| `owner` | Whose it is: a team or a person, any text. |
+| `plan` | Your name of the plan, never the provider's ID. It stays there when the plan has ended. |
+| `active` | The owner may use it now. The days of grace count. |
+| `paidUntil` | The end of what was paid, or of the trial. |
+| `activeUntil` | The same with the days of grace. It is the `until` of `setPlan`. |
+| `seats`, `status`, `endsAt` | `endsAt` is set after a cancellation. |
+| `nextPlan`, `nextSeats` | What was changed at PayPal and isn't paid yet. |
+
+- It runs once for each real change, in the transaction that saves it. When it throws, nothing of the change is saved, `handle` throws
+  too, and the event comes again. The payment is in the ledger all the same.
+- `subscriptions.get(owner)` gives the same for a page.
+- An event only says which subscription to look at. The state comes from the provider each time, so events can come twice, late or in any
+  order.
+- A late payment changes nothing for `graceDays`, which are 3 if you don't say otherwise. Then `active` is false, and it is true again when the money comes.
+
+### What the buyer can do
+
+```ts
+await subscriptions.start({ owner, plan: 'pro', seats: 5, trialDays: 14, email, returnUrl, cancelUrl }) // { url }
+await subscriptions.refresh(owner) // on the page they come back to, so that they don't wait for the webhook
+
+const change = await subscriptions.change({ owner, plan: 'team', seats: 8, returnUrl, cancelUrl })
+if (change.kind === 'confirm') redirect(change.url) // everything stays as it is until they are done there
+
+await subscriptions.cancel({ owner }) // they keep what is paid
+await subscriptions.resume(owner) // they changed their mind
+await subscriptions.cancel({ owner, now: true }) // it ends at once
+await subscriptions.cardPage({ owner, returnUrl }) // where they change the card
+await subscriptions.payPage(owner) // the open invoice: another card, or the confirmation for their bank. Null when nothing is open
+```
+
+- **The start is a page of the provider.** Stripe's page asks for the card, the confirmation of the bank and the tax, so your app needs no form
+  and nothing in the browser. Give it more settings with `stripeSubscriptions(key, { plans, checkout: { automatic_tax: { enabled: true } } })`.
+- **One subscription for each owner.** Two clicks give the same page. From the moment the buyer agrees, `start` throws
+  `ALREADY_SUBSCRIBED`, also when the payment takes days. `isSubscriptionError(error, 'ALREADY_SUBSCRIBED')` recognizes it. With
+  the `status` `late` or `stopped`, show them `payPage`, or cancel first.
+- **A trial is only for the first subscription** of an owner.
+- **Whoever cancels and comes back** to the same plan pays when the paid time is over, and not twice for the same days. Stripe needs two
+  days for that: when less is left, the new month begins at once.
+
+The two providers differ in this:
+
+| | Stripe | PayPal |
+| --- | --- | --- |
+| `change` | The buyer pays the difference now, or it is taken off the next invoices. | The buyer agrees on PayPal's page. The new price and the new plan begin with the next payment. |
+| `cancel` | It ends when the paid time is over. | It ends at PayPal at once. The owner keeps the plan until then. |
+| `resume` | Yes | No, PayPal can't. It throws `UnsupportedOperation`, and the buyer starts again. |
+| `cardPage` | A page of Stripe. Turn on the customer portal in the dashboard first. | In their PayPal account. It throws `UnsupportedOperation`. |
+| Seats | Yes | The plan needs `quantity_supported` at PayPal. |
+
+For PayPal, only the provider is another one, and `paypal` is the one that you give to `ingestWebhook`:
+
+```ts
+import { paypalSubscriptions } from '@openprim/billing/subscriptions/paypal'
+
+const subscriptions = dbSubscriptions(db, { provider: paypalSubscriptions(paypal, { plans: { pro: 'P-…' } }), ledger, onChange })
+```
+
+Subscribe that webhook to all `BILLING.SUBSCRIPTION.*` events, `PAYMENT.SALE.COMPLETED` and `PAYMENT.SALE.REFUNDED`. An app with both providers makes one of these for
+each, on the same tables, with the same `graceDays` and `onChange`.
+
+### New prices
+
+Put the new price first, and keep the old one: `plans: { pro: ['price_new', 'price_old'] }`. The first one is sold. People on the others
+keep their plan. That is also the way for a price by the year: `start({ owner, plan: 'pro', price: 'price_year', … })`. When a
+subscription has a price that isn't in the list, the owner keeps the plan they have, and `onProblem` hears of it.
+
+### Refunds
+
+Send the money back in the dashboard, with `payments.refund`, or with `paypal.refundSale`. The last payment is `paymentRef` in
+`subscriptions.get(owner)`: it is the `providerChargeId`, and the `chargeKey`, too. The webhook books the refund in the ledger, each one once.
+
+- When everything that was paid for the running period went back, the plan ends, also after several parts. The subscription at the
+  provider ends too, so that the next payment doesn't bring the plan back.
+- A part, or a refund of an earlier payment, changes nothing.
+
+### The timer
+
+Run this every hour. It ends plans that were not paid, finds what a lost webhook missed, and repeats what failed:
+
+```ts
+await subscriptions.check()
+```
+
+It asks for each subscription once a day, and more often when a payment is late or expected.
+
+### What a person has to look at
+
+`onProblem` gets a `message` for your staff. Without it, that is written to `console.error`.
+
+| `kind` | What happened |
+| --- | --- |
+| `second_subscription` | The owner agreed to two, for example on an old page. The second one is ended. If it was paid, send the money back. |
+| `payment_after_end` | A payment came for a subscription that is over. It is booked, and gives no plan. |
+| `unknown_price` | A price is missing in `plans`. |
+| `refund_failed` | The buyer didn't get a refund, and you have the money. |
+| `refund_not_booked` | PayPal says that a payment went back, and its message never came. Book the refund by hand. |
+
+### When you have a table of your own
+
+1. Create the two tables, and set up `dbSubscriptions`. In `onChange`, write to your own table for now, so that nothing else has to change.
+2. Send the webhook events to `subscriptions.handle` too, instead of your own code for subscriptions.
+3. Take over what is running. You can run this again after an error:
+
+   ```ts
+   for (const old of await db.select().from(yourSubscriptions)) {
+     await subscriptions.adopt({ owner: old.teamId, plan: old.plan, providerRef: old.subscriptionId }) // 'sub_…' or 'I-…'
+   }
+   ```
+
+   The state comes from the provider. Payments from before that moment are not booked, because they are in your books already. Put
+   every price that somebody still pays into `plans` first. An owner with two running subscriptions throws `ALREADY_SUBSCRIBED`: decide which one
+   stays.
+4. Start new ones with `subscriptions.start`, and read with `get`, or from the plans. Then your own table can go.
 
 ## Hold now, take later
 

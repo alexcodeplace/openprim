@@ -590,6 +590,9 @@ importers:
       '@openprim/db':
         specifier: workspace:*
         version: link:../db
+      '@openprim/entitlements':
+        specifier: workspace:*
+        version: link:../entitlements
       '@openprim/ledger':
         specifier: workspace:*
         version: link:../ledger

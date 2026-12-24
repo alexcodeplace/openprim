@@ -240,6 +240,15 @@
         },
         {
           "name": "stripe"
+        },
+        {
+          "name": "subscriptions"
+        },
+        {
+          "name": "subscriptions/paypal"
+        },
+        {
+          "name": "subscriptions/stripe"
         }
       ]
     },

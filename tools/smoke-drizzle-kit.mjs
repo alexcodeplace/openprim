@@ -196,6 +196,14 @@ const CASES = [
     from: 'billing/store-db',
   },
   {
+    name: 'billing',
+    peers: ['drizzle-orm'],
+    schema: "export { billingSubscriptionOwners, billingSubscriptions } from '@openprim/billing/subscriptions'",
+    tables: ['billing_subscription_owners', 'billing_subscriptions'],
+    installer: 'pushSchema',
+    from: 'billing/subscriptions',
+  },
+  {
     name: 'tenancy',
     schema: "export { members, tenants } from '@openprim/tenancy/store-db'",
     tables: ['tenancy_members', 'tenancy_tenants'],

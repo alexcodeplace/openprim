@@ -308,4 +308,4 @@ export type {
 export { PaypalApiError, PaypalPayloadError } from './types.js'
 
 export { PaypalSubscriptionError, isPaypalSubscriptionError } from './subscription-management.js'
-export type { PaypalSubscription, PaypalSubscriptionInput, PaypalSubscriptionStateInput, PaypalSubscriptionErrorCode, PaypalRecurringPrice, PaypalSubscriptionRevisionInput, PaypalSubscriptionMoney, PaypalSubscriptionRevision, PaypalSubscriptionTransaction, PaypalSubscriptionTransactionQuery } from './subscription-management.js'
+export type { PaypalBillingCycle, PaypalSubscription, PaypalSubscriptionInput, PaypalSubscriptionStateInput, PaypalSubscriptionErrorCode, PaypalRecurringPrice, PaypalSubscriptionRevisionInput, PaypalSubscriptionMoney, PaypalSubscriptionRevision, PaypalSubscriptionTransaction, PaypalSubscriptionTransactionQuery } from './subscription-management.js'
