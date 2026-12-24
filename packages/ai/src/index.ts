@@ -1,4 +1,4 @@
-import type { AIEvaluationAdapter, EvaluationCapabilities } from './evaluation.js'
+import type { EvaluationCapabilities } from './evaluation.js'
 
 /** Provider-agnostic content block — normalized across adapters. */
 export type AIContentBlock =
@@ -418,56 +418,6 @@ export class AllModelsFailedError extends FatalError {
   ) {
     super(message)
   }
-}
-
-export type AIProvider = 'anthropic' | 'openai-compat' | 'google' | 'workers-ai'
-
-export type AIAdapterFactory = (creds: unknown) => AIAdapter
-
-export type AIAdapterFactories = Partial<Record<AIProvider, AIAdapterFactory | undefined>>
-
-export type AIEvaluationProvider = 'vercel-evaluation' | 'systemone-evaluation' | 'mock'
-export type AIEvaluationAdapterFactory = (creds: unknown) => AIEvaluationAdapter
-export type AIEvaluationAdapterFactories = Partial<Record<AIEvaluationProvider, AIEvaluationAdapterFactory | undefined>>
-export type AIOperation = 'generate' | 'evaluate'
-
-// One factory registry for both operations. Factories are not credential singletons.
-const adapterFactories = new Map<string, AIAdapterFactory | AIEvaluationAdapterFactory>()
-
-/** Import chosen protocol subpaths at host bootstrap; core never imports their wire code.
- * Keep the default generation overload last so existing Parameters/ReturnType consumers retain their contract. */
-export function setAdapterFactories(factories: AIEvaluationAdapterFactories, operation: 'evaluate'): void
-export function setAdapterFactories(factories: AIAdapterFactories, operation?: 'generate'): void
-export function setAdapterFactories(factories: AIAdapterFactories | AIEvaluationAdapterFactories, operation: AIOperation = 'generate'): void {
-  if (operation !== 'generate' && operation !== 'evaluate') throw new FatalError('Unsupported AI operation')
-  const entries = Object.entries(factories)
-  for (const [provider, factory] of entries) {
-    if (factory !== undefined && typeof factory !== 'function') throw new FatalError('Invalid AI adapter factory', provider)
-  }
-  for (const [provider, factory] of entries) {
-    const key = `${operation}:${provider}`
-    if (factory === undefined) adapterFactories.delete(key)
-    else adapterFactories.set(key, factory)
-  }
-}
-
-export function getAdapter(provider: AIEvaluationProvider, creds: unknown, operation: 'evaluate'): AIEvaluationAdapter
-export function getAdapter(provider: AIProvider, creds: unknown, operation?: 'generate'): AIAdapter
-export function getAdapter(provider: AIProvider | AIEvaluationProvider, creds: unknown, operation: AIOperation = 'generate'): AIAdapter | AIEvaluationAdapter {
-  if (operation !== 'generate' && operation !== 'evaluate') throw new FatalError('Unsupported AI operation')
-  const factory = adapterFactories.get(`${operation}:${provider}`)
-  if (!factory) {
-    throw new FatalError(
-      `No adapter factory registered for "${provider}" (${operation}). Import the protocol subpath and register its maker via setAdapterFactories.`,
-      provider,
-    )
-  }
-  const adapter = factory(creds)
-  const method = operation === 'generate' ? 'call' : 'evaluate'
-  if (!adapter || typeof adapter.provider !== 'string' || typeof (adapter as unknown as Record<string, unknown>)[method] !== 'function') {
-    throw new FatalError('The registered adapter does not implement the requested operation', provider)
-  }
-  return adapter
 }
 
 export type FallbackChainEntry = {

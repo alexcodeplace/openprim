@@ -7,7 +7,6 @@ describe('forms-react barrel', () => {
     expect(typeof api.FormRenderer).toBe('function')
     expect(typeof api.useSubmissions).toBe('function')
     expect(typeof api.SubmissionsTable).toBe('function')
-    expect(typeof api.FormsClientError).toBe('function')
-    expect(typeof api.isFormsClientError).toBe('function')
+    expect(typeof api.httpForms).toBe('function')
   })
 })

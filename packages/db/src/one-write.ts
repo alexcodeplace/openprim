@@ -37,8 +37,17 @@ export const mustHold = (condition: SQL): SQL => sql`SELECT CASE WHEN ${conditio
 /** Whether a D1 batch stopped because of `mustHold` or `d1AssertPreviousChanges`. */
 export const changedMeanwhile = (error: unknown): boolean => isD1BatchError(error) && error.detail.includes('malformed JSON')
 
+/** On a client that `together` hands out, the statements that wait for the one batch at the end. Found by any copy of this package. */
+const WAITING = Symbol.for('@openprim/db.waiting')
+
 /** Runs what the plan gives as one D1 batch. When something changed since the plan read it, the plan is made again. So a plan only reads. */
 export async function batchOnce<S extends Schema, T>(db: D1Client<S>, plan: () => Promise<{ readonly items: readonly D1BatchItem[]; readonly result: T }>): Promise<T> {
+  const waiting = Reflect.get(db, WAITING) as D1BatchItem[] | undefined
+  if (waiting) {
+    const { items, result } = await plan()
+    waiting.push(...items)
+    return result
+  }
   for (let attempt = 1; ; attempt++) {
     const { items: [first, ...others], result } = await plan()
     if (!first) return result
@@ -71,4 +80,21 @@ export async function writeOnce<S extends Schema, T>(db: PortableQuerier<S>, { l
     for (const write of writes) await tx.execute(write)
     return result
   }, { isolationLevel: 'read committed' })
+}
+
+/**
+ * Several changes as one: `together(db, async (db) => { await publish(db, …); await setValues(db, …) })`. All of them are saved, or none.
+ * Give each call the `db` that you get.
+ *
+ * On PostgreSQL it is a transaction, or a part of yours. On D1 the calls write in one batch at the end, each with its own checks, and when
+ * something changed meanwhile, all of it runs again. So do nothing else in there, such as sending an email. A call sees what was there
+ * before, and not what the calls before it are about to write.
+ */
+export async function together<S extends Schema, T>(db: PortableQuerier<S>, run: (db: PortableQuerier<S>) => Promise<T>): Promise<T> {
+  if (!isD1Client(db)) return transactional(db as Querier<S>).transaction((tx) => run(tx), { isolationLevel: 'read committed' })
+  return batchOnce(db, async () => {
+    const items: D1BatchItem[] = []
+    const joined = new Proxy(db, { get: (client, name, self) => (name === WAITING ? items : Reflect.get(client, name, self)) })
+    return { result: await run(joined), items }
+  })
 }

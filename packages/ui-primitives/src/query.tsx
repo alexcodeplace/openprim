@@ -101,11 +101,6 @@ export function readQuery<T>(query: AnyQuery<T>, mounted: boolean): QueryState<T
   }
 }
 
-export function errorText(error: unknown, otherwise: string): string {
-  if (typeof error === 'string' && error) return error
-  return error instanceof Error && error.message ? error.message : otherwise
-}
-
 /** For the next page, when the list has one. */
 export function MoreButton<T>({ query, label, keeping }: { query: AnyQuery<T>; label: string; keeping(work: () => unknown): () => void }) {
   if (!('items' in query) || !query.hasMore || !query.loadMore) return null

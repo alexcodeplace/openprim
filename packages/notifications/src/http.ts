@@ -1,5 +1,5 @@
 import type { PortableQuerier } from '@openprim/db/sqlite/d1'
-import { flag, handleCalls, maybe, number, read, text, write, type CallOptions, type Reads } from '@openprim/util/calls'
+import { flag, handleCalls, maybe, number, orNull, read, text, write, type CallOptions, type Reads } from '@openprim/util/calls'
 import { clampLimit } from './inbox-cursor.js'
 import type { NotificationsSchema } from './inbox-schema.js'
 import { createDbNotificationStore, InboxValidationError, type NotificationStore } from './inbox.js'
@@ -43,7 +43,7 @@ export async function handleInbox(request: Request, options: HandleInboxOptions)
       return user && { userId: user.userId, capabilities: [] }
     },
   }, {
-    list: read({ limit: maybe(number), cursor: maybe(text), unreadOnly: maybe(flag) }, ({ limit, cursor, unreadOnly }, { userId }) => store.list(userId, {
+    list: read({ limit: maybe(number), cursor: maybe(orNull(text)), unreadOnly: maybe(flag) }, ({ limit, cursor, unreadOnly }, { userId }) => store.list(userId, {
       cursor: cursor || undefined,
       // A store of your own gets a sensible number too, whatever the visitor asked for.
       limit: limit === undefined ? undefined : clampLimit(limit),

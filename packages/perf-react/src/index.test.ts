@@ -3,83 +3,56 @@ import { cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Metric } from 'web-vitals'
 
-const observerSpies = vi.hoisted(() => ({
-  onCLS: vi.fn(),
-  onFCP: vi.fn(),
-  onINP: vi.fn(),
-  onLCP: vi.fn(),
-  onTTFB: vi.fn(),
-}))
-
-vi.mock('web-vitals', () => observerSpies)
+const observers = vi.hoisted(() => ({ onCLS: vi.fn(), onFCP: vi.fn(), onINP: vi.fn(), onLCP: vi.fn(), onTTFB: vi.fn() }))
+vi.mock('web-vitals', () => observers)
+const measured = (metric: Partial<Metric>) => (observers.onCLS.mock.calls[0]?.[0] as (metric: Metric) => void)(metric as Metric)
 
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  vi.unstubAllGlobals()
   vi.resetModules()
   window.history.replaceState({}, '', '/')
 })
 
 describe('@openprim/perf-react', () => {
-  it('registers every web-vitals observer with a route-tagging reporter seam', async () => {
-    window.history.replaceState({}, '', '/reports?tab=vitals#current')
+  it('sends each number to the address, without what stands after ? and #', async () => {
+    const sendBeacon = vi.fn<(url: string, body: Blob) => boolean>(() => true)
+    vi.stubGlobal('navigator', { sendBeacon })
+    window.history.replaceState({}, '', '/reset?token=secret#now')
     const { reportWebVitals } = await import('./index')
-    const reporter = { report: vi.fn() }
+    await reportWebVitals('/api/vitals')
+    for (const observer of Object.values(observers)) expect(observer).toHaveBeenCalledOnce()
 
-    await reportWebVitals(reporter)
-
-    const callback = observerSpies.onCLS.mock.calls[0]?.[0] as ((metric: Metric) => void) | undefined
-    expect(observerSpies.onCLS).toHaveBeenCalledWith(callback)
-    expect(observerSpies.onFCP).toHaveBeenCalledWith(expect.any(Function))
-    expect(observerSpies.onINP).toHaveBeenCalledWith(expect.any(Function))
-    expect(observerSpies.onLCP).toHaveBeenCalledWith(expect.any(Function))
-    expect(observerSpies.onTTFB).toHaveBeenCalledWith(expect.any(Function))
-
-    callback?.({
-      name: 'CLS',
-      value: 0.01,
-      rating: 'good',
-    } as Metric)
-
-    expect(reporter.report).toHaveBeenCalledWith({
-      name: 'CLS',
-      value: 0.01,
-      rating: 'good',
-      route: '/reports?tab=vitals#current',
+    measured({ name: 'CLS', value: 0.01, rating: 'good' })
+    const [url, body] = sendBeacon.mock.calls[0]!
+    expect(url).toBe('/api/vitals')
+    expect(body.type).toBe('application/json')
+    const text = await new Promise((resolve) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result)
+      reader.readAsText(body)
     })
+    expect(JSON.parse(String(text))).toEqual({ name: 'CLS', value: 0.01, rating: 'good', path: '/reset' })
   })
 
-  it('beacon registers exactly once across multiple mounts', async () => {
+  it('gives each number to a function', async () => {
+    const { reportWebVitals } = await import('./index')
+    const to = vi.fn()
+    await reportWebVitals(to)
+    measured({ name: 'CLS', value: 0.3, rating: 'poor' })
+    expect(to).toHaveBeenCalledExactlyOnceWith({ name: 'CLS', value: 0.3, rating: 'poor', path: '/' })
+  })
+
+  it('measures once, also when it is on the page twice', async () => {
     const { WebVitalsBeacon } = await import('./index')
-    const reporter = { report: vi.fn() }
-
-    const first = render(
-      React.createElement(
-        StrictMode,
-        null,
-        React.createElement(WebVitalsBeacon, { reporter }),
-      ),
-    )
-
+    const beacon = () => React.createElement(WebVitalsBeacon, { to: '/api/vitals' })
+    const first = render(React.createElement(StrictMode, null, beacon()))
     expect(first.container.innerHTML).toBe('')
-
-    await waitFor(() => {
-      expect(observerSpies.onCLS).toHaveBeenCalledTimes(1)
-      expect(observerSpies.onFCP).toHaveBeenCalledTimes(1)
-      expect(observerSpies.onINP).toHaveBeenCalledTimes(1)
-      expect(observerSpies.onLCP).toHaveBeenCalledTimes(1)
-      expect(observerSpies.onTTFB).toHaveBeenCalledTimes(1)
-    })
-
+    await waitFor(() => expect(observers.onTTFB).toHaveBeenCalledTimes(1))
     first.unmount()
-    render(React.createElement(WebVitalsBeacon, { reporter }))
-
-    await waitFor(() => {
-      expect(observerSpies.onCLS).toHaveBeenCalledTimes(1)
-      expect(observerSpies.onFCP).toHaveBeenCalledTimes(1)
-      expect(observerSpies.onINP).toHaveBeenCalledTimes(1)
-      expect(observerSpies.onLCP).toHaveBeenCalledTimes(1)
-      expect(observerSpies.onTTFB).toHaveBeenCalledTimes(1)
-    })
+    render(beacon())
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    for (const observer of Object.values(observers)) expect(observer).toHaveBeenCalledTimes(1)
   })
 })

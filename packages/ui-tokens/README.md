@@ -41,6 +41,18 @@ Twelve shades of each come from these by themselves, for example `--openprim-acc
 
 A page follows the light or dark setting of the system. `<html data-mode="light">` or `<html data-mode="dark">` decides it.
 
+To let people choose between light and dark:
+
+```ts
+import { colorModeScript, getColorMode, setColorMode, subscribeToColorMode } from '@openprim/ui-tokens'
+
+// In a <script> in the <head> of every page: colorModeScript. It sets what somebody chose before the page shows.
+setColorMode('dark') // or 'light', or 'system'. The browser remembers it, and other tabs follow
+const stop = subscribeToColorMode(() => draw(getColorMode()))
+```
+
+With a Content-Security-Policy, the script needs your `nonce`. `ColorModeToggle` of `@openprim/ui-primitives` is a ready switch for it.
+
 `base.css` also has the spacing, from `--openprim-space-1` (0.25rem) to `--openprim-space-24` (6rem), the corners, the sizes of text and the shadows.
 
 ## Several palettes

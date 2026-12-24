@@ -4,6 +4,7 @@ import { createPgliteClient } from '@openprim/db/pglite'
 import { isTransactionCapabilityError, type PostgresTransaction } from '@openprim/db'
 import { openAccount, creditAccount, getAccountBalance, pushAccountsSchema } from '@openprim/ledger/accounts'
 import { quoteShipping } from '@openprim/commerce-fulfillment/shipping'
+import type { OrderActor } from '@openprim/commerce-orders'
 import { system } from '@openprim/util/actor'
 import { applyAsVendor, isVendorTermsError, pushSchema, setVendorCommissionRate } from './index.js'
 import { vendor } from './schema.js'
@@ -43,7 +44,7 @@ afterAll(async () => { await db?.$client.close() })
 describe('seller onboarding and immutable settlement policy', () => {
   it('creates one pending vendor for the actual actor and returns current state on application replay', async () => {
     const injected = { ...application(), ownerUserId: OTHER, status: 'approved', commissionBps: 0, vendorId: crypto.randomUUID() }
-    const created = await db.transaction(tx => applySeller(tx, { ...owner, vendorId: crypto.randomUUID() }, injected))
+    const created = await db.transaction(tx => applySeller(tx, { ...owner, vendorId: crypto.randomUUID() } as OrderActor, injected))
     expect(created).toMatchObject({ ownerUserId: OWNER, name: application().name, status: 'pending', origin: null,
       shippingFeeBasisPoints: null, settlementPolicyRef: null, services: [] })
     expect(created.createdAt).toBeInstanceOf(Date)
@@ -64,7 +65,7 @@ describe('seller onboarding and immutable settlement policy', () => {
   })
   it('scopes seller profile and admin listing using real user identity rather than vendor injection', async () => {
     const created = await db.transaction(tx => applySeller(tx, owner, application()))
-    expect(await getSellerProfile(db, { userId: OTHER, capabilities: [], vendorId: created.vendorId })).toBeNull()
+    expect(await getSellerProfile(db, { userId: OTHER, capabilities: [], vendorId: created.vendorId } as OrderActor)).toBeNull()
     expect(await getAdminSellerProfile(db, admin, created.vendorId)).toEqual(created)
     await expect(getAdminSellerProfile(db, owner, created.vendorId)).rejects.toMatchObject({ code: 'SELLER_FORBIDDEN' })
     await expect(listSellerApplications(db, { userId: OWNER, capabilities: ['orders.manage', 'affiliate.manage'] }, { limit: 1 }))

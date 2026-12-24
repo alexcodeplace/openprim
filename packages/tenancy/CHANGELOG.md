@@ -1,5 +1,97 @@
 # @openprim/tenancy
 
+## 0.3.0
+
+### Minor Changes
+
+- 4a081aa: `@openprim/notifications`: `notify` can send two equal events that arrive at the same moment once.
+  
+  - **Add `claim` and `release` to your `DedupStore` for that.** `claim` reserves an event before it is sent, and `release` gives it back when the send fails. The README has a store for Postgres that you can copy. A store with `seen` and `mark` alone works as before.
+  - With `claim`, the second call gets `status: 'failed'` with `code: 'in_progress'` and `retryable: true` while the first one is sending. Another try gets `deduped`, or sends the event if the first call failed.
+  - An event that went out is reported as `sent`, also when `mark` fails afterwards. You find a warning in the log then, without the recipient.
+  
+  `@openprim/tenancy`:
+  
+  - Whoever creates a team with `createMemoryTenancyStore` is its first member, with the role `owner`, and gets what that role allows. If you add the owner yourself, that still works and sets the role. If your roles have another name for it, pass `{ ownerRole: 'OWNER' }`. A test that counts the members of a new team finds one more.
+  - `createTenant` throws for an empty `ownerId`, in that store and in `dbTenants`.
+  - If you wrote a `TenancyStore` of your own, let `createTenant` save the owner as an active member and refuse an empty `ownerId`, and put a unique index on the slug.
+  
+  `@openprim/util`: `outboundFetch` has a new error code, `invalid_request`, for an address or a header that can not be sent. It is not retryable and has no `cause`. If you list all codes, add it. `readBoundedBytes` always rejects with `canceled` when its signal is aborted. The README says which addresses `outboundFetch` is for.
+  
+  `@openprim/ai` and `@openprim/mail`: the Google and Resend adapters don't call a request that can not be sent temporary, so it is not tried again.
+- b30196f: Every package that keeps tables in Postgres can create them now, as the shop packages do:
+  
+  ```ts
+  import { pushSchema } from '@openprim/audit'
+  
+  await pushSchema(db) // creates what is missing, and can run again
+  ```
+  
+  | Import | Tables |
+  | --- | --- |
+  | `@openprim/affiliate` | links, referrals, entries, enrollments, payouts, transfers, fraud events |
+  | `@openprim/audit` | `audit_log` |
+  | `@openprim/auth/engine-custom` | `auth_users`, `user_sessions`, `service_tokens` |
+  | `@openprim/auth/api-keys` | `api_keys` |
+  | `@openprim/auth/oauth-provider` | `oauth_clients`, `oauth_codes`, `oauth_tokens` |
+  | `@openprim/auth/engine-better-auth` | `platform_accounts`, `session`, `account`, `verification`, `jwks` |
+  | `@openprim/auth/oidc-provider-better-auth` | the ones of the engine, and the seven for `oauth_…` |
+  | `@openprim/entitlements` | `entitlements`, `entitlement_tier_grants` |
+  | `@openprim/helpdesk` | `support_messages`, `support_state_transitions`, `support_attachments`, `sla_policies` |
+  | `@openprim/jobs/db-poll`, `@openprim/jobs/outbox` | `jobs`, `outbox` |
+  | `@openprim/ledger`, `@openprim/ledger/vesting` | `ledger_entries`, `wallet_balances`, `ledger_entry_vesting`, `wallet_vesting` |
+  | `@openprim/menus` | `menus`, `menu_items` |
+  | `@openprim/notifications/inbox` | `notifications` |
+  | `@openprim/record-store/querier` | `record_store` |
+  | `@openprim/tenancy/rbac-triad` | `tenancy_roles`, `tenancy_permissions`, `tenancy_role_permissions` |
+  
+  Several servers can call it at the same moment. It stops with an error before it changes anything in an `auth_users` or `oauth_codes` table that isn't ours.
+  
+  With Drizzle Kit you don't need it. The functions that return SQL text stay.
+- 4ff4b5f: An invited member can be let in now, and a frozen one back in:
+  
+  ```ts
+  await teams.approveMember(teamId, userId)
+  await teams.unfreezeMember(teamId, userId)
+  ```
+  
+  - `approveMember` never brings back somebody who is frozen: it throws `MembershipFrozenError`.
+  - `unfreezeMember` gives back the status from before. Whoever was only invited still has to be approved.
+  - Both work with `dbTenants` and `createMemoryTenancyStore`. If you wrote a `TenancyStore` of your own, add `activateMember` to it, and let `freezeMember` save the status from before. Without `activateMember`, both calls throw, and everything else works as before.
+  - `createMemoryTenancyStore` keeps the last active owner now, as `dbTenants` does: removing or freezing them, or giving them another role, throws `LastOwnerError`.
+  - These calls don't check who makes them. The README shows a check for all of them.
+- df93f45: `teams.can(teamId, userId, 'projects:read')` answers whether somebody may do one thing in a team. The team comes first, as in the calls that change members. `resolveCapabilities` still gives you the whole list.
+- 83ec6b3: Teams and their members can live in your Postgres now, without a store of your own:
+  
+  ```ts
+  import { createTenancy } from '@openprim/tenancy'
+  import { dbTenants } from '@openprim/tenancy/store-db'
+  
+  const teams = createTenancy({ store: dbTenants(db), roles: { owner: ['projects:write'], viewer: ['projects:read'] } })
+  ```
+  
+  - The path has the tables too: call `pushSchema(db)`, or export `tenants` and `members` from your schema file for Drizzle Kit. They are called `tenancy_tenants` and `tenancy_members`.
+  - Whoever creates a team is its first member. A slug that is taken throws `SlugTakenError`, and adding somebody twice throws `AlreadyMemberError`. The last active owner can't be removed, frozen or given another role: that throws `LastOwnerError`.
+  - `createTenancy` takes your roles as a plain object in `roles`. `rbac` works as before.
+  - A role with a name that every object has, such as `constructor`, gives no permissions. `createFlatRbac` threw a `TypeError` for it.
+
+### Patch Changes
+
+- 37b7830: One place turns our errors into answers for your visitors:
+  
+  ```ts
+  import { errorResponse } from '@openprim/util/errors'
+  
+  app.onError((error) => errorResponse(error, texts))
+  ```
+  
+  - Every answer has the same shape: `{ error: { code, message, fields: [{ field, code, message }] } }`.
+  - `texts` is your own list from code to text. Visitors never read our messages.
+  - Each error that a visitor may know about has its status now. Everything else is a 500 without details.
+  - `publicError(error)` gives you the code, the status and the fields if you write the answer yourself.
+  
+  Your own checks, such as `isOrderNotFoundError`, work as before.
+
 ## 0.2.0
 
 ### Minor Changes

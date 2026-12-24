@@ -4,7 +4,6 @@ import * as api from './index.js'
 describe('react public surface', () => {
   it('has the editors', () => {
     for (const n of [
-      'AsyncOptionSearch',
       'CompleteFieldValuesEditor',
       'createReactFieldSurfaceRegistry',
       'CustomFieldSurface',

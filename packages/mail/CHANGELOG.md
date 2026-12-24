@@ -1,5 +1,71 @@
 # @openprim/mail
 
+## 0.4.0
+
+### Minor Changes
+
+- 0df6dea: Update these four together if your app has more than one of them.
+  
+  Your `headers` and `tags` reach every provider now, or `mail.send()` refuses the message before it sends anything:
+  
+  - Amazon SES gets your `headers`, such as `List-Unsubscribe`. It takes 15 at most, in plain ASCII, and none that it sets itself.
+  - Postmark gets your `tags` as metadata: up to 10, with 20 characters in a name and 80 in a value. Brevo gets them as tags. SendGrid refuses more than 10, where the rest used to be left out.
+  - Brevo gets the names of recipients apart from their addresses, up to 70 characters each.
+  - A header or tag that is `undefined` is left out, and `null` is refused.
+  
+  An email that went out without its headers or tags before can be refused now. Check the limits above if you send through Amazon SES, Postmark, Brevo or SendGrid.
+  
+  Brevo gets the `idempotencyKey` where it reads it, as a UUID made from yours. Before, a second try sent the email again. Now Brevo sends nothing for a key it has had in the last 30 minutes, and `mail.send()` returns `duplicate: true`: Brevo has seen the key, which doesn't say if the first email went out. After 30 minutes a second try can send the email twice. Amazon SES, Postmark and SendGrid have no such key, and it is still left out there.
+  
+  `error.message` has no addresses and none of the provider's words anymore, in `@openprim/marketing/brevo` too. The words are in `error.cause`, so log the message and not the whole error. `error.status` has the status of the provider's answer, which is `error.cause.status` in `@openprim/marketing/brevo`. An invalid address is named by its place, as in `invalid address in to[1]`. If your code reads `error.message` to tell errors apart, use the status or `error.cause`. Too many requests are `retryable` at every provider.
+  
+  A campaign goes on after an address that is refused, and lists it in `refused` with the code `not-accepted`. Before, everybody after it got nothing. People whose email Brevo or Resend has had already are in the new list `unconfirmed`. Somebody who is on two lists gets one email. Unsubscribe links with letters such as Hebrew ones are encoded, and one that is too long or doesn't start with `https://` stops the campaign before the first email.
+  
+  The email channel of `@openprim/notifications` recognizes a refused message when your app has two copies of `@openprim/mail`, and doesn't try it again. An email that Brevo has had already has the status `deduped`.
+- 711cdc6: Send an email later and cancel it, through Resend, Brevo and SendGrid: `@openprim/mail/schedule`. Send many emails at once through Resend and Postmark, and see per message what became of it: `@openprim/mail/batch/resend` and `@openprim/mail/batch/postmark`.
+- 6aa3ecf: `error.retryAfterMs` says how long to wait after too many requests, when Resend, Brevo or SendGrid names a time.
+- 55e818d: Send newsletters on a broadcast stream of Postmark: `makePostmarkAdapter({ serverToken, messageStream: 'broadcast' })`. `makePostmarkBatch` takes `messageStream` too. Without it, emails go out on the stream for transactional email, as before.
+
+### Patch Changes
+
+- 5e8f440: A campaign through `@openprim/marketing/brevo` goes to the people whose consent has been checked, and to nobody else. `sendCampaign` reads the campaign's lists to the end, puts the people who may have it on a new list in Brevo, and sends to that list. Everybody else is in `refused`, with the people who have unsubscribed at Brevo. If anything can't be read or changed on the way, nothing is sent.
+  
+  What changes in your app:
+  
+  - Brevo gets a list for each campaign, with a name such as `Campaign 7, people with consent from lists 1, 2 (a8d6819a7c320584)`. Call `adapter.deleteFinishedCampaignLists()` once a day or so to delete the ones whose campaign is out. It leaves every other list alone.
+  - `scheduleCampaign` checks too when you use Brevo, so it needs the options of `sendCampaign` as its last argument. It returns `sent` and `refused`.
+  - Send or schedule a campaign again that isn't out yet, and everybody on its first lists is checked again. If nobody may get it any more, a scheduled one is suspended.
+  - Call `scheduleCampaign` once more for each campaign that is scheduled when you update, so that its people are checked.
+  - `createList` refuses names like the one above, because they are kept for these lists.
+  - A campaign to a segment is refused, because the people in it can't be checked.
+  - When Brevo asks for a pause, `sendCampaign` waits up to a minute. For a longer one it throws, with the time in `error.retryAfterMs`.
+  
+  `lists()` and `syncSuppression()` give you everything that is in your Brevo account, and not only the first 50.
+  
+  In a campaign that stops halfway, a person whose email could not be sent at all is in `remaining` and not in `unconfirmed`.
+  
+  `@openprim/mail` refuses an API key for Brevo, Postmark or SendGrid with letters that no request can carry, as a `MailValidationError`, so the email isn't tried again.
+- b725a60: A name such as `Lovelace, Ada <ada@example.com>` goes to Postmark and Amazon SES in quotes, so a list of recipients stays as you wrote it. Names with letters outside ASCII, such as `עדה <ada@example.com>`, go to Amazon SES encoded, as its documentation asks for.
+- 4a081aa: `@openprim/notifications`: `notify` can send two equal events that arrive at the same moment once.
+  
+  - **Add `claim` and `release` to your `DedupStore` for that.** `claim` reserves an event before it is sent, and `release` gives it back when the send fails. The README has a store for Postgres that you can copy. A store with `seen` and `mark` alone works as before.
+  - With `claim`, the second call gets `status: 'failed'` with `code: 'in_progress'` and `retryable: true` while the first one is sending. Another try gets `deduped`, or sends the event if the first call failed.
+  - An event that went out is reported as `sent`, also when `mark` fails afterwards. You find a warning in the log then, without the recipient.
+  
+  `@openprim/tenancy`:
+  
+  - Whoever creates a team with `createMemoryTenancyStore` is its first member, with the role `owner`, and gets what that role allows. If you add the owner yourself, that still works and sets the role. If your roles have another name for it, pass `{ ownerRole: 'OWNER' }`. A test that counts the members of a new team finds one more.
+  - `createTenant` throws for an empty `ownerId`, in that store and in `dbTenants`.
+  - If you wrote a `TenancyStore` of your own, let `createTenant` save the owner as an active member and refuse an empty `ownerId`, and put a unique index on the slug.
+  
+  `@openprim/util`: `outboundFetch` has a new error code, `invalid_request`, for an address or a header that can not be sent. It is not retryable and has no `cause`. If you list all codes, add it. `readBoundedBytes` always rejects with `canceled` when its signal is aborted. The README says which addresses `outboundFetch` is for.
+  
+  `@openprim/ai` and `@openprim/mail`: the Google and Resend adapters don't call a request that can not be sent temporary, so it is not tried again.
+- Updated dependencies [2458cf4]
+- Updated dependencies [4a081aa]
+- Updated dependencies [37b7830]
+  - @openprim/util@0.5.0
+
 ## 0.3.0
 
 ### Minor Changes

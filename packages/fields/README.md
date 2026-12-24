@@ -74,11 +74,21 @@ export const ALL = ({ request }: { request: Request }) =>
   })
 ```
 
-`httpFields('/api/admin/fields')` from [`@openprim/fields-react`](https://www.npmjs.com/package/@openprim/fields-react) speaks to it. Its `getValues` gives the values of a record together with the groups that it has fields from, and `setValues` saves them.
+`httpFields('/api/admin/fields')` from [`@openprim/fields-react`](https://www.npmjs.com/package/@openprim/fields-react) speaks to it. It has every call that the editors need:
 
-- `mayEdit` says whether this person may change this record. It is asked before its values are read, too.
+| Calls | What they do |
+| --- | --- |
+| `getValues`, `setValues` | The values of a record, together with the groups that it has fields from |
+| `getBlocks`, `setBlocks`, `removeBlocks` | The blocks of a record, with the `blocks` and `groups` for `BlockDocumentEditor` |
+| `listRevisions`, `diffRevisions`, `saveRevision`, `restoreRevision` | What values and blocks were, and going back |
+| `listOptionsPages`, `getOptionsPage`, `setOptionsValues` | Options pages, with the rights that each page names |
+| `listGroups`, `createGroup`, `previewGroupChange`, `applyGroupChange`, and the same for blocks and options pages | Definitions, when you give `definitions` |
+
+- `mayEdit` says whether this person may change this record. It is asked before anything of it is read, too.
 - `where` tells what else is true for a record when a group is not for the whole type, for example `({ id }) => ({ subType: 'chair' })`.
-- With `definitions`, people can also list, create and change groups. It takes the `options` of the next part.
+- With `definitions`, people can also create and change groups, blocks and options pages. It takes the `options` of the next part.
+- `codeBlocks` and `codePages` are the blocks and options pages in your code.
+- `parentRevision` gives the id of your own version of the record, when it has versions, so that its blocks and field versions belong to it.
 - It takes `sanitize`, `mayLink`, `media` and `onChange` as `setValues` does.
 
 ## Definitions that change while the app runs
@@ -100,5 +110,7 @@ To delete the values as well, make a backup with `exportFieldsBackup` and pass `
 ## From an older version
 
 Stop the older version of your app. Then run `moveOldFields(db, { groups })` after `pushSchema`, with the groups from your code. It copies what is in `field_values` and `field_groups`, and leaves those tables as they are. On D1, call it again until `done` is true. Until then, reading and saving values throws.
+
+Two kinds of records could each have a group with the same key, such as `specs`. Now a key belongs to one group, so `moveOldFields` calls them `product_specs` and `brand_specs`. Give it the groups with the key that they had, and use the new keys everywhere else.
 
 When it finds values without a group, it throws and names them. Add the group, or say that you don't need them: `leave: ['old_group.title']`.

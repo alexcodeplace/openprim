@@ -1,6 +1,6 @@
 {
   "name": "@openprim/fields-react",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
@@ -42,7 +42,6 @@
   },
   "dependencies": {
     "@openprim/fields": "workspace:^",
-    "@openprim/ui-primitives": "workspace:^",
     "@openprim/util": "workspace:^"
   },
   "peerDependencies": {

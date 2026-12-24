@@ -12,7 +12,6 @@ import {
   QuotaExhaustedError,
   RateLimitError,
   TransientError,
-  setAdapterFactories,
   type AIContentBlock,
   type AIMessage,
   type AIRequest,
@@ -364,7 +363,7 @@ function mapSdkError(err: unknown, provider: string): never {
   const status = typeof record.status === 'number' ? record.status : undefined
   const code = record.code
   const msg = typeof record.message === 'string' ? record.message : ''
-  if (code === 'ECONNRESET' || code === 'ETIMEDOUT' || code === 'ENOTFOUND') throw new TransientError(SAFE_FAILURE, provider, undefined, { reason: 'network' })
+  if (code === 'ECONNRESET' || code === 'ECONNREFUSED' || code === 'ETIMEDOUT' || code === 'ENOTFOUND' || code === 'EAI_AGAIN') throw new TransientError(SAFE_FAILURE, provider, undefined, { reason: 'network' })
   // The SDK's message is often Google's error answer as JSON: read it as the REST path reads its body.
   let answer: unknown = { message: msg }
   try {
@@ -674,11 +673,4 @@ export function makeGoogleAdapter(creds: GoogleCreds) {
       return legacyResponse(await callInternal(req, true))
     },
   }
-}
-
-/** Register the google adapter factory with core `getAdapter`. */
-export function registerGoogleAdapter(): void {
-  setAdapterFactories({
-    google: (creds) => makeGoogleAdapter(creds as GoogleCreds),
-  })
 }

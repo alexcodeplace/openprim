@@ -89,12 +89,12 @@ describe('the limit of a refund when lines know what was paid', () => {
   })
 
   it('gives a vendor the exact limit of their lines, without shipping', async () => {
-    const vendorId = 'vendor-a'
-    const { refund } = await paidOrder([{ net: 10000n, tax: 700n, vendorId }, { net: 10000n, tax: 1900n, off: 5000n, vendorId: 'vendor-b' }], 500n)
+    const seller = (vendorId: string): OrderActor => ({ userId: 'seller-1', capabilities: [], vendorId })
+    const { refund } = await paidOrder([{ net: 10000n, tax: 700n, vendorId: 'vendor-a' }, { net: 10000n, tax: 1900n, off: 5000n, vendorId: 'vendor-b' }], 500n)
     // By value the vendor would have got half of everything: 88.00.
-    await refused(refund(0, 10701n, 1, { vendorId }))
-    await refund(0, 10700n, 1, { vendorId })
-    await refused(refund(1, 6901n, 1, { vendorId: 'vendor-b' }))
+    await refused(refund(0, 10701n, 1, seller('vendor-a')))
+    await refund(0, 10700n, 1, seller('vendor-a'))
+    await refused(refund(1, 6901n, 1, seller('vendor-b')))
   })
 
   it('knows that a line with a coupon was refunded in full', async () => {

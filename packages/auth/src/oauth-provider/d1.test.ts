@@ -53,6 +53,7 @@ describe('the OAuth provider on D1', () => {
       authorizationPrincipal: { subjectId: 'ann', tenantId: 'acme' },
     })
     expect(await tokens(input.clientId)).toBe(1)
+    for (const missing of [undefined, null]) await expect(exchangeToken(db, { ...input, code: missing as never })).rejects.toMatchObject({ name: 'OAuthCodeNotFoundError' })
     await expect(exchangeToken(db, { ...input, clientSecret: 'another' })).rejects.toMatchObject({ name: 'InvalidOAuthClientSecretError' })
     expect(await tokens(input.clientId)).toBe(1)
     await expect(exchangeToken(db, input)).rejects.toMatchObject(used)

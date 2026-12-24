@@ -1,5 +1,24 @@
 # @openprim/commerce-marketplace-react
 
+## 0.1.6
+
+### Patch Changes
+
+- Updated dependencies [79e8fef]
+- Updated dependencies [02d5be3]
+- Updated dependencies [942021e]
+- Updated dependencies [64b5a99]
+- Updated dependencies [37b7830]
+- Updated dependencies [b30196f]
+- Updated dependencies [e06f56a]
+- Updated dependencies [942021e]
+- Updated dependencies [67bf27f]
+  - @openprim/commerce-catalog@0.1.6
+  - @openprim/commerce-marketplace@0.2.0
+  - @openprim/ledger@0.2.0
+  - @openprim/commerce-orders@0.4.0
+  - @openprim/commerce-orders-react@0.2.1
+
 ## 0.1.5
 
 ### Patch Changes

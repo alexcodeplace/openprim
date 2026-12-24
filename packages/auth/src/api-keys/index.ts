@@ -70,6 +70,8 @@ export function dbApiKeys<S extends Record<string, unknown>>(client: PortableQue
     },
 
     async verify(key) {
+      // A request can leave it out.
+      if (typeof key !== 'string') return null
       const [prefix, secret, more] = key.split('.')
       if (!prefix || !secret || more !== undefined) return null
       const now = new Date()

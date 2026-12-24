@@ -773,7 +773,7 @@ export async function getOptionsValues(db: FieldsDb, actor: Actor, input: { key:
   assertCapability(await assertFieldsAuthorized(context, 'read', valueRef(key)), page.readCapability)
   const { decoded, version, definitionVersions } = await snapshotEntity(db, valueRef(key), context, { publishedOnly: true })
   return Object.freeze({
-    values: stored({ decoded: Object.fromEntries(Object.entries(decoded).filter(([group]) => groups.has(group))), version }).values,
+    values: stored({ decoded: Object.fromEntries(Object.entries(decoded).filter(([group]) => groups.has(group))), version }, options.cloneResolver).values,
     version,
     definitionVersions: Object.freeze(Object.fromEntries([...groups].map(([group, revision]) => [group, definitionVersions[group] ?? revision]))),
   })

@@ -1,5 +1,11 @@
 # @openprim/realtime-react
 
+## 0.2.0
+
+### Minor Changes
+
+- 44f46dd: `useEvent('order.paid', (event) => …)` calls you for one kind of live event. It shares the connection of the other hooks and doesn't render your component again.
+
 ## 0.1.3
 
 ### Patch Changes

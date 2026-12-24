@@ -15,6 +15,12 @@ const add = (menuId: string, label: string, parentId?: string) =>
   addMenuItem(db, admin, menuId, { parentId, label, target: { kind: 'url', url: `/${label}` } })
 const labels = async (key: string) => (await getMenuTree(db, key))!.items.map(({ label, position }) => `${position}${label}`)
 
+it('adds a relative link', async () => {
+  const menu = await createMenu(db, admin, { key: 'primary', label: 'Primary' })
+  const item = await add(menu.id, 'contact')
+  expect(await getMenuTree(db, 'primary')).toMatchObject({ items: [{ id: item.id, label: 'contact', url: '/contact', position: 0 }] })
+})
+
 it('gives every item its own position when several are added at once', async () => {
   const menu = await createMenu(db, admin, { key: 'append', label: 'Append' })
   const added = await Promise.all(['a', 'b', 'c', 'd', 'e', 'f'].map((label) => add(menu.id, label)))

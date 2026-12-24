@@ -171,6 +171,21 @@ describe.each(await bothDatabases())('values of a record on %s', (_name, { db, t
     expect((await getValues(db, ref)).values.attrs).toEqual({ price: 0.1 + 0.2 })
   })
 
+  it('takes a long text, and a required list that has something in it', async () => {
+    const ref = { type: 'story', id: 's1' }, body = Array.from({ length: 500 }, () => crypto.randomUUID()).join('')
+    await registerFieldGroups(db, [{
+      key: 'story', title: 'Story', active: true, location: [[{ parameter: 'entityType', operator: 'eq', value: 'story' }]],
+      fields: [
+        { key: 'body', name: 'body', label: 'Body', type: 'textarea', settings: {} },
+        { key: 'parts', name: 'parts', label: 'Parts', type: 'repeater', required: true, settings: { fields: [{ key: 'text', name: 'text', label: 'Text', type: 'text', settings: {} }] } },
+      ],
+    }])
+    await expect(setValues(db, editor, ref, { story: { body, parts: [] } })).rejects.toMatchObject({ field: 'story.parts' })
+    const story = { body, parts: [{ rowId: 'a', values: { text: 'x' } }] }
+    expect((await setValues(db, editor, ref, { story })).values).toEqual({ story })
+    expect((await queryEntities(db, { entityType: 'story', facets: [{ field: 'body', op: 'eq', value: body }] })).entityIds).toEqual(['s1'])
+  })
+
   it('changes a read-only field only for your own code', async () => {
     const ref = { type: 'order', id: 'o1' }
     const price = { key: 'price', name: 'price', label: 'Price', type: 'number', readOnly: true, settings: {} } as const

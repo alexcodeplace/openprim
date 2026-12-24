@@ -8,10 +8,8 @@ import {
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { createElement, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  createOptimisticMutation,
-  type CreateOptimisticMutationOptions,
-} from './optimistic'
+import { useOptimisticMutation } from './optimistic'
+import { createOptimisticMutation, type OptimisticMutationOptions } from './optimistic-options'
 
 const queryKey = ['items'] as const
 let queryClient: QueryClient
@@ -27,10 +25,9 @@ function deferred<T>() {
 }
 
 function options(
-  overrides: Partial<CreateOptimisticMutationOptions<void, Error, string, string[]>> = {},
+  overrides: Partial<OptimisticMutationOptions<void, Error, string, string[]>> = {},
 ) {
-  return createOptimisticMutation<void, Error, string, string[]>({
-    queryClient,
+  return createOptimisticMutation<void, Error, string, string[]>(queryClient, {
     queryKey,
     mutationFn: async () => undefined,
     apply: (current = [], item) => [...current, item],
@@ -114,8 +111,7 @@ describe('createOptimisticMutation', () => {
     const initial = { stable: { id: 'a' }, items: ['a'] }
     const proposed = { stable: { id: 'a' }, items: ['a', 'b'] }
     queryClient.setQueryData(queryKey, initial)
-    const mutation = createOptimisticMutation<void, Error, void, typeof initial>({
-      queryClient,
+    const mutation = createOptimisticMutation<void, Error, void, typeof initial>(queryClient, {
       queryKey,
       mutationFn: async () => undefined,
       apply: () => proposed,
@@ -370,5 +366,26 @@ describe('createOptimisticMutation', () => {
       expect(await olderResult).toBe(error)
     })
     expect(queryClient.getQueryData(queryKey)).toBe(newerSuccess)
+  })
+})
+
+describe('useOptimisticMutation', () => {
+  it('shows the change at once, and takes it back when the server refuses', async () => {
+    queryClient.setQueryData(queryKey, ['a'])
+    const answer = deferred<void>()
+    const { result } = renderHook(
+      () => useOptimisticMutation({
+        queryKey,
+        mutationFn: (_item: string) => answer.promise,
+        apply: (items: string[] = [], item) => [...items, item],
+        invalidate: false,
+      }),
+      { wrapper: ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: queryClient }, children) },
+    )
+    act(() => result.current.mutate('b'))
+    await waitFor(() => expect(queryClient.getQueryData(queryKey)).toEqual(['a', 'b']))
+    await act(async () => answer.reject(new Error('refused')))
+    await waitFor(() => expect(result.current.error?.message).toBe('refused'))
+    expect(queryClient.getQueryData(queryKey)).toEqual(['a'])
   })
 })
