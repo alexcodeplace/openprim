@@ -50,7 +50,7 @@ function createFakePaypal() {
       return { kind: 'settlement', eventId, subscriptionId, chargeKey: saleId, providerRef: saleId, amount: 1_900n, currency: 'EUR', paidAt }
     },
   }
-  return { payments, agree: (id: string) => { Object.assign(find(id), { state: 'ACTIVE', approvalUrl: undefined }) } }
+  return { payments, agree: (id: string, state = 'ACTIVE') => { Object.assign(find(id), { state, approvalUrl: undefined }) } }
 }
 
 describe('blueprint: saas-admin — sign-in → teams → plan → limits → API keys and webhooks', () => {
@@ -246,6 +246,10 @@ describe('blueprint: saas-admin — sign-in → teams → plan → limits → AP
     const { answer } = await globex.page.read('log', globex.team)
     expect(new Set(answer?.log.items.map(({ tenantId }: { tenantId: string }) => tenantId))).toEqual(new Set([globex.team]))
 
+    expect((await acme.page.write('removeWebhook', acme.team, { id: hook })).status).toBe(200)
+    expect((await acme.page.read('log', acme.team)).answer?.log.items.map(({ action }: { action: string }) => action))
+      .toEqual(expect.arrayContaining(['webhook.added', 'webhook.removed', 'key.issued']))
+
     // Without signing in, there is nothing at all.
     expect((await openBrowser().read('projects', acme.team)).status).toBe(401)
   })
@@ -336,6 +340,14 @@ describe('blueprint: saas-admin — sign-in → teams → plan → limits → AP
     expect((await tellPaypal({ ...last, eventId: 'refund-3', refunded: 1_900 })).status).toBe(200)
     expect(await plan()).toBe('free')
     expect((await acme.page.write('issueKey', acme.team)).status).toBe(402)
+  })
+
+  it('cancels a subscription that PayPal has suspended, because it could go on later', async () => {
+    const { page, team } = await start('acme')
+    await page.write('subscribe', team)
+    paypal.agree('I-TEST1', 'SUSPENDED')
+    expect((await page.write('cancelPlan', team)).status).toBe(200)
+    expect((await paypal.payments.getSubscription('I-TEST1')).state).toBe('CANCELLED')
   })
 
   it('gives nothing for a payment of another product', async () => {
