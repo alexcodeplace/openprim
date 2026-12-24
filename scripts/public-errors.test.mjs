@@ -57,7 +57,7 @@ const INSIDE = [
   // Only workers and webhooks meet these.
   ['billing', ['WebhookVerificationError']],
   ['commerce-checkout', ['FulfillmentIncompleteError']],
-  ['jobs', ['TerminalJobError', 'JobLeaseError', 'JobWakeError']],
+  ['jobs', ['TerminalJobError', 'JobRejectedError', 'JobWakeError']],
   ['marketing', ['CampaignStoppedError']],
   ['util', ['IdempotencyContentionError']],
   // Its own package catches it.
