@@ -1,5 +1,21 @@
 # @openprim/affiliate-react
 
+## 0.1.7
+
+### Patch Changes
+
+- Updated dependencies [2458cf4]
+- Updated dependencies [79e8fef]
+- Updated dependencies [02d5be3]
+- Updated dependencies [4a081aa]
+- Updated dependencies [5539693]
+- Updated dependencies [64b5a99]
+- Updated dependencies [37b7830]
+- Updated dependencies [b30196f]
+  - @openprim/util@0.5.0
+  - @openprim/affiliate@0.3.0
+  - @openprim/ledger@0.2.0
+
 ## 0.1.6
 
 ### Patch Changes

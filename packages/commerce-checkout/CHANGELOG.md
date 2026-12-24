@@ -1,5 +1,123 @@
 # @openprim/commerce-checkout
 
+## 0.3.0
+
+### Minor Changes
+
+- 79e8fef: Carts keep every change, and small fixes for lists, stock, promotions and seller terms.
+  
+  - **Cart:** two changes at the same time both count, and a buyer who signs in on two devices at once has one cart. If you have your own `CartStore`, add `update` for that. Without it your store works as before.
+  - **Cart:** `merge` of `createDbCartStore` takes over products that the buyer didn't have in their cart. It failed with a duplicate key. When buyers sign in again with their own cart, it stays as it is, and a cart that belongs to another user stays with them. Forget the cart ID in the browser when a buyer signs out.
+  - **Catalog:** `listProducts` returns products in the order they were made. Before, one could be on two pages and another on none.
+  - **Checkout:** `cart` is required in `CheckoutInput`. `cartId` was never read, and is deprecated. Load the cart on your server and pass it.
+  - **Inventory:** `setInventory` without `vendorId` keeps the vendor of the item. **Pass `vendorId: null` if you want to remove it.**
+  - **Promotions:** `getPromoByCode` returns `uses` for a promotion with `maxUses`, and `validatePromo` rejects one that is used up, also when you don't pass `globalUses`. For `perUserCap` you still need `userRedemptionCount`.
+  - **Marketplace:** `setVendorCommissionRate` throws `VendorTermsError` for a seller with settlement terms. **Change their rate with `configureSellerTerms`.** If a seller's profile fails with `SELLER_INTEGRITY` because their rate was changed alone, set it back to the rate in the terms.
+  - **Affiliate:** `getProgramConversion` and `listProgramConversions` give buyers and partners no `signalCodes`, and `FRAUD_HOLD` for everything that a fraud check holds. Administrators see all of it.
+- 02d5be3: Money that pays for nothing reaches your app, through the new `onProblem`. It gets the payment's ID, amount and currency, so a person can look at it and send it back.
+  
+  - **Pass `onProblem` to `ingestWebhook` of `@openprim/billing` and to your checkout.** One function fits both. Without it, such a payment is written to `console.error`.
+  - `second_payment`: a buyer paid twice for one charge key with Stripe. The second payment has an entry of its own in the ledger, so the ledger is right before and after you send it back. `dispatch` doesn't get it when `onProblem` is set. This needs the new `@openprim/ledger`, and finds payments whose first one was booked with this version.
+  - `late_payment`: money came for an order that had failed or was cancelled, and there is no `onLatePayment`. The webhook of `makeSettlementDispatch` answers 200 for both kinds now, once your app has them. It was a 500 until the provider gave up. When `onProblem` throws, the event comes again.
+  - Only two payment intents of Stripe are two payments for certain. With other IDs it can be one payment under two names, such as `pi_1` and `ch_1`. Such a payment is not booked again, and `console.error` tells you to look at both.
+  
+  **`@openprim/billing/subscriptions`: return `paymentId` from `parseWebhook`, the provider's ID for the payment, the same one in every event about it, and `paidAt`.** Each payment is booked by itself then, also when there are several in a month. Payments that are booked under the month are recognised. The event you get back has the payment as `chargeKey` and `providerRef`; find the subscription by `subscriptionId`. Without `paymentId`, one payment per month is booked as before, and another event for that month is written to `console.error`. If you had plans that charge more than once a month, compare your ledger with the provider's list of payments.
+  
+  In `@openprim/ledger`, `appendEntry` takes `returnExisting`, and says in `existing` what is saved under a key that is taken.
+- a4826ef: A cart can't be paid twice any more, when you want that. A buyer who presses "pay" in two tabs, or on two devices, gets two orders and two payments, and the browser can't prevent it.
+  
+  - **Pass `onePerCart: payments` to the checkout, and run `pushSchema` or your migrations again.** Then `startCheckout` settles the first payment of a cart before it starts a second one. If the buyer paid, or the money is on its way, you get the first order. If nobody paid, the first payment is cancelled at the provider and its order fails. If the provider doesn't answer, you get `PaymentUnclearError` and nothing was started.
+  - `payments` is what `stripe(…)` of `@openprim/billing/stripe` returns, or anything with `readCharge` and `cancelCharge`. `cart.id` has to be the ID of the buyer's cart.
+  - New `onLatePayment`: money that comes for an order that had failed or was cancelled. Refund it there, or tell a person. Without it, `onProblem` gets the payment.
+  - Without `onePerCart`, nothing changes.
+- 1074e18: An order ends when its bank debit bounces or its voucher runs out, days after the buyer was done.
+  
+  **billing**
+  
+  - A payment that fails at Stripe is an event of the kind `payment_failed`. It says which charge it is, and why it failed. `onItsWay` is true when the buyer was done and the money should have come later. After a refused card it's false, and the buyer can try again.
+  - **Does your `dispatch` look for `payment_intent.payment_failed` in events of the kind `other`?** Look for `event.kind === 'payment_failed'` now. `event.raw` is still Stripe's event. A `switch` over all kinds needs a case for it.
+  
+  **commerce-checkout**
+  
+  - `makeSettlementDispatch` marks the order `failed` when its payment was on its way. Subscribe your Stripe webhook to `payment_intent.payment_failed` for this.
+  - **Do you reserve stock or a voucher for an order?** Give it back in the new `onFail`. It runs once per order, in the transaction that marks it failed.
+  - Call `failCheckout` in your timer too, for orders that nobody paid. The README shows where.
+  - With a `dispatch` of your own, call `failCheckout`. For an order from `preparePurchase`, call `recordPurchaseOutcome` with a cancelled outcome. The README shows both.
+- 47d5455: Take PayPal payments with the new `@openprim/commerce-checkout/paypal`. `paypalCheckout` starts the payment, takes the money when the buyer comes back, answers PayPal's webhook, finishes what stayed open, and sends refunds for users with the permission `orders.manage`. It saves who asked for them. It has a table of its own, `checkout_payment`, which `pushPaymentsSchema` makes, and it books payments and refunds in your ledger. The README shows the wiring.
+  
+  `@openprim/commerce-checkout/paypal/purchase` records a `/purchase` that's paid with PayPal: as `unknown` until the money is there. When you record it as `pending`, `recordPurchaseOutcome` tells you so.
+- 942021e: An order goes back to the status it had when its refund fails at the bank, days after your provider made it.
+  
+  - **Call the new `recordRefundFailed` of `@openprim/commerce-orders/returns` when your webhook gets `refund_failed`**, next to `confirmRefundFailed`. The refund doesn't count any more, and vouchers and downloads can be used again. Save it with `recordRefund` when you have paid the buyer in another way.
+  - `paypalCheckout` and `stripeCheckout` do it by themselves, and tell you through `report` that the buyer still waits. What wasn't delivered yet stays here until you decide.
+  - The lines of a purchase keep what the buyer paid for them. So a line with a discount counts as refunded in full once all of that went back. Purchases made before this version stay as they are.
+- 67bf27f: A refund ends the voucher or the download it was for, and buyers no longer get the split of an order.
+  
+  **Vouchers and downloads**
+  
+  - `redeemVoucher` throws `VoucherRefundedError`, and `issueDownloadToken` throws `DownloadRefundedError`. **Show your own message for them**, with `isVoucherRefundedError` and `isDownloadRefundedError`. While a refund is under way `error.pending` is true, and if the payment provider refuses it, the voucher or download works again.
+  - When a part of a line was refunded, the rest stays usable: with one of three vouchers refunded, any two still work.
+  - Refunds of a purchase with `requestOrderRefund` count as many units as their money pays back.
+  - If your buyers may keep what they have after a refund, pass `allowRefunded: true`.
+  - Both functions read the tables of commerce-orders now. If your database doesn't have them, pass `allowRefunded: true`.
+  - `refundedUnits` of commerce-orders tells you how many units of each line were refunded.
+  
+  **Orders**
+  
+  - `getOrderById` and `listOrders` leave `splits` empty for a buyer. **If your server reads an order as its buyer and uses `splits`, read it with `{ isAdmin: true }`.** Vendors still get their own.
+  - The `order` of a purchase has one split with the whole total, and no longer says how the money is shared out. Every version of `@openprim/commerce-checkout-react` reads it. The new one also reads a purchase without splits.
+- ff6c83d: Take Stripe payments with the new `@openprim/commerce-checkout/stripe`. `stripeCheckout` has the same calls as `paypalCheckout`: `start`, `finish`, `webhook`, `finishOpen` and `refund`. You bring your database, `stripe({ secretKey, webhookSecret })` and what delivers an order. The stores, the ledger, retries and refunds are done for you. The table is `checkout_payment`, which `pushPaymentsSchema` makes.
+  
+  With both providers:
+  
+  - `onSettle` runs once in the transaction that marks an order paid, and `onFail` in the one that marks it failed. Sell what you had reserved, or give it back there.
+  - A cart has one open payment, also when a buyer presses "pay" in two tabs. It goes by `cart.id`. **If yours isn't the ID of the buyer's cart, set `onePerCart: false`.** `start` can throw `PaymentUnclearError` now. Send the same request again then. It needs the table `checkout_cart`, so run `pushSchema` again.
+  - **A shop with PayPal and Stripe makes both checkouts with the same `db`.** The buyer can change between them then.
+  
+  The checkout you wire yourself, with `startCheckout` and `makeSettlementDispatch`, stays as it is.
+
+### Patch Changes
+
+- 37b7830: One place turns our errors into answers for your visitors:
+  
+  ```ts
+  import { errorResponse } from '@openprim/util/errors'
+  
+  app.onError((error) => errorResponse(error, texts))
+  ```
+  
+  - Every answer has the same shape: `{ error: { code, message, fields: [{ field, code, message }] } }`.
+  - `texts` is your own list from code to text. Visitors never read our messages.
+  - Each error that a visitor may know about has its status now. Everything else is a 500 without details.
+  - `publicError(error)` gives you the code, the status and the fields if you write the answer yourself.
+  
+  Your own checks, such as `isOrderNotFoundError`, work as before.
+- Updated dependencies [2458cf4]
+- Updated dependencies [e79eab1]
+- Updated dependencies [79e8fef]
+- Updated dependencies [71f90fd]
+- Updated dependencies [3eabd21]
+- Updated dependencies [02d5be3]
+- Updated dependencies [942021e]
+- Updated dependencies [64b5a99]
+- Updated dependencies [1074e18]
+- Updated dependencies [8fb9ccd]
+- Updated dependencies [e06f56a]
+- Updated dependencies [37b7830]
+- Updated dependencies [e06f56a]
+- Updated dependencies [942021e]
+- Updated dependencies [67bf27f]
+- Updated dependencies [767e478]
+- Updated dependencies [2866930]
+- Updated dependencies [62d6097]
+  - @openprim/db@0.4.0
+  - @openprim/billing@0.5.0
+  - @openprim/commerce-cart@0.2.0
+  - @openprim/commerce-catalog@0.1.6
+  - @openprim/commerce-orders@0.4.0
+  - @openprim/commerce-fulfillment@0.4.0
+  - @openprim/tax@0.2.1
+
 ## 0.2.4
 
 ### Patch Changes

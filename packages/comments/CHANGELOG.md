@@ -1,5 +1,32 @@
 # @openprim/comments
 
+## 0.3.0
+
+### Minor Changes
+
+- 71f90fd: Comments work on D1: pass the D1 client. `pushSchema(db)` creates the table, on Postgres and on D1, and `commentsD1Sql()` gives the statements for a D1 migration file.
+  
+  `getById` returns published comments. Pass the signed-in actor to also get that person's own comments, and a moderator to get any comment, as `list` already works. An edit by anyone but a moderator puts a published comment back to `pending`, so approve it again or run `moderate` on it.
+  
+  The `scope` option limits every read and change to your own SQL condition over the comments table. Anything but SQL is refused. `edit` and `setStatus` throw `CommentNotFoundError` for a comment that is removed meanwhile, and `remove` works also when a reply arrives at the same moment.
+  
+  **What you have to do:** if your moderation screen reads a comment with `getById`, pass the moderator as the third argument. If you pass `scope`, make sure it is a Drizzle `sql` condition.
+  
+  `@openprim/db/sqlite/d1` has the type `PortableQuerier`, for functions that take a PostgreSQL client or a D1 client, and `@openprim/db/locking` has `isD1Client`.
+- cab5e36: Delete what hangs on a record that you delete: `removeTarget(db, target, moderator)` deletes its comments, and `removeTranslations(db, { entityType, entityId })` its translations. On PostgreSQL, call them in the same transaction.
+  
+  `list` and `listForModeration` of comments also give the `total` when you ask `withTotal: true`.
+
+### Patch Changes
+
+- Updated dependencies [2458cf4]
+- Updated dependencies [71f90fd]
+- Updated dependencies [3eabd21]
+- Updated dependencies [4a081aa]
+- Updated dependencies [62d6097]
+  - @openprim/db@0.4.0
+  - @openprim/ai@0.2.4
+
 ## 0.2.5
 
 ### Patch Changes

@@ -1,5 +1,16 @@
 # @openprim/forms-react
 
+## 0.1.6
+
+### Patch Changes
+
+- Updated dependencies [5fb6bbf]
+- Updated dependencies [adc7355]
+- Updated dependencies [80ee5bd]
+- Updated dependencies [29ec9a9]
+  - @openprim/forms@0.4.0
+  - @openprim/ui-primitives@0.3.0
+
 ## 0.1.5
 
 ### Patch Changes
