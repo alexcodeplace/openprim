@@ -10,6 +10,8 @@ export function useCheckout(): {
   orderId: string | null
   clientSecret: string | null
   stale: StaleSplit | null
+  /** What the order costs now, with the phase `total_changed`. Show it, and when the buyer agrees, call `submit` with it as `total`. */
+  total: bigint | null
   error: CheckoutWireError | PaymentConfirmError | null
   submit: (input: Omit<CheckoutStartInput, 'idempotencyKey'>) => Promise<void>
   /** Forgets the order and starts over. Does nothing while a payment is on its way or unclear: a second order could be paid, too. */
@@ -26,6 +28,7 @@ export function useCheckout(): {
     orderId: s.orderId,
     clientSecret: s.clientSecret,
     stale: s.stale,
+    total: s.total,
     error: s.error,
     submit: ctx.submit,
     reset: ctx.reset,

@@ -149,7 +149,7 @@ await checkout.start({ ...input, total: quote.total, idempotencyKey })
   checkout uses a code up together with the order, and gives it back when nobody pays or when the cart gets a new order.
 - **A code that doesn't work** is `promo: { ok: false, reason }` in the quote. `start` throws a `CheckoutValidationError` with the reason
   `PROMO_REJECTED`, and `error.promo` says why. `DELIVERY_REQUIRED` means that `shipping` returned null, and `TOTAL_CHANGED` that the
-  total isn't the one you passed any more: show the new quote. When the key has an open order already, another `total` is a
+  total isn't the one you passed any more: `error.total` is the new one, so show it and ask again. When the key has an open order already, another `total` is a
   `CheckoutRequestConflictError`.
 - **`shipping` is asked for every order.** `delivery` has whatever fields you pass, and is empty until the buyer chose. Return the price
   as your products have it: with tax, if theirs include it. The tax is the one of the products. It runs in the transaction of the order, so
