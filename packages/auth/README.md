@@ -355,7 +355,35 @@ await keys.revokeAll(team.id)
 ```
 
 - Check before `issue` that the signed-in user may do all of this themselves.
+- **Before you give the first key a name, update every server.** With `name: 'Backup'`, `issue` saves a name for the list, so that people know
+  which key to revoke. It needs no migration, but a version of this package whose `issue` takes no `name` refuses such a key. So don't go
+  back to one afterwards, either. Keys without a name work with every version.
 - The engines do not know which keys belong to a user, so call `revokeAll` in `endTokens`, or pass `isOwnerActive` to `dbApiKeys`.
+
+### A session or a key
+
+`requestActor` says who sent a request, whether it was a person in the browser or a program with one of these keys:
+
+```ts
+import { requestActor } from '@openprim/auth'
+import { assertCan } from '@openprim/util/actor'
+
+// `teams` is from @openprim/tenancy. The keys of a team that is suspended stop working, too.
+const keys = dbApiKeys(db, { isOwnerActive: async (id) => (await teams.getTenant(id))?.status === 'active' })
+
+const actor = await requestActor(request, answer, {
+  auth, keys,
+  user: (user) => teams.actor(teamId, user.userId), // what a person may do in this team
+})
+if (!actor) return new Response(null, { status: 401, headers: answer })
+assertCan(actor, 'orders.read') // a stranger is an actor who may do nothing
+const orders = await listOrders(actor.tenantId)
+```
+
+- For a key, `actor` is `{ userId: 'key:…', tenantId: owner, capabilities }`. So a key gets only its own team: from here on, take `actor.tenantId`
+  and not the `teamId` from the address.
+- A key counts alone: when it's wrong, the answer is null, whatever cookies the request has.
+- With `handleCalls` of `@openprim/util/calls`, pass `key: (key) => keyActor(keys, key)`, because a program sends no `Origin`.
 
 ## A database from an earlier version
 
@@ -530,6 +558,8 @@ await auth.disableUser(userId, { keepOne: 'admin' })
 await auth.enableUser(userId)
 ```
 
+- `createUser` saves the address in small letters and checks nothing else, so one with a space in front is another user. For an address that
+  somebody typed, ask `normalizeEmail(email)` from `@openprim/auth` first: it takes the spaces around it away, too, and gives null when it is none.
 - `createUser` throws `EmailTakenError` for an address that is taken. Catch it with `isEmailTakenError` and tell your administrator.
   `errorResponse` answers it with a 500, because on a page for everybody it would tell who has an account. Whoever has no
   password can't sign in with one until `setPassword`.

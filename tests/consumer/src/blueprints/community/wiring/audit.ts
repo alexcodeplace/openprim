@@ -7,8 +7,6 @@
  *
  * Community is SINGLE-SCOPE — rows are written with `tenant_id` null (the module documents this as
  * the single-tenant form) and the composition test lists by `entityType`/`action`, not by tenant.
- * (Identical stand-up to saas-admin/wiring/audit.ts; the difference is purely how the host scopes the
- * read.)
  */
 import { PGlite } from '@electric-sql/pglite'
 import { drizzle } from 'drizzle-orm/pglite'

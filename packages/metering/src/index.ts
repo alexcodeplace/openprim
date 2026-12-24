@@ -22,20 +22,22 @@ import { usage as usageOperation } from './usage.js'
 import { use as useOperation } from './use.js'
 import type {
   Clock,
+  MeterKey,
   MeteringDatabase,
   MeteringLedgerPort,
   MeteringService,
+  NamedMeters,
   PolicyStore,
   RatingStore,
 } from './types.js'
 
-export function createMetering<S extends Schema = Record<string, never>>(input: {
+export function createMetering<S extends Schema = Record<string, never>, Meter extends MeterKey = MeterKey>(input: {
   db: MeteringDatabase<S>
-  policies: PolicyStore
+  policies: PolicyStore & NamedMeters<Meter>
   clock?: Clock
   rating?: RatingStore
   ledger?: MeteringLedgerPort
-}): MeteringService {
+}): MeteringService<Meter> {
   const clock = input.clock ?? (() => new Date())
 
   return {

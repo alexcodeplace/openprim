@@ -2,6 +2,7 @@ export { readOriginalStripeCharge, StripeChargeReadError, isStripeChargeReadErro
 export type { StripeChargeReadInput, StripeChargeObservation, StripeChargeStatus, StripeChargeReadErrorCode } from './stripe-charge-read.js'
 import { DEFAULT_API_VERSION } from './stripe-api-version.js'
 import { isReleasedHold, isStripeHold } from './stripe-hold-mark.js'
+import { isLiveKey } from './stripe-live-key.js'
 import { checkStripeAmount, fromStripeAmount, toStripeAmount } from './stripe-amount.js'
 import { cancelCharge, readCharge, readRefund, refundPayment, refundResult, type StripeChargeReading, type StripeChargeRef, type StripePaymentRefund } from './stripe-payments.js'
 import { captureRefund, paymentIntentIdentifier } from './stripe-refund-input.js'
@@ -103,12 +104,6 @@ function parseConnectSplit(extras: StripeChargeExtras | undefined): {
   }
 
   return { applicationFeeAmount, transferData }
-}
-
-/** Whether the key is for real payments. Undefined for a key that doesn't say it. */
-function isLiveKey(secretKey: unknown): boolean | undefined {
-  const [, mode] = /^(?:sk|rk)_(live|test)_/.exec(String(secretKey)) ?? []
-  return mode === undefined ? undefined : mode === 'live'
 }
 
 /**

@@ -52,6 +52,16 @@
       "types": "./dist/store-db/index.d.ts",
       "import": "./dist/store-db/index.js",
       "default": "./dist/store-db/index.js"
+    },
+    "./members": {
+      "types": "./dist/members.d.ts",
+      "import": "./dist/members.js",
+      "default": "./dist/members.js"
+    },
+    "./invitations": {
+      "types": "./dist/invitations/index.d.ts",
+      "import": "./dist/invitations/index.js",
+      "default": "./dist/invitations/index.js"
     }
   },
   "files": [
@@ -72,6 +82,7 @@
   },
   "devDependencies": {
     "@openprim/db": "workspace:*",
+    "@openprim/util": "workspace:*",
     "@electric-sql/pglite": "catalog:",
     "@tooling/tsdown-config": "workspace:*",
     "@tooling/vitest-config": "workspace:^",

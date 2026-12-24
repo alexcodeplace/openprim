@@ -30,6 +30,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./plans": {
+      "types": "./dist/plans.d.ts",
+      "import": "./dist/plans.js",
+      "default": "./dist/plans.js"
+    },
     "./monthly": {
       "types": "./dist/monthly.d.ts",
       "import": "./dist/monthly.js",
@@ -52,8 +57,15 @@
     "@openprim/db": "workspace:*",
     "@openprim/metering": "workspace:*",
     "@electric-sql/pglite": "catalog:",
+    "@embedded-postgres/linux-x64": "18.4.0-beta.17",
+    "@tooling/pg-template": "workspace:^",
     "@tooling/tsdown-config": "workspace:*",
+    "@tooling/vitest-config": "workspace:^",
+    "@types/node": "catalog:",
+    "@types/pg": "^8.23.1",
     "drizzle-orm": "catalog:",
+    "embedded-postgres": "18.4.0-beta.17",
+    "pg": "^8.23.0",
     "tsdown": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"

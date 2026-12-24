@@ -1,29 +1,49 @@
-import { PGlite } from '@electric-sql/pglite'
-import { createJobs, jobsSchema, pushSchema, type JobsSchema } from '@openprim/jobs'
-import type { Querier } from '@openprim/db'
-import { drizzle } from 'drizzle-orm/pglite'
+/** What happens after the answer: emails, and the reports themselves. A timer calls `run` once a minute, and so can a request after it added a job. */
+import { createJobs } from '@openprim/jobs'
+import { and, eq, isNull } from 'drizzle-orm'
+import { z } from 'zod'
+import type { SignIn } from './auth.js'
+import { projects, reports, type Db } from './db.js'
+import type { Emails } from './mail.js'
+import { plans } from './plans.js'
+import type { Teams } from './teams.js'
+import type { TeamWebhooks } from './webhooks.js'
 
-export const CLEANUP_JOB = 'member.suspend.cleanup'
+export type JobDeps = { emails: Emails; signIn: SignIn; teams: Teams; webhooks: TeamWebhooks }
 
-export type CleanupPayload = { tenantId: string; userId: string }
-
-/** What an app writes with Zod or Valibot. */
-const cleanupSchema = {
-  '~standard': {
-    version: 1 as const,
-    vendor: 'saas-admin-blueprint',
-    validate: (value: unknown) => ({ value: value as CleanupPayload }),
-    types: undefined as unknown as { input: CleanupPayload; output: CleanupPayload },
-  },
-}
-
-/** The jobs of this example, in a database of their own. `cleaned` gets every member whose clean-up ran. */
-export async function createCleanupJobs(cleaned: string[]) {
-  const db = drizzle(new PGlite(), { schema: jobsSchema }) as unknown as Querier<JobsSchema>
-  await pushSchema(db)
-  const jobs = createJobs({
+export function createAppJobs(db: Db, { emails, signIn: { auth }, teams, webhooks }: JobDeps) {
+  return createJobs({
     db,
-    handlers: { [CLEANUP_JOB]: { schema: cleanupSchema, run: ({ userId }) => { cleaned.push(userId) } } },
+    handlers: {
+      planStarted: {
+        schema: z.object({ teamId: z.string() }),
+        async run({ teamId }, job) {
+          const team = await teams.getTenant(teamId)
+          const owner = team && await auth.getUser({ userId: team.ownerId })
+          if (owner) await emails.planStarted(owner.email, job.id)
+        },
+      },
+      report: {
+        schema: z.object({ reportId: z.string() }),
+        async run({ reportId }) {
+          const [report] = await db.select({ teamId: reports.teamId, projectId: projects.id, project: projects.name, createdAt: projects.createdAt })
+            .from(reports).innerJoin(projects, eq(projects.id, reports.projectId)).where(eq(reports.id, reportId))
+          if (!report) return // somebody deleted the project
+          const { teamId, projectId } = report
+          // The slow part of your app goes here.
+          const content = `${report.project}, since ${report.createdAt.toISOString().slice(0, 10)}`
+          const tellsOthers = await plans.can(db, teamId, 'integrations')
+          // The report and the news about it are saved together. A second run finds it done.
+          await db.transaction(async (tx) => {
+            const made = await tx.update(reports).set({ content }).where(and(eq(reports.id, reportId), isNull(reports.content))).returning({ id: reports.id })
+            if (made.length === 0 || !tellsOthers) return
+            const event = { id: `report-${reportId}`, type: 'report.ready', tenantId: teamId, timestamp: new Date(), data: { reportId, projectId } } as const
+            for (const write of webhooks.queueWrites([event])) await tx.execute(write)
+          })
+        },
+      },
+    },
   })
-  return { add: (payload: CleanupPayload) => jobs.add(db, CLEANUP_JOB, payload), run: jobs.run }
 }
+
+export type AppJobs = ReturnType<typeof createAppJobs>

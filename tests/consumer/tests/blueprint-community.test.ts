@@ -9,8 +9,7 @@
  *   auth (may this caller post?) → uploads (is this attachment really an image?) → gate
  *     → search-index + audit-log + notifications fan-out (email channel composes mail) + realtime envelope
  *
- * The security property under test is FAIL-CLOSED composition across TWO boundaries (one more than
- * saas-admin's single gate): the auth gate AND the upload trust boundary. A caller who is
+ * The security property under test is FAIL-CLOSED composition across TWO boundaries: the auth gate AND the upload trust boundary. A caller who is
  * no member — or a forged attachment (a script-bearing SVG posing as an image) — produces
  * ZERO downstream side effects: nothing indexed, audited, or announced. realtime is type-only (its
  * `/server` delivery is host-owned), so the flow builds the typed envelope but does not deliver it.

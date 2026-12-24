@@ -239,6 +239,15 @@
         },
         {
           "name": "stripe"
+        },
+        {
+          "name": "subscriptions"
+        },
+        {
+          "name": "subscriptions/paypal"
+        },
+        {
+          "name": "subscriptions/stripe"
         }
       ]
     },
@@ -901,6 +910,9 @@
         },
         {
           "name": "monthly"
+        },
+        {
+          "name": "plans"
         }
       ]
     },
@@ -1671,10 +1683,16 @@
           "name": "."
         },
         {
+          "name": "invitations"
+        },
+        {
           "name": "isolation-fk"
         },
         {
           "name": "isolation-rls"
+        },
+        {
+          "name": "members"
         },
         {
           "name": "rbac-triad"

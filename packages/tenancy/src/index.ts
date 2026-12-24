@@ -1,11 +1,14 @@
 /** @openprim/tenancy core — contract seam over injected RBAC + isolation adapters. */
 
 import type {
+  PostgresTransaction,
   Querier,
   Transaction,
   TransactionalDatabase,
 } from '@openprim/db'
-import type { InferInsertModel, SQL, Table } from 'drizzle-orm'
+import type { PortableQuerier } from '@openprim/db/d1'
+import type { InferInsertModel, SQL, SQLWrapper, Table } from 'drizzle-orm'
+import { rolesOf } from './roles.js'
 
 export type TenantStatus = 'active' | 'suspended' | 'pending'
 export type MembershipStatus = 'active' | 'frozen' | 'pending_approval'
@@ -26,6 +29,41 @@ export type Membership = {
   status: MembershipStatus
 }
 
+/** What a member was when somebody looked whether they may be changed. */
+export type MemberState = Pick<Membership, 'roleKey' | 'status'>
+
+/** Somebody who is about to become an active member. */
+export type Joining = {
+  tenantId: string
+  userId: string
+  roleKey: string
+  /** How many active members the team has without them. Nobody else gets in until they are saved, so two can't take the last seat. */
+  members: number
+}
+
+/**
+ * Refuses by throwing, and your visitor gets your error: `(tx, { tenantId, members }) => plans.assertRoom(tx, tenantId, 'seats', async () => members)`.
+ * It runs in the transaction that saves the member, so ask the database with `tx` and with nothing else. It can run more than once. On D1, which has no
+ * transactions, `tx` is your client.
+ */
+export type BeforeJoin<S extends Record<string, unknown>> = (tx: PostgresTransaction<S>, joining: Joining) => unknown
+
+/** What belongs to the change of a member, and is saved together with it or not at all. */
+export interface MemberStep<S extends Record<string, unknown>> {
+  beforeJoin?: BeforeJoin<S> | undefined
+  /** Gives queries that have not run yet. `member` is as they are after the change, or as they were when they are removed. */
+  alsoSave?: ((db: PortableQuerier<S>, member: Membership) => readonly SQLWrapper[] | Promise<readonly SQLWrapper[]>) | undefined
+}
+
+/** A team that somebody is in. */
+export type TeamOfUser = Pick<Tenant, 'id' | 'slug' | 'name' | 'ownerId'> & {
+  /** What they are in this team. */
+  roleKey: string
+}
+
+/** What becomes of an owner who hands the team over: another role, or they leave. */
+export type AfterHandOver = { roleKey: string } | { leave: true }
+
 export type CreateTenantInput = {
   slug: string
   name: string
@@ -40,18 +78,27 @@ export type TenancyStore = {
   getTenantBySlug(slug: string): Promise<Tenant | null>
   suspendTenant(tenantId: string): Promise<Tenant>
   addMember(membership: Membership): Promise<Membership>
-  removeMember(tenantId: string, userId: string): Promise<void>
-  setMemberRole(tenantId: string, userId: string, roleKey: string): Promise<Membership>
+  /** With `was`, here and below: only while the member is still that. Otherwise it changes nothing and throws `MemberChangedError`. */
+  removeMember(tenantId: string, userId: string, was?: MemberState): Promise<void>
+  setMemberRole(tenantId: string, userId: string, roleKey: string, was?: MemberState): Promise<Membership>
   /** Remembers the status that the member had, for `activateMember`. Freezing somebody twice changes nothing. */
-  freezeMember(tenantId: string, userId: string): Promise<Membership>
+  freezeMember(tenantId: string, userId: string, was?: MemberState): Promise<Membership>
   /**
    * Changes a member who has the status `from` at this moment, and leaves everybody else as they are. An invited one becomes active. A
    * frozen one gets back the status from before, so whoever was only invited still has to be approved. Returns the member as they are
-   * then. Without it, `approveMember` and `unfreezeMember` throw.
+   * then. Without it, `approveMember` and `unfreezeMember` throw. Of `was`, only the role counts here.
    */
-  activateMember?(tenantId: string, userId: string, from: 'pending_approval' | 'frozen'): Promise<Membership>
+  activateMember?(tenantId: string, userId: string, from: 'pending_approval' | 'frozen', was?: Pick<MemberState, 'roleKey'>): Promise<Membership>
   listMembers(tenantId: string): Promise<Membership[]>
   getMembership(tenantId: string, userId: string): Promise<Membership | null>
+  /** The active teams in which this user is an active member, by name. Without it, `teamsOf` of `@openprim/tenancy/members` throws. */
+  listTeamsOf?(userId: string): Promise<TeamOfUser[]>
+  /**
+   * Makes an active member the owner instead of an owner, in one step: the team never has none in between. Throws `NotTheOwnerError` when
+   * `from` is no active owner, and `NotAMemberError` when `to` is no active member. Without it, `handOver` of
+   * `@openprim/tenancy/members` throws.
+   */
+  handOver?(tenantId: string, from: string, to: string, then: AfterHandOver): Promise<void>
 }
 
 export type RunInTenantFn<S extends Record<string, unknown> = Record<string, never>> = <
@@ -171,6 +218,42 @@ export class LastOwnerError extends TenancyError {
   }
 }
 
+/** Somebody else changed this member at the same moment. Look at them again, and then decide. */
+export class MemberChangedError extends TenancyError {
+  get publicError() { return { code: 'MEMBER_CHANGED', status: 409 } }
+  override readonly name = 'MemberChangedError'
+  constructor(
+    message: string,
+    readonly tenantId: string,
+    readonly userId: string,
+  ) {
+    super(message)
+  }
+}
+
+/** Only an owner can hand a team over. */
+export class NotTheOwnerError extends TenancyError {
+  get publicError() { return { code: 'NOT_THE_OWNER', status: 403 } }
+  override readonly name = 'NotTheOwnerError'
+  constructor(
+    message: string,
+    readonly tenantId: string,
+    readonly userId: string,
+  ) {
+    super(message)
+  }
+}
+
+/** Your list of roles does not have this one. */
+export class UnknownRoleError extends TenancyError {
+  get publicError() { return { code: 'UNKNOWN_ROLE', status: 422 } }
+  override readonly name = 'UnknownRoleError'
+  readonly field = 'roleKey'
+  constructor(readonly roleKey: string) {
+    super(`${JSON.stringify(roleKey)} is not one of your roles`)
+  }
+}
+
 /** Another team has this slug. */
 export class SlugTakenError extends TenancyError {
   get publicError() { return { code: 'SLUG_TAKEN', status: 409 } }
@@ -260,6 +343,11 @@ export function createMemoryTenancyStore({ ownerRole = 'owner' }: { ownerRole?: 
     if (owners.length === 1 && owners[0]?.userId === userId) throw new LastOwnerError('the last owner has to stay', tenantId, userId)
   }
 
+  const assertStill = (tenantId: string, userId: string, was?: MemberState) => {
+    const now = memberships.get(memberKey(tenantId, userId))
+    if (was && now && (now.roleKey !== was.roleKey || now.status !== was.status)) throw new MemberChangedError('this member was changed', tenantId, userId)
+  }
+
   return {
     async createTenant(input) {
       // The owner becomes a member with rights, so a visitor without a user ID must never be the same person.
@@ -299,12 +387,14 @@ export function createMemoryTenancyStore({ ownerRole = 'owner' }: { ownerRole?: 
       beforeFreeze.delete(key)
       return membership
     },
-    async removeMember(tenantId, userId) {
+    async removeMember(tenantId, userId, was) {
+      assertStill(tenantId, userId, was)
       keepAnOwner(tenantId, userId)
       memberships.delete(memberKey(tenantId, userId))
       beforeFreeze.delete(memberKey(tenantId, userId))
     },
-    async setMemberRole(tenantId, userId, roleKey) {
+    async setMemberRole(tenantId, userId, roleKey, was) {
+      assertStill(tenantId, userId, was)
       const key = memberKey(tenantId, userId)
       const existing = memberships.get(key)
       if (!existing) throw new NotAMemberError('not a member', tenantId, userId)
@@ -313,7 +403,8 @@ export function createMemoryTenancyStore({ ownerRole = 'owner' }: { ownerRole?: 
       memberships.set(key, updated)
       return updated
     },
-    async freezeMember(tenantId, userId) {
+    async freezeMember(tenantId, userId, was) {
+      assertStill(tenantId, userId, was)
       const key = memberKey(tenantId, userId)
       const existing = memberships.get(key)
       if (!existing) throw new NotAMemberError('not a member', tenantId, userId)
@@ -323,10 +414,11 @@ export function createMemoryTenancyStore({ ownerRole = 'owner' }: { ownerRole?: 
       memberships.set(key, updated)
       return updated
     },
-    async activateMember(tenantId, userId, from) {
+    async activateMember(tenantId, userId, from, was) {
       const key = memberKey(tenantId, userId)
       const existing = memberships.get(key)
       if (!existing) throw new NotAMemberError('not a member', tenantId, userId)
+      if (was && existing.roleKey !== was.roleKey) throw new MemberChangedError('this member was changed', tenantId, userId)
       if (existing.status !== from) return existing
       const updated = { ...existing, status: (from === 'frozen' && beforeFreeze.get(key)) || 'active' as const }
       memberships.set(key, updated)
@@ -338,6 +430,21 @@ export function createMemoryTenancyStore({ ownerRole = 'owner' }: { ownerRole?: 
     },
     async getMembership(tenantId, userId) {
       return memberships.get(memberKey(tenantId, userId)) ?? null
+    },
+    async listTeamsOf(userId) {
+      return [...memberships.values()].filter((each) => each.userId === userId && each.status === 'active').flatMap(({ tenantId, roleKey }) => {
+        const tenant = tenants.get(tenantId)
+        return tenant?.status === 'active' ? [{ id: tenant.id, slug: tenant.slug, name: tenant.name, ownerId: tenant.ownerId, roleKey }] : []
+      }).sort((a, b) => a.name.localeCompare(b.name))
+    },
+    async handOver(tenantId, from, to, then) {
+      const [owner, next, tenant] = [memberships.get(memberKey(tenantId, from)), memberships.get(memberKey(tenantId, to)), tenants.get(tenantId)]
+      if (!tenant || owner?.status !== 'active' || owner.roleKey !== ownerRole) throw new NotTheOwnerError('not an owner of this team', tenantId, from)
+      if (from === to || next?.status !== 'active') throw new NotAMemberError('not an active member', tenantId, to)
+      memberships.set(memberKey(tenantId, to), { ...next, roleKey: ownerRole })
+      if ('leave' in then) memberships.delete(memberKey(tenantId, from))
+      else memberships.set(memberKey(tenantId, from), { ...owner, roleKey: then.roleKey })
+      tenants.set(tenantId, { ...tenant, ownerId: to })
     },
   }
 }
@@ -354,13 +461,6 @@ async function capabilitiesOf(store: TenancyStore, rbac: RbacAdapter, tenantId: 
     tenantId,
     roleKey: membership.roleKey,
   })
-}
-
-function rolesOf(roles: RoleMap | RbacAdapter): RbacAdapter {
-  if (typeof roles.resolveCapabilities === 'function') return roles as RbacAdapter
-  const map = roles as RoleMap
-  // Only the roles in the map: every object also has a `constructor`.
-  return { resolveCapabilities: async ({ roleKey }) => Object.hasOwn(map, roleKey) ? [...map[roleKey]!] : [] }
 }
 
 export function createTenancy<S extends Record<string, unknown> = Record<string, never>>(

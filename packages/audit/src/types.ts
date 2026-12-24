@@ -31,7 +31,10 @@ export type AuditRecord = {
 }
 
 export type ListAuditFilter = {
+  /** **Without it, you get the entries of all your customers.** Take it from the session of the person who asks, or say `allTenants`. */
   tenantId?: string
+  /** The entries of everybody, for your own staff, or for an app without customers or teams. */
+  allTenants?: true
   actorId?: string
   entityType?: string
   entityId?: string

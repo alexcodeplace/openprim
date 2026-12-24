@@ -62,4 +62,4 @@ await metering.commit(reservation.id, 42n)
 The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`.
 
 You'll write the `PolicyStore`, which looks up the customer's plan. If your plans are in `@openprim/entitlements` and the limits
-are per calendar month, use `monthlyLimits` from `@openprim/entitlements/monthly` instead. A reservation counts toward the limit until you commit or release it. Call `expireStale` from a scheduled job to clear old ones.
+are per calendar month, pass `plans.monthlyLimits(db)` of `definePlans` from `@openprim/entitlements/plans` instead. A reservation counts toward the limit until you commit or release it. Call `expireStale` from a scheduled job to clear old ones.
