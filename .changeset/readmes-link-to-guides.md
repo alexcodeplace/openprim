@@ -19,6 +19,7 @@
 "@openprim/notifications-react": patch
 "@openprim/tenancy": patch
 "@openprim/uploads": patch
+"@openprim/util": patch
 ---
 
 The README links to a guide on openprim.net that shows the package in a small app.

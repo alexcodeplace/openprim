@@ -236,6 +236,8 @@ It has the shape of Cloudflare's rate limiter, so both fit wherever one of our p
 Postgres or D1, together for all servers, for as long as you say. The time starts with the first attempt, and attempts that are refused do not
 make it longer. The table keeps a hash of each key and cleans itself. When the database does not answer, `limit` throws, so nobody gets past it.
 
+[Rate limiting without Redis, for Next.js and Hono](https://openprim.net/guides/rate-limiting-without-redis-nextjs-hono) has one limit for logins and one for the whole API.
+
 ## Set-based reads and writes
 
 `@openprim/db/set-based` handles a whole set of keys or rows in one statement instead of one round trip per item.
