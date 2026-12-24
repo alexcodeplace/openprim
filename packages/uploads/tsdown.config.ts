@@ -22,7 +22,7 @@ export default defineConfig(
       'src/multipart-r2.ts',
       'src/multipart-memory.ts',
     ],
-    // The build copies the Querier type and the transaction error check out of @openprim/db, and the signing out of @openprim/util.
+    // The build copies the Querier type, createInTurn and the transaction error check out of @openprim/db, and the signing out of @openprim/util.
     // Both are dev dependencies, so installing uploads does not install them.
     neverBundle: ['aws4fetch', 'drizzle-orm'],
   }),

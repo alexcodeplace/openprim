@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import { createInTurn } from '@openprim/db/locking'
 import type { InventorySchema } from './schema.js'
 
 export class InventoryMigrateError extends Error {
@@ -72,14 +73,14 @@ const MIGRATION_STATEMENTS = [
 export async function pushSchema(db: Querier<InventorySchema>): Promise<void> {
   try {
     for (const statement of MIGRATION_STATEMENTS) {
-      await db.execute(statement)
+      await db.execute(createInTurn(statement))
     }
     await db.execute(sql`ALTER TABLE stock_reservation ADD COLUMN IF NOT EXISTS committed_at timestamptz(3)`)
     await db.execute(sql`DO $$ BEGIN
       ALTER TABLE stock_reservation ADD CONSTRAINT stock_reservation_commit_check CHECK (committed_at IS NULL OR committed_at < expires_at);
       EXCEPTION WHEN duplicate_object THEN NULL; END $$`)
-    await db.execute(sql`CREATE INDEX IF NOT EXISTS stock_reservation_uncommitted_expiry_idx ON stock_reservation(expires_at,id)
-      WHERE consumed_at IS NULL AND released_at IS NULL AND committed_at IS NULL`)
+    await db.execute(createInTurn(sql`CREATE INDEX IF NOT EXISTS stock_reservation_uncommitted_expiry_idx ON stock_reservation(expires_at,id)
+      WHERE consumed_at IS NULL AND released_at IS NULL AND committed_at IS NULL`))
 
   } catch (e) {
     throw new InventoryMigrateError(e instanceof Error ? e.message : String(e))
