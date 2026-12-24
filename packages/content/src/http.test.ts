@@ -82,7 +82,8 @@ describe.each(await bothDatabases())('handleContent on %s', (_name, { db, stop }
 
   it('names the input that was wrong, and keeps what broke to itself', async () => {
     const { id } = await make(editor, 'odd')
-    for (const at of [new Date(0), '+012026-01-01T00:00:00.000Z']) expect(await ask(editor, 'schedule', { id, at })).toMatchObject({ status: 422, answer: { error: { code: 'CONTENT_INVALID', fields: [{ field: 'at', message: 'Please choose a time in the future.' }] } } })
+    expect(await ask(editor, 'schedule', { id, at: new Date(0) })).toMatchObject({ status: 422, answer: { error: { code: 'CONTENT_INVALID', fields: [{ field: 'at', message: 'Please choose a time in the future.' }] } } })
+    expect(await ask(editor, 'schedule', { id, at: '+012026-01-01T00:00:00.000Z' })).toMatchObject({ status: 422, answer: { error: { code: 'INVALID_INPUT', fields: [{ field: 'at' }] } } })
     for (const [field, value] of Object.entries({ limit: 201, page: 1e15, cursor: 'x', includeIds: ['x'], types: ['unknown'], search: 'x'.repeat(2_001) })) {
       expect(await ask(editor, 'list', { [field]: value }), field).toMatchObject({ status: 422, answer: { error: { code: 'CONTENT_QUERY_INVALID', fields: [{ field }] } } })
     }
