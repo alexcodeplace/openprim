@@ -15,7 +15,6 @@ import {
   NOW,
   TENANT_ID,
   freshDb,
-  firstRows,
   seedItem,
   seedLocation,
 } from './test-helpers.js'
@@ -82,11 +81,11 @@ describe('recordCount', () => {
       occurredAt: NOW,
     })
 
-    const beforeCount = firstRows(await db.execute(sql`
+    const beforeCount = await db.execute(sql`
       SELECT COUNT(*)::int AS count
       FROM stock_movement
       WHERE tenant_id = ${TENANT_ID}::uuid
-    `))
+    `)
 
     const first = await recordCount(db, {
       tenantId: TENANT_ID,
@@ -106,11 +105,11 @@ describe('recordCount', () => {
     expect(replay).toHaveLength(1)
     expect(replay[0]?.movement.id).toBe(first[0]?.movement.id)
 
-    const afterCount = firstRows(await db.execute(sql`
+    const afterCount = await db.execute(sql`
       SELECT COUNT(*)::int AS count
       FROM stock_movement
       WHERE tenant_id = ${TENANT_ID}::uuid
-    `))
+    `)
     expect(Number(afterCount[0]?.count ?? 0)).toBe(Number(beforeCount[0]?.count ?? 0) + 1)
   })
 
@@ -280,14 +279,14 @@ describe('recordCount concurrency (real Postgres)', () => {
     expect(countResults).toHaveLength(1)
     expect(countResults[0]?.variance).toBe('-1')
 
-    const qtyRes = await db.execute(sql`
+    const [found] = await db.execute(sql`
       SELECT COALESCE(SUM(qty_delta), 0)::numeric AS qty
       FROM stock_movement
       WHERE tenant_id = ${TENANT_ID}::uuid
         AND item_id = ${CONCURRENCY_ITEM_ID}::uuid
         AND location_id = ${LOCATION_A}::uuid
     `)
-    expect(Number(firstRows(qtyRes)[0]?.qty ?? 0)).toBe(2)
+    expect(Number(found?.qty ?? 0)).toBe(2)
     expect(Number(issueResult.movement.qtyDelta)).toBe(-2)
   })
 

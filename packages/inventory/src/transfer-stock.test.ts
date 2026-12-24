@@ -9,7 +9,6 @@ import {
   LOCATION_B,
   NOW,
   TENANT_ID,
-  firstRows,
   freshDb,
   seedItem,
   seedLocation,
@@ -55,13 +54,13 @@ describe('transferStock', () => {
     expect(Number(result.transferOut.cogsAmount)).toBe(11)
     expect(Number(result.transferIn.unitCost)).toBeCloseTo(11 / 3, 6)
 
-    const locationB = firstRows(await db.execute(sql`
+    const locationB = await db.execute(sql`
       SELECT COALESCE(SUM(qty_delta), 0)::numeric AS qty
       FROM stock_movement
       WHERE tenant_id = ${TENANT_ID}::uuid
         AND item_id = ${FIFO_ITEM_ID}::uuid
         AND location_id = ${LOCATION_B}::uuid
-    `))
+    `)
     expect(Number(locationB[0]?.qty ?? 0)).toBe(3)
   })
 
@@ -100,11 +99,11 @@ describe('transferStock', () => {
       occurredAt: NOW,
     })
 
-    const beforeCount = firstRows(await db.execute(sql`
+    const beforeCount = await db.execute(sql`
       SELECT COUNT(*)::int AS count
       FROM stock_movement
       WHERE tenant_id = ${TENANT_ID}::uuid
-    `))
+    `)
 
     const first = await transferStock(db, {
       tenantId: TENANT_ID,
@@ -128,11 +127,11 @@ describe('transferStock', () => {
     expect(replay.transferOut.id).toBe(first.transferOut.id)
     expect(replay.transferIn.id).toBe(first.transferIn.id)
 
-    const afterCount = firstRows(await db.execute(sql`
+    const afterCount = await db.execute(sql`
       SELECT COUNT(*)::int AS count
       FROM stock_movement
       WHERE tenant_id = ${TENANT_ID}::uuid
-    `))
+    `)
     expect(Number(afterCount[0]?.count ?? 0)).toBe(Number(beforeCount[0]?.count ?? 0) + 2)
   })
 

@@ -127,7 +127,12 @@ describe('native field blocks', () => {
     const badPinned: BlockDocument = Object.freeze({ version: 1, roots: Object.freeze([{ kind: 'inline' as const, id: 'node-1', type: 'hero', blockDefinitionRevision: 99, fieldGroups: Object.freeze([Object.freeze({ groupKey: 'block_fields', definitionRevision: 1, values: Object.freeze({ heading: 'Hello' }) })]) }]) })
     await expect(validateBlockDocument(badPinned, registry, noReusable, context(), {
       maxBytes: 100_000, maxNodes: 100, maxDepth: 8, maxChildren: 20, maxAttributeBytes: 10_000,
-    })).rejects.toMatchObject({ code: 'integrity' })
+    })).rejects.toMatchObject({ code: 'validation', field: 'hero' })
+    const [node] = heroDocument().roots as readonly InlineBlockNode[]
+    const badGroup: BlockDocument = { version: 1, roots: [{ ...node!, fieldGroups: [{ ...node!.fieldGroups[0]!, definitionRevision: 99 }] }] }
+    await expect(validateBlockDocument(badGroup, registry, noReusable, context(), DEFAULT_BLOCK_POLICY)).rejects.toMatchObject({ code: 'validation', field: 'roots.0.fieldGroups.block_fields' })
+    const stored: BlockDocument = { version: 1, roots: [{ kind: 'reusable', id: 'node-2', reusableId: 'r1' } as BlockDocument['roots'][number]] }
+    await expect(validateBlockDocument(stored, registry, { resolve: async () => ({ document: badPinned, version: 1 }) }, context(), DEFAULT_BLOCK_POLICY)).rejects.toMatchObject({ code: 'integrity' })
   })
 
   it('replays one committed document write', async () => {

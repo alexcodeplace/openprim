@@ -14,11 +14,18 @@ type Use = typeof promoReservation.$inferSelect
 /** A day, the most that the column takes. A use has no end of its own: it counts until `releasePromo`. */
 const HOLD_SECONDS = 86_400
 
-/** What this code would take off now. It saves nothing, so `redeemPromo` can still find that somebody else was faster. */
+/**
+ * What this code would take off now. It saves nothing, so `redeemPromo` can still find that somebody else was faster. With the
+ * `checkoutId` of a checkout that has used the code, that use doesn't count: ask so when a new checkout takes the place of it.
+ */
 export async function checkPromo<S extends PromotionsSchema>(db: Querier<S>, value: CheckPromoInput): Promise<PromoOffer> {
   const question = input.question(value)
+  const checkoutId = value.checkoutId === undefined ? null : input.opaque(value.checkoutId, 'checkoutId')
   const [row] = await db.select().from(promo).where(hasCode(question)).orderBy(exactFirst(question)).limit(1)
-  return row ? offer(db, row, question) : { ok: false, reason: 'not_found' }
+  if (!row) return { ok: false, reason: 'not_found' }
+  const [own] = checkoutId === null ? [] : await db.select().from(promoReservation)
+    .where(and(eq(promoReservation.checkoutId, checkoutId), eq(promoReservation.promoId, row.id), ne(promoReservation.state, 'released')))
+  return offer(db, row, question, own)
 }
 
 /**
@@ -93,7 +100,10 @@ export async function releasePromo<S extends PromotionsSchema>(tx: PostgresTrans
 const hasCode = ({ code, vendorId }: Question) => and(inArray(promo.code, [code, code.toUpperCase()]), ownedBy({ vendorId }))
 const exactFirst = ({ code }: Question) => sql`${promo.code} <> ${code}`
 
-async function offer<S extends PromotionsSchema>(q: Querier<S>, row: PromotionRow, { userId, cart, isFirstPurchase, isMember, vendorId }: Question): Promise<PromoOffer> {
+/** `own` is a use that doesn't count. */
+async function offer<S extends PromotionsSchema>(
+  q: Querier<S>, row: PromotionRow, { userId, cart, isFirstPurchase, isMember, vendorId }: Question, own?: Use,
+): Promise<PromoOffer> {
   const [usage] = userId === null ? [] : await q.select({ uses: promoUserUsage.uses }).from(promoUserUsage)
     .where(and(eq(promoUserUsage.promoId, row.id), eq(promoUserUsage.userId, userId)))
   const [recipient] = userId === null ? [] : await q.select({ userId: promoRecipient.userId }).from(promoRecipient)
@@ -102,7 +112,8 @@ async function offer<S extends PromotionsSchema>(q: Querier<S>, row: PromotionRo
   // A vendor's promotion takes something off what they sell themselves. A minimum or maximum is about the whole cart.
   const theirs = vendorId === null ? cart : { ...cart, lines: cart.lines.filter((line) => line.vendorId === vendorId) }
   const answer = validatePromo(promotion, cart, {
-    userId, isFirstPurchase, isMember, isAllowlisted: recipient !== undefined, uses: row.uses, usesByBuyer: usage?.uses ?? 0, now: await clock(q),
+    userId, isFirstPurchase, isMember, isAllowlisted: recipient !== undefined, now: await clock(q),
+    uses: row.uses - (own ? 1 : 0), usesByBuyer: (usage?.uses ?? 0) - (own?.chargedUser && own.userId === userId ? 1 : 0),
   })
   if (!answer.ok) return answer
   if (theirs.lines.length === 0) return { ok: false, reason: 'out_of_scope' }

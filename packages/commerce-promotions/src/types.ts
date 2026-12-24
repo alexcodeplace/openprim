@@ -107,6 +107,8 @@ export interface CheckPromoInput extends PromoBuyer {
   code: string
   vendorId?: string | null
   cart: DiscountableCart
+  /** A checkout of the same buyer that ends when they use the code again. Its use doesn't count. */
+  checkoutId?: string
 }
 
 /** `checkoutId` is your order or your checkout. It uses a promotion once. */

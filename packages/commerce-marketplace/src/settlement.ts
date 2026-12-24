@@ -9,7 +9,7 @@ export type { SellerSettlementErrorCode } from './settlement/errors.js'
 export { sellerProfile, sellerTerms, sellerTermRule, sellerService, sellerReview, sellerAccountLink, settlementSchema, marketplaceSettlementSchema } from './settlement/schema.js'
 export type { MarketplaceSettlementSchema } from './settlement/schema.js'
 export type { SellerSettlementRule, SellerTerms, SellerProfile, SellerApplicationInput, SellerShippingInput,
-  ConfigureSellerTermsInput, ReviewSellerInput, SellerReview, SellerCursor, SellerListInput, SellerPage } from './settlement/types.js'
+  ConfigureSellerTermsInput, ReviewSellerInput, SellerReview, SellerListInput, SellerPage } from './settlement/types.js'
 
 export { reconcileMarketplaceEarnings } from './settlement/earnings.js'
 export { getSellerBalances, listSellerEarnings, matureSellerAccount } from './settlement/financial-reads.js'

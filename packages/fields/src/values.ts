@@ -1,7 +1,7 @@
 import { FieldValidationError } from './errors.js'
 import { escapeFieldPathSegment } from './migrations/recursive-eav.js'
 import { parseFieldDefinition } from './schema.js'
-import { assertSerializableFieldPresentation, sanitizeFieldHtml } from './types.js'
+import { STORED_VALUE_LIMITS, assertSerializableFieldPresentation, sanitizeFieldHtml } from './types.js'
 import type {
   AnyFieldDefinition,
   FieldDefinition,
@@ -138,7 +138,7 @@ const BUILTIN_TYPES: readonly FieldType[] = Object.freeze([
 function digest(seed:string):string{let a=0x811c9dc5,b=0x9e3779b9;for(let round=0;round<8;round++){for(let i=0;i<seed.length;i++){a=Math.imul(a^(seed.charCodeAt(i)+round),0x01000193);b=Math.imul(b^((seed.charCodeAt(i)<<(i%8))+round),0x85ebca6b)}seed=`${seed}:${(a>>>0).toString(16)}:${(b>>>0).toString(16)}`}return `${(a>>>0).toString(16).padStart(8,'0')}${(b>>>0).toString(16).padStart(8,'0')}`.repeat(4).slice(0,64)}
 function parseDefinitionFor(type:FieldType,input:unknown):ResolvedAnyFieldDefinition{const parsed=parseFieldDefinition(input);if(parsed.type!==type)fail('definition.type',`must be ${type}`);return Object.freeze({key:parsed.key,name:parsed.name,label:parsed.label,type,settings:parsed.settings,...(parsed.required===undefined?{}:{required:parsed.required}),...(parsed.readOnly===undefined?{}:{readOnly:parsed.readOnly})})}
 function builtinSchema(type:FieldType,s:unknown):FieldHeadlessSchema{const nullable=['link','image','file','entity','entityLink','taxonomy','user','date','dateTime','time','color','icon','map'].includes(type);return Object.freeze({type,nullable,readOnly:PRESENTATION_TYPES.has(type),constraints:serializable(s??{},DEFAULT_LIMITS,'settings') as Readonly<Record<string,unknown>>})}
-async function builtinFormat(type:FieldType,value:unknown,context:FieldsContext):Promise<FieldPresentation<unknown>>{if(type==='richText'){if(typeof value!=='string')fail('value','richText formatter requires a string');return Object.freeze({kind:'sanitizedHtml',value:await sanitizeFieldHtml(value,context)})}if(typeof value==='string'||typeof value==='number'||typeof value==='boolean'||value===null)return Object.freeze({kind:'text',value:value===null?'':String(value)});return Object.freeze({kind:'structured',value:serializable(value)})}
+async function builtinFormat(type:FieldType,value:unknown,context:FieldsContext):Promise<FieldPresentation<unknown>>{if(type==='richText'){if(typeof value!=='string')fail('value','richText formatter requires a string');return Object.freeze({kind:'sanitizedHtml',value:await sanitizeFieldHtml(value,context)})}if(typeof value==='string'||typeof value==='number'||typeof value==='boolean'||value===null)return Object.freeze({kind:'text',value:value===null?'':String(value)});return Object.freeze({kind:'structured',value:serializable(value,STORED_VALUE_LIMITS)})}
 export function createBuiltinFieldTypeDescriptors():readonly RuntimeFieldTypeDescriptor[]{return Object.freeze(BUILTIN_TYPES.map((type)=>Object.freeze({
   type,contractVersion:'1',schemaHash:digest(`schema:${type}:1`),codecHash:digest(`codec:${type}:1`),
   parseDefinition:(input:unknown)=>parseDefinitionFor(type,input),
@@ -148,7 +148,7 @@ export function createBuiltinFieldTypeDescriptors():readonly RuntimeFieldTypeDes
   deserialize:(value:FieldStorageValue,s:unknown)=>parseBuiltin(type,value,s,DEFAULT_LIMITS,false),
   format:(value:unknown,_s:unknown,context:FieldsContext)=>builtinFormat(type,value,context),
   schema:(s:unknown)=>builtinSchema(type,s),
-  redactForRevision:(value:unknown):RevisionFieldValue|'omit'=>type==='password'?Object.freeze({configured:Boolean((value as {configured?:unknown})?.configured)}):PRESENTATION_TYPES.has(type)?'omit':serializable(value),
+  redactForRevision:(value:unknown):RevisionFieldValue|'omit'=>type==='password'?Object.freeze({configured:Boolean((value as {configured?:unknown})?.configured)}):PRESENTATION_TYPES.has(type)?'omit':serializable(value,STORED_VALUE_LIMITS),
 })))}
 
 function descriptorFor(definition:ResolvedFieldDefinition,registry:FieldTypeRegistry):RuntimeFieldTypeDescriptor{const descriptor=registry.resolve(definition.type);if(!descriptor)fail('definition.type',`unregistered field type ${definition.type}`);return descriptor}
@@ -195,7 +195,7 @@ async function validateInside(definition:ResolvedFieldDefinition,value:unknown,r
 function projectMode(definition:ResolvedFieldDefinition):string|undefined{return typeof definition.settings==='object'&&definition.settings!==null?'return' in definition.settings?String((definition.settings as {return?:unknown}).return):undefined:undefined}
 async function projectRef(definition:ResolvedFieldDefinition,value:unknown,resolvers:FieldProjectionResolvers):Promise<unknown>{const mode=projectMode(definition);if(mode===undefined||mode==='ref')return value;if(definition.type==='image'||definition.type==='file')return value===null?null:resolvers.media(value as MediaFieldRef,mode as 'id'|'url');if(definition.type==='gallery')return Promise.all((value as MediaFieldRef[]).map((r)=>resolvers.media(r,mode as 'id'|'url')));if(definition.type==='entity'||definition.type==='entityLink')return value===null?null:resolvers.entity(value as EntityFieldRef,mode as 'id'|'object');if(definition.type==='relationship')return Promise.all((value as EntityFieldRef[]).map((r)=>resolvers.entity(r,mode as 'id'|'object')));if(definition.type==='taxonomy'){if(value===null)return null;return Array.isArray(value)?Promise.all(value.map((r)=>resolvers.term(r as TermFieldRef,mode as 'id'|'object'))):resolvers.term(value as TermFieldRef,mode as 'id'|'object')}if(definition.type==='user'){if(value===null)return null;return Array.isArray(value)?Promise.all(value.map((r)=>resolvers.user(r as UserFieldRef,mode as 'id'|'object'))):resolvers.user(value as UserFieldRef,mode as 'id'|'object')}return value}
 export async function formatFieldValue(definition:ResolvedFieldDefinition,value:unknown,registry:FieldTypeRegistry,resolvers:FieldProjectionResolvers,context:FieldValueContext={}):Promise<FieldPresentation<unknown>>{
-  if(definition.type==='group'||definition.type==='repeater'||definition.type==='flexible'||definition.type==='clone')return Object.freeze({kind:'structured',value:serializable(value)})
+  if(definition.type==='group'||definition.type==='repeater'||definition.type==='flexible'||definition.type==='clone')return Object.freeze({kind:'structured',value:serializable(value,STORED_VALUE_LIMITS)})
   if(context.authorization)for(const target of refsFromValue(definition,value))await context.authorization.assertTarget(target,'readTarget')
   const projected=await projectRef(definition,value,resolvers)
   const presentation=await descriptorFor(definition,registry).format(projected,fieldSettings(definition),context)
@@ -214,8 +214,10 @@ function leafLane(value:unknown):Pick<FieldValueNodeRow,'isNull'|'valueText'|'va
   if(typeof value==='string')return {isNull:false,...empty,valueText:value}
   if(typeof value==='number')return {isNull:false,...empty,valueNumber:value}
   if(typeof value==='boolean')return {isNull:false,...empty,valueBoolean:value}
-  return {isNull:false,...empty,valueJson:JSON.stringify(serializable(value))}
+  return {isNull:false,...empty,valueJson:JSON.stringify(serializable(value,STORED_VALUE_LIMITS))}
 }
+/** For values that somebody saves now. The nodes of a record also hold what was there already, and that may be longer. */
+export function assertFitsLimits({valueText,valueJson}:Pick<FieldValueNodeRow,'valueText'|'valueJson'>,field:string):void{serializable(valueJson===null?valueText:JSON.parse(valueJson),DEFAULT_LIMITS,field)}
 
 export interface EncodeFieldNodesOptions { entityType:string; entityId:string; definitionRevision:number; nodeIdForPath(path:string):string; cloneResolver?:CloneDefinitionResolver }
 export function encodeFieldValueNodes(group:FieldGroup,values:FieldValueMap,options:EncodeFieldNodesOptions):readonly FieldValueNodeRow[]{

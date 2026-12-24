@@ -1,6 +1,7 @@
 import { and, desc, eq, isNotNull, sql } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction, type Querier } from '@openprim/db'
 import { referralLinksTable } from '@openprim/affiliate/schema'
+import { cursorAfter } from '../cursor.js'
 import { ProgramError, safely } from './errors.js'
 import type { ProgramsDbSchema } from './schema.js'
 import { databaseNow, linkView, lockEnrollment, type LinkRow } from './rows.js'
@@ -77,19 +78,17 @@ export async function listProgramLinks<S extends ProgramsDbSchema>(
   if (!actor.isAdmin && actor.userId !== ownerId) throw new ProgramError('PROGRAM_NOT_FOUND')
   const programKey = input.programKey === undefined ? undefined : validate.identifier(input.programKey, 'programKey', 64)
   const limit = validate.integer(input.limit, 'limit', 100)
-  let cursor: { createdAt: Date; id: string } | undefined
-  if (input.cursor !== undefined) {
-    validate.object(input.cursor, 'cursor')
-    cursor = { createdAt: validate.date(input.cursor.createdAt, 'cursor.createdAt'), id: validate.uuid(input.cursor.id, 'cursor.id') }
-  }
+  const cursor = validate.cursor(input.cursor)
+  // Postgres knows times more exactly than JavaScript, so the page before ended somewhere inside this millisecond.
+  const createdAt = sql`date_trunc('milliseconds', ${referralLinksTable.createdAt})`
   return safely(async () => {
     const rows = await q.select().from(referralLinksTable).where(and(
       eq(referralLinksTable.ownerUserId, ownerId), isNotNull(referralLinksTable.programKey),
       programKey === undefined ? undefined : eq(referralLinksTable.programKey, programKey),
-      cursor === undefined ? undefined : sql`(${referralLinksTable.createdAt}, ${referralLinksTable.id}) < (${cursor.createdAt}, ${cursor.id}::uuid)`,
-    )).orderBy(desc(referralLinksTable.createdAt), desc(referralLinksTable.id)).limit(limit + 1)
+      cursor === undefined ? undefined : sql`(${createdAt}, ${referralLinksTable.id}) < (${cursor.createdAt.toISOString()}::timestamptz, ${cursor.id}::uuid)`,
+    )).orderBy(desc(createdAt), desc(referralLinksTable.id)).limit(limit + 1)
     const items = rows.slice(0, limit).map(linkView)
     const last = items.at(-1)
-    return { items, nextCursor: rows.length > limit && last ? { createdAt: new Date(last.createdAt), id: last.id } : null }
+    return { items, nextCursor: rows.length > limit && last ? cursorAfter(last) : null }
   })
 }

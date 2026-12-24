@@ -4,7 +4,7 @@ import { integer, pgTable, text, uuid } from 'drizzle-orm/pg-core'
 import { pushSchema as pushPromotionsSchema } from '@openprim/commerce-promotions'
 import { createProgramLink, recordProgramClick } from '@openprim/commerce-marketplace/programs'
 import { welcomeDbSchema, pushWelcomeSchema } from '@openprim/commerce-marketplace/welcome'
-import { schema as conversionSchema, prepare, users, fraudHost, addUser, rows } from './conversion-proof-source.mjs'
+import { schema as conversionSchema, prepare, users, fraudHost, addUser } from './conversion-proof-source.mjs'
 
 export const signup = pgTable('welcome_proof_signup', {
   userId: uuid('user_id').primaryKey(), eventId: text('event_id').notNull(), receiptId: uuid('receipt_id'),

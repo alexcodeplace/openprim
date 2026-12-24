@@ -39,6 +39,7 @@ await db.transaction(async (tx) => {
 - **The last use goes to one buyer.** `redeemPromo` counts, and two buyers at the same moment wait for each other. So call it also when `checkPromo` said yes before.
 - **You can call each of them again.** For the same `checkoutId` a code counts once, and it is given back once.
 - **A checkout uses one code.** For another code or a changed cart, call `releasePromo` first. Without it, `redeemPromo` throws a `PROMOTION_CONFLICT`.
+- **The buyer went to pay and came back?** The code is used then. Pass `checkoutId` of that checkout to `checkPromo`, and its use doesn't count.
 - **Only you know some things.** Pass `isFirstPurchase` for `firstPurchaseOnly`, and `isMember` for `membersOnly`. Without them, the answer is no.
 - **A code of a vendor** needs `vendorId`, and takes something off their products only.
 - **What the lines need:** `productId`, `categoryIds` and `tags` are for promotions that are not for everything. A line without them doesn't match.

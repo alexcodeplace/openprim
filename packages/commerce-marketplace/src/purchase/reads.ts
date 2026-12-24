@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gt, inArray, lt, or } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import { cursorAfter } from '../cursor.js'
 import { purchaseSession, type PurchaseDbSchema } from './schema.js'
 import type { Actor } from '@openprim/util/actor'
 import type { PurchaseListInput, PurchasePage, PurchaseView, PurchaseWorkPage } from './types.js'
@@ -27,7 +28,7 @@ export async function listBuyerPurchases<S extends PurchaseDbSchema>(q: Querier<
     const selected = rows.slice(0, limit), items: PurchaseView[] = []
     for (const row of selected) items.push(await view(q, row))
     const last = selected.at(-1)
-    return { items, nextCursor: rows.length > limit && last ? { id: last.id, createdAt: new Date(last.createdAt) } : null }
+    return { items, nextCursor: rows.length > limit && last ? cursorAfter(last) : null }
   })
 }
 /** Service work identities only; unresolved payment is not permission for a second charge request. */
@@ -43,7 +44,7 @@ export async function listPurchasesForReconciliation<S extends PurchaseDbSchema>
     return { items: selected.map(row => {
       integrity(row.orderId !== null && (row.state === 'ready' || row.state === 'committed' || row.state === 'unknown'))
       return { purchaseId: row.id, orderId: row.orderId, state: row.state }
-    }), nextCursor: rows.length > limit && last ? { id: last.id, createdAt: new Date(last.createdAt) } : null }
+    }), nextCursor: rows.length > limit && last ? cursorAfter(last) : null }
   })
 }
 

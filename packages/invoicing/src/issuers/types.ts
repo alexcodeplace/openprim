@@ -24,6 +24,5 @@ export interface InvoiceIssuer {
   verifiedAt: Date
   createdAt: Date
 }
-export interface InvoiceIssuerCursor { createdAt: Date; id: string }
-export interface InvoiceIssuerListInput { limit: number; cursor?: InvoiceIssuerCursor }
-export interface InvoiceIssuerPage { items: InvoiceIssuer[]; nextCursor: InvoiceIssuerCursor | null }
+export interface InvoiceIssuerListInput { limit: number; cursor?: string | null }
+export interface InvoiceIssuerPage { items: InvoiceIssuer[]; nextCursor: string | null }

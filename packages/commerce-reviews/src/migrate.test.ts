@@ -5,10 +5,6 @@ import { isReviewsMigrateError, ReviewsMigrateError } from './errors.js'
 import { pushReviewsSchema } from './migrate.js'
 import { review, reviewsSchema } from './schema.js'
 
-function rowsOf(result: unknown): Array<Record<string, unknown>> {
-  return (Array.isArray(result) ? result : (result as { rows: Array<Record<string, unknown>> }).rows)
-}
-
 describe('pushReviewsSchema', () => {
   it('throws incompatible-existing-table and leaves an unrelated review table, its rows and dependents intact', async () => {
     const db = createPgliteClient({ schema: reviewsSchema })
@@ -24,12 +20,12 @@ describe('pushReviewsSchema', () => {
     expect(isReviewsMigrateError(error)).toBe(true)
     expect((error as ReviewsMigrateError).detail).toBe('incompatible-existing-table')
 
-    const rows = rowsOf(await db.execute(sql`SELECT id, body FROM review ORDER BY id`))
+    const rows = await db.execute(sql`SELECT id, body FROM review ORDER BY id`)
     expect(rows).toEqual([
       { id: 1, body: 'great flat' },
       { id: 2, body: 'noisy street' },
     ])
-    expect(rowsOf(await db.execute(sql`SELECT body FROM review_bodies`))).toHaveLength(2)
+    expect(await db.execute(sql`SELECT body FROM review_bodies`)).toHaveLength(2)
   })
 
   it('creates the table on an empty database and is idempotent', async () => {
@@ -38,7 +34,7 @@ describe('pushReviewsSchema', () => {
     await db.execute(sql`CREATE UNIQUE INDEX review_user_product_uq ON review (user_id, product_id)`)
     await pushReviewsSchema(db)
     expect(await db.select().from(review)).toEqual([])
-    expect(rowsOf(await db.execute(sql`SELECT to_regclass('review_user_product_uq') IS NULL AS removed`)))
+    expect(await db.execute(sql`SELECT to_regclass('review_user_product_uq') IS NULL AS removed`))
       .toEqual([{ removed: true }])
   })
 
@@ -50,7 +46,7 @@ describe('pushReviewsSchema', () => {
     await db.execute(sql`SET search_path TO public, legacy`)
     await pushReviewsSchema(db)
     expect(await db.select().from(review)).toEqual([])
-    expect(rowsOf(await db.execute(sql`SELECT to_regclass('legacy.review_user_product_uq') IS NOT NULL AS retained`)))
+    expect(await db.execute(sql`SELECT to_regclass('legacy.review_user_product_uq') IS NOT NULL AS retained`))
       .toEqual([{ retained: true }])
   })
 })

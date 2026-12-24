@@ -1,8 +1,9 @@
 import type { Actor } from '@openprim/util/actor'
 import { bytesToHex } from '../bytes-to-hex.js'
 import { type Caller, callerOf } from '../caller.js'
+import { readCursor } from '../cursor.js'
 import { invalid } from './errors.js'
-import type { FreezeProgramConversionInput, ProgramConversionCursor, ProgramConversionTarget, ProgramPurchaseFacts, ProgramPurchaseLine, ProgramRewardPolicy } from './types.js'
+import type { FreezeProgramConversionInput, ProgramConversionTarget, ProgramPurchaseFacts, ProgramPurchaseLine, ProgramRewardPolicy } from './types.js'
 
 export const MAX_MINOR = 9_223_372_036_854_775_807n
 const encoder = new TextEncoder()
@@ -91,10 +92,9 @@ export function actor(value: Actor): Caller {
   object(value, 'actor')
   return callerOf(value, 'affiliate.manage', uuid)
 }
-export function cursor(value: ProgramConversionCursor | undefined): ProgramConversionCursor | undefined {
-  if (value === undefined) return undefined
-  object(value, 'cursor')
-  return { id: uuid(value.id, 'cursor.id'), createdAt: date(value.createdAt, 'cursor.createdAt') }
+/** Null and nothing are the first page. */
+export function cursor(value: string | null | undefined): { createdAt: Date; id: string } | undefined {
+  return value === undefined || value === null ? undefined : readCursor(value) ?? invalid('cursor')
 }
 function purchaseLine(value: ProgramPurchaseLine): ProgramPurchaseLine {
   object(value, 'line')

@@ -1,5 +1,6 @@
 import { and, desc, eq, lt, or } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import { cursorAfter } from '../cursor.js'
 import type { InvoiceIssuerScope } from '../issuers/types.js'
 import { scope as copyScope } from '../issuers/validate.js'
 import { preparedInvoiceDocument, type InvoiceDocumentsSchema } from './schema.js'
@@ -16,8 +17,7 @@ export async function listInvoiceDocuments<S extends InvoiceDocumentsSchema>(q: 
   const scope = copyScope(scopeValue)
   v.object(input, 'input')
   const limit = v.integer(input.limit, 'limit', 100)
-  if (input.cursor !== undefined) v.object(input.cursor, 'cursor')
-  const cursor = input.cursor === undefined ? undefined : { id: v.uuid(input.cursor.id, 'cursor.id'), createdAt: v.date(input.cursor.createdAt, 'cursor.createdAt') }
+  const cursor = v.cursor(input.cursor)
   const sourceType = input.sourceType === undefined ? undefined : v.id(input.sourceType, 'sourceType')
   const sourceId = input.sourceId === undefined ? undefined : v.id(input.sourceId, 'sourceId')
   return safely(async () => {
@@ -30,6 +30,6 @@ export async function listInvoiceDocuments<S extends InvoiceDocumentsSchema>(q: 
     const selected = rows.slice(0, limit), last = selected.at(-1)
     const items: PreparedInvoiceDocument[] = []
     for (const row of selected) items.push(await view(q, row))
-    return { items, nextCursor: rows.length > limit && last ? { id: last.id, createdAt: new Date(last.createdAt) } : null }
+    return { items, nextCursor: rows.length > limit && last ? cursorAfter(last) : null }
   })
 }

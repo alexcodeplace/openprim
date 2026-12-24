@@ -279,14 +279,13 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
 
   /** Two runs at once take different orders. One that is cut off has taken no order that it did not get to. */
   async function takeNext(): Promise<string | undefined> {
-    const found = await db.execute(sql`
+    const [row] = await db.execute<{ order_id: string }>(sql`
       UPDATE checkout_payment SET checked_at = now() WHERE order_id = (
         SELECT order_id FROM checkout_payment
         WHERE provider = ${gateway.provider} AND checked_at < now() - CASE WHEN created_at < now() - interval '4 hours' THEN interval '1 hour' ELSE interval '4 minutes' END AND order_id IN (
           SELECT order_id FROM checkout_payment WHERE NOT done UNION SELECT order_id FROM refund_intent WHERE status = 'pending')
         ORDER BY checked_at LIMIT 1 FOR UPDATE SKIP LOCKED)
       RETURNING order_id`)
-    const [row] = (Array.isArray(found) ? found : (found as { rows: unknown[] }).rows) as Array<{ order_id: string }>
     return row?.order_id
   }
 

@@ -39,7 +39,7 @@ const account: FieldGroup = {
   ],
 }
 
-describe.each(await bothDatabases())('values of a record on %s', (_name, { db, teardown }) => {
+describe.each(await bothDatabases())('values of a record on %s', (name, { db, teardown }) => {
   beforeAll(async () => {
     await pushSchema(db)
     await pushSchema(db) // can run again
@@ -176,7 +176,7 @@ describe.each(await bothDatabases())('values of a record on %s', (_name, { db, t
     await registerFieldGroups(db, [{
       key: 'story', title: 'Story', active: true, location: [[{ parameter: 'entityType', operator: 'eq', value: 'story' }]],
       fields: [
-        { key: 'body', name: 'body', label: 'Body', type: 'textarea', settings: {} },
+        { key: 'body', name: 'body', label: 'Body', type: 'textarea', settings: { newline: 'preserve' } },
         { key: 'parts', name: 'parts', label: 'Parts', type: 'repeater', required: true, settings: { fields: [{ key: 'text', name: 'text', label: 'Text', type: 'text', settings: {} }] } },
       ],
     }])
@@ -184,6 +184,18 @@ describe.each(await bothDatabases())('values of a record on %s', (_name, { db, t
     const story = { body, parts: [{ rowId: 'a', values: { text: 'x' } }] }
     expect((await setValues(db, editor, ref, { story })).values).toEqual({ story })
     expect((await queryEntities(db, { entityType: 'story', facets: [{ field: 'body', op: 'eq', value: body }] })).entityIds).toEqual(['s1'])
+  })
+
+  it('reads a text that is longer than what can be saved', async () => {
+    const ref = { type: 'story', id: 's2' }, body = 'é'.repeat(600_000), parts = [{ rowId: 'a', values: { text: 'x' } }]
+    await expect(setValues(db, editor, ref, { story: { body, parts } })).rejects.toMatchObject({ field: 'story.body' })
+    await setValues(db, editor, ref, { story: { body: 'Short', parts } })
+    await db.execute(sql`UPDATE field_value_nodes SET value_text = ${body} WHERE entity_id = 's2' AND field_key = 'body'`)
+    expect((await getValues(db, ref)).values).toEqual({ story: { body, parts } })
+    if (name === 'D1') return // it takes no change of a record that is this large
+    const next = [{ rowId: 'a', values: { text: 'y' } }]
+    expect((await setValues(db, editor, ref, { story: { body, parts: next } })).values).toEqual({ story: { body, parts: next } })
+    expect((await setValues(db, editor, ref, { story: { parts } })).values).toEqual({ story: { body, parts } })
   })
 
   it('changes a read-only field only for your own code', async () => {

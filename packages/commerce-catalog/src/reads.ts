@@ -1,3 +1,4 @@
+import { cursorAfter, readCursor } from './cursor.js'
 import { ProductValidationError } from './errors.js'
 import { and, asc, count, eq, gt, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
@@ -16,7 +17,8 @@ import type { CatalogFilter, Page, Product, Variant, VariantPrice } from './type
 export const SLUG_RE = /^[a-z0-9-]+$/
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-const DEFAULT_PAGE_SIZE = 20
+const DEFAULT_LIMIT = 20
+const MAX_LIMIT = 100
 /** Catalog's OWN cost-justified safe-`IN` bound — never mirror a sibling module's cap. */
 const MAX_ENTITY_IDS = 256
 
@@ -203,31 +205,32 @@ export async function getProductById<S extends CatalogSchema>(
   return row ? hydrateOne(db, row, opts.audience) : null
 }
 
+/** A page of products, the oldest first, so that new ones come at the end and every product comes once. */
 export async function listProducts(
   db: Querier<CatalogSchema>,
   filter: CatalogFilter,
 ): Promise<Page<Product>> {
-  const page = Math.max(filter.page ?? 1, 1)
-  const pageSize = DEFAULT_PAGE_SIZE
-  const offset = (page - 1) * pageSize
+  const { cursor, limit: wanted = DEFAULT_LIMIT } = filter
+  const limit = wanted >= 1 ? Math.min(Math.floor(wanted), MAX_LIMIT) : DEFAULT_LIMIT
+  const after = cursor === undefined || cursor === null ? null : readCursor(cursor) ?? invalidCursor()
 
   const { clauses, entityIdsCapped } = listFilterClauses(filter, db)
-  const where = clauses.length ? and(...clauses) : undefined
+  const next = after && or(gt(product.createdAt, after.createdAt), and(eq(product.createdAt, after.createdAt), gt(product.id, after.id)))
+  const rows = await db.select().from(product).where(and(...clauses, ...(next ? [next] : [])))
+    .orderBy(asc(product.createdAt), asc(product.id)).limit(limit + 1)
+  const page = rows.slice(0, limit), last = page.at(-1)
+  const [counted] = filter.total ? await db.select({ value: count() }).from(product).where(and(...clauses)) : []
 
-  const [totalRow] = await db.select({ value: count() }).from(product).where(where)
-  const total = Number(totalRow?.value ?? 0)
-
-  // Without an order Postgres may put a product on two pages and leave another one out.
-  const rows = await db.select().from(product).where(where).orderBy(asc(product.createdAt), asc(product.id)).limit(pageSize).offset(offset)
-
-  const items = await hydrateProducts(db, rows, filter.audience)
   return {
-    items,
-    total,
-    page,
-    pageSize,
+    items: await hydrateProducts(db, page, filter.audience),
+    nextCursor: rows.length > limit && last ? cursorAfter(last) : null,
+    ...(counted ? { total: counted.value } : {}),
     ...(entityIdsCapped ? { entityIdsCapped: true } : {}),
   }
+}
+
+function invalidCursor(): never {
+  throw new ProductValidationError('cursor')
 }
 
 /** Copied bounded multi-product read over the same native public predicates and hydration. */

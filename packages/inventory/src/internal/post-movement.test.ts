@@ -19,10 +19,6 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-function firstRows(res: unknown): Array<Record<string, unknown>> {
-  return (Array.isArray(res) ? res : (res as { rows?: Array<Record<string, unknown>> }).rows) ?? []
-}
-
 async function freshDb() {
   const db = createPgliteClient({ schema: inventorySchema })
   await pushSchema(db)
@@ -80,14 +76,13 @@ describe('postMovement', () => {
     expect(Number(result.movement.cogsAmount)).toBe(20)
     expect(Number(result.movement.unitCost)).toBe(5)
 
-    const positionRes = await db.execute(sql`
+    const [position] = await db.execute(sql`
       SELECT qty_on_hand, avg_unit_cost
       FROM stock_position
       WHERE tenant_id = ${TENANT_ID}::uuid
         AND item_id = ${WEIGHTED_ITEM_ID}::uuid
         AND location_id = ${LOCATION_ID}::uuid
     `)
-    const position = firstRows(positionRes)[0]
     expect(Number(position?.qty_on_hand ?? 0)).toBe(6)
     expect(Number(position?.avg_unit_cost ?? 0)).toBe(5)
   })
@@ -134,7 +129,7 @@ describe('postMovement', () => {
     expect(result.pendingCost).toBe(false)
     expect(Number(result.movement.cogsAmount)).toBe(21)
 
-    const layerRes = await db.execute(sql`
+    const layers = await db.execute(sql`
       SELECT unit_cost, qty_remaining
       FROM stock_cost_layer
       WHERE tenant_id = ${TENANT_ID}::uuid
@@ -142,7 +137,6 @@ describe('postMovement', () => {
         AND location_id = ${LOCATION_ID}::uuid
       ORDER BY created_at ASC
     `)
-    const layers = firstRows(layerRes)
     expect(layers.map((layer) => Number(layer.qty_remaining ?? 0))).toEqual([0, 1])
     expect(layers.map((layer) => Number(layer.unit_cost ?? 0))).toEqual([3, 5])
   })
@@ -221,14 +215,14 @@ describe('postMovement', () => {
     )
 
     expect(replay.movement.id).toBe(first.movement.id)
-    const countRes = await db.execute(sql`
+    const [counted] = await db.execute(sql`
       SELECT COUNT(*)::int AS count
       FROM stock_movement
       WHERE tenant_id = ${TENANT_ID}::uuid
         AND item_id = ${WEIGHTED_ITEM_ID}::uuid
         AND location_id = ${LOCATION_ID}::uuid
     `)
-    expect(Number(firstRows(countRes)[0]?.count ?? 0)).toBe(1)
+    expect(Number(counted?.count ?? 0)).toBe(1)
   })
 })
 
@@ -310,13 +304,13 @@ describe('postMovement concurrency (real Postgres)', () => {
     expect(rejected).toHaveLength(1)
     expect(isOversoldError((rejected[0] as PromiseRejectedResult).reason)).toBe(true)
 
-    const countRes = await db.execute(sql`
+    const [counted] = await db.execute(sql`
       SELECT COUNT(*)::int AS count
       FROM stock_movement
       WHERE tenant_id = ${TENANT_ID}::uuid
         AND item_id = ${CONCURRENCY_ITEM_ID}::uuid
         AND location_id = ${LOCATION_ID}::uuid
     `)
-    expect(Number(firstRows(countRes)[0]?.count ?? 0)).toBe(2)
+    expect(Number(counted?.count ?? 0)).toBe(2)
   })
 })

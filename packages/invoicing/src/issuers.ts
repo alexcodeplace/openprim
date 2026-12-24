@@ -8,4 +8,4 @@ export type { InvoiceIssuerErrorCode } from './issuers/errors.js'
 export { invoiceIssuerConnection, invoiceIssuersSchema } from './issuers/schema.js'
 export type { InvoiceIssuersSchema } from './issuers/schema.js'
 export type { InvoiceIssuerScope, InvoiceIssuerKeyring, InvoiceIssuerVerification, InvoiceIssuerVerifier,
-  ConnectInvoiceIssuerInput, InvoiceIssuer, InvoiceIssuerCursor, InvoiceIssuerPage, InvoiceIssuerListInput } from './issuers/types.js'
+  ConnectInvoiceIssuerInput, InvoiceIssuer, InvoiceIssuerPage, InvoiceIssuerListInput } from './issuers/types.js'
