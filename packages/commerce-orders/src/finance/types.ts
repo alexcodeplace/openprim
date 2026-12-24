@@ -86,7 +86,8 @@ export type OrderRefundEvidence =
   | { kind: 'refunded'; provider: string; providerRef: string; amountMinor: bigint; currency: string }
   | { kind: 'account' }
   | { kind: 'pending' | 'unknown' }
-  | { kind: 'definite_failure'; provider: string; code: string }
+  /** `providerRef` is the provider's ID of the refund. A refund that had succeeded fails only with the ID that it succeeded with. */
+  | { kind: 'definite_failure'; provider: string; code: string; providerRef?: string | undefined }
 export interface OrderRefundCursor { createdAt: Date; id: string }
 export interface ListUnresolvedOrderRefundsInput { limit: number; cursor?: OrderRefundCursor }
 export interface UnresolvedOrderRefundsPage {

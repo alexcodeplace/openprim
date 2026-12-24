@@ -25,6 +25,7 @@ import {
   type PaypalCreds,
   PaypalPayloadError,
   type PaypalRefund,
+  type PaypalRefundRequest,
 } from './types.js'
 import { parsePaypalWebhook, readRefundedMoney, saleRefundKey } from './webhook.js'
 
@@ -162,7 +163,11 @@ export class PaypalProvider implements PaymentProvider, PayoutProvider {
     return readCapturedOrder(this.client, req, this.creds.merchantId)
   }
 
-  async refund(req: RefundRequest): Promise<RefundResult> {
+  /**
+   * Refunds a payment. `providerChargeId` is PayPal's ID for it, the capture. PayPal keeps the charge key with the payment, and a refund
+   * for another charge is an `InvalidRequestError`. For a payment that wasn't made with this package, pass `madeElsewhere: true`.
+   */
+  async refund(req: PaypalRefundRequest): Promise<RefundResult> {
     const refund = await this.client.refundCapture(req).catch((error: unknown) => this.refusedRefund(req, error))
     const refused = refund.status === 'DENIED' || refund.status === 'FAILED' || refund.status === 'CANCELLED'
     // An unknown status may still move money.
@@ -284,6 +289,7 @@ export type {
   PaypalMoney,
   PaypalOrder,
   PaypalRefund,
+  PaypalRefundRequest,
   PaypalWebhookEvent,
   PaypalWebhookHeaders,
 } from './types.js'

@@ -52,6 +52,13 @@ export function isChargeConflictError(error: unknown): error is ChargeConflictEr
   return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'CHARGE_CONFLICT'
 }
 
+/** `claimIntent` returns the row of a settled charge, so that it can be compared with the request. TypeScript says so, and this says it to the rest. */
+export function assertClaimHasRow(claim: unknown): void {
+  if (claim === 'settled') {
+    throw new TypeError("claimIntent has to return what was paid: { status: 'settled', amount, currency, providerRef } from the row, and not only 'settled'")
+  }
+}
+
 export class WebhookVerificationError extends Error {
   override readonly name = 'WebhookVerificationError'
   readonly code = 'WEBHOOK_VERIFICATION_FAILED' as const

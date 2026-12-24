@@ -9,7 +9,7 @@ export async function consumeReservationBody<S extends InventorySchema>(
 ): Promise<boolean> {
   assertUuid(reservationId, 'reservationId')
 
-  const consumed = await tx.execute(sql`
+  const [consumed] = await tx.execute(sql`
     WITH mark AS (
       UPDATE stock_reservation
       SET consumed_at = now()
@@ -27,5 +27,5 @@ export async function consumeReservationBody<S extends InventorySchema>(
     SELECT id FROM mark
   `)
 
-  return consumed.length > 0
+  return consumed !== undefined
 }

@@ -159,7 +159,7 @@ export async function reserveOnce<S extends Schema = Record<string, never>>(
       }
 
       const id = crypto.randomUUID()
-      const inserted = await tx.execute(sql`
+      const [inserted] = await tx.execute(sql`
         INSERT INTO metering_reservation (
           id, tenant_id, idempotency_key, fingerprint, account, meter, period_id,
           period_starts_at, period_ends_at, reserved_units, status,
@@ -176,7 +176,7 @@ export async function reserveOnce<S extends Schema = Record<string, never>>(
         RETURNING id
       `)
 
-      if (inserted.length === 0) {
+      if (!inserted) {
         const winner = await findByIdempotencyKey(tx, input.subject.tenantId, input.idempotencyKey)
         if (!winner) throw new MeteringStorageError('reserve.idempotency', new Error('winner row missing'))
         if (winner.fingerprint !== requestFingerprint) {
