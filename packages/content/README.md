@@ -9,12 +9,12 @@ npm install @openprim/content @openprim/db drizzle-orm @electric-sql/pglite
 ```
 
 ```ts
-import { createEntry, defineContentType, getEntry, listEntries, publish, pushSchema, registerContentTypes, type Sanitize } from '@openprim/content'
+import { contentSchema, createEntry, defineContentType, getEntry, listEntries, publish, pushSchema, registerContentTypes, type Sanitize } from '@openprim/content'
 import { pglite } from '@openprim/db/pglite'
 
 declare const sanitize: Sanitize // your HTML sanitizer: (html: string) => string
 
-const db = pglite()
+const db = pglite(contentSchema)
 await pushSchema(db)
 await registerContentTypes(db, [defineContentType({ key: 'post', name: 'Post', public: true })])
 

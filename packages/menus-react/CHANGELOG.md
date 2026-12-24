@@ -1,5 +1,13 @@
 # @openprim/menus-react
 
+## 0.2.2
+
+### Patch Changes
+
+- Updated dependencies [a6134be]
+  - @openprim/util@0.7.0
+  - @openprim/menus@0.3.1
+
 ## 0.2.1
 
 ### Patch Changes

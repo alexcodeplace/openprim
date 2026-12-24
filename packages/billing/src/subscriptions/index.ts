@@ -6,5 +6,5 @@ export {
 } from './provider.js'
 export { billingSubscriptionOwners, billingSubscriptions, subscriptionSchema, type SubscriptionSchema } from './schema.js'
 export {
-  dbSubscriptions, type Subscription, type SubscriptionDatabase, type SubscriptionOptions, type SubscriptionProblem, type Subscriptions,
+  type CancelRequest, dbSubscriptions, type Subscription, type SubscriptionBefore, type SubscriptionDatabase, type SubscriptionOptions, type SubscriptionProblem, type Subscriptions,
 } from './store.js'

@@ -45,9 +45,13 @@ export type SubscriptionReading = {
   paidUntil?: Date | undefined
   /** It was canceled, and ends then. */
   endsAt?: Date | undefined
+  /** No other payment comes before `endsAt`. Without it, that can be a day that somebody chose, months away. */
+  canceled?: boolean | undefined
   customerRef?: string | undefined
   /** The last payments, and the one that was asked for. */
   payments: readonly SubscriptionPayment[]
+  /** Something else paid a part of the last period, such as a credit. No refund of `payments` is a refund of everything then. */
+  paidOtherwise?: boolean | undefined
   /** Where the buyer pays an open invoice, or confirms it for the bank. */
   payUrl?: string | undefined
 }

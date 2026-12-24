@@ -36,6 +36,8 @@ export interface World {
 }
 
 let events = 0
+/** For the IDs of all worlds, because no provider gives the same one twice. */
+let count = 0
 const eventId = () => `evt_${++events}`
 
 export type StripeSub = {
@@ -44,8 +46,12 @@ export type StripeSub = {
   default_payment_method: string | null
 }
 export type StripeInvoice = {
-  id: string; sub: string; status: string; billing_reason: string; amount_remaining: number; hosted_invoice_url: string; intent: string
-  lines: { data: Array<{ amount: number; period: { start: number; end: number } }> }
+  id: string; sub: string; status: string; billing_reason: string; amount_remaining: number; hosted_invoice_url: string; intent: string; total: number
+  lines: { data: Array<{ amount: number; period: { start: number; end: number }; parent?: { subscription_item_details: { subscription_item: string } } }> }
+  /** When the money arrived, if that wasn't at once. */
+  paid_at?: number
+  /** A credit of the customer paid it, and no payment. */
+  by_credit?: boolean
 }
 
 export function stripeWorld(startedAt = new Date()): World & {
@@ -68,20 +74,23 @@ export function stripeWorld(startedAt = new Date()): World & {
   const starts: Array<Record<string, unknown>> = []
   const calls: Array<[string, unknown]> = []
   const processing = new Set<string>()
-  let [count, bank] = [0, false]
+  let bank = false
   const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
   const missing = () => { throw Object.assign(new Error('No such object'), { type: 'StripeInvalidRequestError', code: 'resource_missing' }) }
   const find = (ref: string): StripeSub => subs.get(ref) ?? missing()
 
   const invoiceOf = (invoice: StripeInvoice) => copy({
-    ...invoice, object: 'invoice', parent: { type: 'subscription_details', subscription_details: { subscription: invoice.sub } },
-    payments: { data: [{ status: invoice.status === 'paid' ? 'paid' : 'open', payment: { type: 'payment_intent', payment_intent: invoice.intent } }] },
+    ...invoice, object: 'invoice', parent: { type: 'subscription_details', subscription_details: { subscription: invoice.sub, metadata: find(invoice.sub).metadata } },
+    payments: { data: invoice.by_credit ? [] : [{
+      status: invoice.status === 'paid' ? 'paid' : 'open', payment: { type: 'payment_intent', payment_intent: invoice.intent },
+      amount_paid: invoice.status === 'paid' ? invoice.total : null, status_transitions: { paid_at: invoice.paid_at ?? null },
+    }] },
   })
   const addInvoice = (sub: StripeSub, status: string, billing_reason: string) => {
     const { current_period_start, current_period_end } = sub.items.data[0]!
     const id = ++count
     const invoice = {
-      id: `in_${id}`, sub: sub.id, status, billing_reason, amount_remaining: status === 'paid' ? 0 : Number(PRICE), hosted_invoice_url: `https://invoice.stripe.com/in_${id}`, intent: `pi_${id}`,
+      id: `in_${id}`, sub: sub.id, status, billing_reason, amount_remaining: status === 'paid' ? 0 : Number(PRICE), hosted_invoice_url: `https://invoice.stripe.com/in_${id}`, intent: `pi_${id}`, total: Number(PRICE),
       lines: { data: [{ amount: Number(PRICE), period: { start: current_period_start, end: current_period_end } }] },
     }
     invoices.unshift(invoice)
@@ -139,7 +148,10 @@ export function stripeWorld(startedAt = new Date()): World & {
         return copy(sub)
       },
     },
-    invoices: { list: async ({ subscription }: { subscription: string }) => ({ data: invoices.filter(({ sub }) => sub === subscription).map(invoiceOf) }) },
+    invoices: { async list({ subscription, status, limit = 10 }: { subscription: string; status?: string; limit?: number }) {
+      const found = invoices.filter((invoice) => invoice.sub === subscription && (!status || invoice.status === status))
+      return { data: found.slice(0, limit).map(invoiceOf), has_more: found.length > limit }
+    } },
     paymentIntents: { async retrieve(id: string) {
       const intent = intents.get(id) ?? missing()
       const taken = invoices.some((invoice) => invoice.intent === id && invoice.status === 'paid')
@@ -213,7 +225,6 @@ export function paypalWorld(startedAt = new Date()): World & { subs: Map<string,
   const subs = new Map<string, PaypalSub>()
   const payments = new Map<string, PaypalSubscriptionTransaction & { sub: string }>()
   const starts: Array<Record<string, unknown>> = []
-  let count = 0
   const find = (ref: string): PaypalSub => {
     const sub = subs.get(ref)
     if (!sub) throw new Error('PAYPAL_SUBSCRIPTION_REQUEST_FAILED')

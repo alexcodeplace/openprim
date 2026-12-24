@@ -130,7 +130,7 @@ it('counts parts of a refund that come at the same moment', async () => {
   expect(await booked()).toEqual([...Array.from({ length: 5 }, () => -PRICE / 5n), PRICE])
 })
 
-it('gives an owner the longer time when two payments come at once', async () => {
+it('gives an owner what goes on when two payments come at once', async () => {
   const paypal = paypalWorld()
   const stripe = stripeWorld(daysFromNow(-10))
   const first = shop(paypal)
@@ -142,7 +142,7 @@ it('gives an owner the longer time when two payments come at once', async () => 
   const two = stripe.agree((await second.subscriptions.start({ owner: 'team-1', plan: 'team', ...pages })).url)
   const paidTwo = stripe.paid(stripe.pay(two))
   await Promise.all([...Array.from({ length: 5 }, () => first.subscriptions.handle(paidOne)), ...Array.from({ length: 5 }, () => second.subscriptions.handle(paidTwo))])
-  expect(await appPlan()).toEqual(['pro'])
+  expect(await appPlan()).toEqual(['team'])
   expect(await booked()).toEqual([PRICE, PRICE])
 })
 
@@ -174,6 +174,18 @@ it('shares the work between two timers', async () => {
   const taken = await times(3, () => subscriptions.check())
   expect(taken.reduce((sum, count) => sum + count, 0)).toBe(10)
   expect(reads).toBe(10)
+})
+
+it.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('cancels once at %s when ten clicks come at once', async (_name, worldFrom) => {
+  const world = worldFrom()
+  const { subscriptions } = shop(world)
+  const ref = world.agree((await subscriptions.start({ owner: 'team-1', plan: 'pro', ...pages })).url)
+  await subscriptions.handle(world.paid(world.pay(ref)))
+  const alsoSave = () => [sql`INSERT INTO app_plans (owner, plan) VALUES (gen_random_uuid()::text, 'canceled')`]
+  const results = await times(10, () => subscriptions.cancel({ owner: 'team-1', alsoSave }))
+  expect(results.filter(({ canceled }) => canceled)).toHaveLength(1)
+  expect((await appPlan()).filter((plan) => plan === 'canceled')).toHaveLength(1)
+  expect((await subscriptions.cancel({ owner: 'team-1', alsoSave })).canceled).toBe(false)
 })
 
 it('answers a start and a cancel at the same moment', async () => {

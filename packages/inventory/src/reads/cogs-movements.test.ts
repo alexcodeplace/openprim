@@ -269,7 +269,7 @@ describe.each(['fifo', 'weighted_average'] as const)('cost of goods and value of
     expect(await books()).toEqual({ cogs: 14, stock: 7 })
   })
 
-  it('a sale that version 0.1.7 corrected is not corrected again', async () => {
+  it('a sale that version 0.1.8 corrected is not corrected again', async () => {
     const { db, receive, sell, reverse, books } = await shop(method)
     await sell(LOCATION_A, 2, 8)
     await sell(LOCATION_A, 3, 9, 'corrected')
@@ -365,7 +365,7 @@ describe.each(['fifo', 'weighted_average'] as const)('cost of goods and value of
     expect(await books()).toEqual({ cogs: 0, stock: 0 })
   })
 
-  it('what version 0.1.7 corrected for a reversed receipt stays out of the cost of goods', async () => {
+  it('what version 0.1.8 corrected for a reversed receipt stays out of the cost of goods', async () => {
     const { db, receive, sell, books } = await shop(method)
     await receive(LOCATION_A, 4, 50, 8, 'mistake')
     await sell(LOCATION_A, 3, 9)
@@ -466,7 +466,7 @@ describe('fifo', () => {
     expect(await books()).toEqual({ cogs: 12, stock: 48 })
   })
 
-  it('has the right stock again where version 0.1.7 sold goods before they came', async () => {
+  it('has the right stock again where version 0.1.8 sold goods before they came', async () => {
     const { db, receive, sell, stockAt, cogsUntil } = await shop('fifo')
     await receive(LOCATION_A, 3, 5, 8)
     // Five are sold and ten come for 9 each. That version corrected all five, and kept ten in the layers although eight are left.

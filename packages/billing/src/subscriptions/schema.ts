@@ -29,8 +29,8 @@ export const billingSubscriptions = pgTable('billing_subscriptions', {
   endsAt: moment('ends_at'),
   /** All use ended here, after a refund or because you said so. No payment brings it back. */
   cutAt: moment('cut_at'),
-  /** The provider still has to end it: `cut`, or `second` for one too many. */
-  endWanted: text('end_wanted').$type<'cut' | 'second'>(),
+  /** The provider still has to end it: `cut` and `second`, for one too many, at once, and `later` when the paid time is over. */
+  endWanted: text('end_wanted').$type<'cut' | 'second' | 'later'>(),
   /** The last payment. */
   paidRef: text('paid_ref'),
   /** Refunds that only a webhook told us about: the payment and the amount of each. */

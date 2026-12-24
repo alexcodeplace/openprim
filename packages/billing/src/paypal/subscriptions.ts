@@ -165,7 +165,9 @@ function newsOf(event: ProviderEvent): SubscriptionNews | undefined {
   if (event.kind !== 'other') return undefined
   const { event_type: type, resource } = (event.raw ?? {}) as { event_type?: unknown; resource?: Record<string, unknown> }
   if (typeof type !== 'string' || !resource) return undefined
-  if (type.startsWith('BILLING.SUBSCRIPTION.') && typeof resource.id === 'string') return { providerRef: resource.id }
+  if (type.startsWith('BILLING.SUBSCRIPTION.') && typeof resource.id === 'string') {
+    return { providerRef: resource.id, key: typeof resource.custom_id === 'string' ? resource.custom_id : undefined }
+  }
   const paid = resource.billing_agreement_id
   return type.startsWith('PAYMENT.SALE.') && typeof paid === 'string' ? { providerRef: paid } : undefined
 }

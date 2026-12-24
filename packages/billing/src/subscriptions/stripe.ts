@@ -33,7 +33,15 @@ const INVOICE_EVENTS = new Set(['invoice.paid', 'invoice.payment_succeeded', 'in
 const idOf = (value: string | { id: string } | null | undefined): string | undefined => (typeof value === 'string' ? value : value?.id)
 const at = (seconds: number) => new Date(seconds * 1000)
 const keyOf = (metadata: Stripe.Metadata | null | undefined) => (metadata?.openprim === MARK ? metadata.subscription : undefined)
-const subscriptionOf = (invoice: Stripe.Invoice) => idOf(invoice.parent?.subscription_details?.subscription)
+/** A webhook has the fields of its own API version. Older ones have the subscription at the top. */
+type AnyInvoice = Stripe.Invoice & { subscription?: string | { id: string } | null; subscription_details?: { metadata?: Stripe.Metadata | null } | null }
+/** The invoice has a copy of the subscription's metadata, so an invoice of another app needs no question to Stripe. */
+function newsOfInvoice(invoice: AnyInvoice): SubscriptionNews | undefined {
+  const details = invoice.parent?.subscription_details
+  const providerRef = idOf(details?.subscription) ?? idOf(invoice.subscription)
+  const metadata = details?.metadata ?? invoice.subscription_details?.metadata
+  return providerRef ? { providerRef, key: metadata ? keyOf(metadata) ?? null : undefined } : undefined
+}
 
 /** Subscriptions at Stripe. The buyer agrees on Stripe's own page, which also asks for the card, the bank's confirmation and the tax. */
 export function stripeSubscriptions(secretKey: string, options: StripeSubscriptionOptions): SubscriptionProvider {
@@ -57,7 +65,7 @@ export function stripeSubscriptions(secretKey: string, options: StripeSubscripti
   }
 
   /** Undefined for one that moved no money. */
-  async function readPayment(paymentRef: string, current: boolean): Promise<SubscriptionPayment | undefined> {
+  async function readPayment(paymentRef: string, current: boolean, paidAt: number | null | undefined): Promise<SubscriptionPayment | undefined> {
     const intent = await client.paymentIntents.retrieve(paymentRef, { expand: ['latest_charge.refunds'] })
     const charge = typeof intent.latest_charge === 'string' ? null : intent.latest_charge
     if (!intent.amount_received) return undefined
@@ -71,7 +79,7 @@ export function stripeSubscriptions(secretKey: string, options: StripeSubscripti
     })
     const amount = fromStripeAmount(intent.amount_received, intent.currency)
     const back = refunds.reduce((sum, refund) => (refund.failed ? sum : sum + refund.amount), 0n)
-    return { paymentRef, amount, currency, paidAt: at(charge?.created ?? intent.created), current, refunded: back >= amount, refunds }
+    return { paymentRef, amount, currency, paidAt: at(paidAt ?? charge?.created ?? intent.created), current, refunded: back >= amount, refunds }
   }
 
   /** Where Stripe says "active" on purpose before the money is there: an invoice with some days to pay it, a pause for free, a bank debit. */
@@ -83,21 +91,22 @@ export function stripeSubscriptions(secretKey: string, options: StripeSubscripti
 
   async function read(providerRef: string, news?: SubscriptionNews): Promise<SubscriptionReading> {
     const subscription = await client.subscriptions.retrieve(providerRef)
-    const { data: invoices } = await client.invoices.list({ subscription: providerRef, limit: 12, expand: ['data.payments'] })
+    const list = (only: Stripe.InvoiceListParams = {}) => client.invoices.list({ subscription: providerRef, limit: 12, expand: ['data.payments'], ...only })
+    const { data: invoices, has_more: more } = await list()
     const item = itemOf(subscription)
-    const paid = invoices.filter((invoice) => invoice.status === 'paid').map((invoice) => ({
-      reason: invoice.billing_reason,
-      // What was given back for the rest of an old plan has a negative amount, and can end later than the new one.
-      end: Math.max(0, ...invoice.lines.data.filter(({ amount }) => amount >= 0).map(({ period }) => period.end)),
-      payments: (invoice.payments?.data ?? []).flatMap(({ status, payment }) => (status === 'paid' ? idOf(payment.payment_intent) ?? [] : [])),
-    }))
+    let paid = paidInvoices(invoices, item)
+    // Nothing on the first page was paid, as after a year of unpaid months.
+    if (more && !paid.some(paysPeriod)) paid = paidInvoices((await list({ status: 'paid' })).data, item)
     // The newest one, because an earlier one can have paid for a longer time, such as a year before a change to a month.
-    const lastEnd = paid.find(({ reason, end }) => reason?.startsWith('subscription') && end > 0)?.end ?? 0
+    const lastEnd = paid.find(paysPeriod)?.end ?? 0
 
     // The whole period that was paid last, and some payments before it, whose refunds belong in the books, too.
-    const current = new Set(paid.filter(({ end }) => end === lastEnd).flatMap(({ payments }) => payments))
-    const wanted = new Set([...current, ...paid.flatMap(({ payments }) => payments).slice(0, 3), ...(news?.paymentRef ? [news.paymentRef] : [])])
-    const payments = (await Promise.all([...wanted].map((ref) => readPayment(ref, current.has(ref))))).flatMap((payment) => payment ?? [])
+    const lastPeriod = paid.filter(({ end }) => end === lastEnd)
+    const current = new Set(lastPeriod.flatMap(({ payments }) => payments.map(({ ref }) => ref)))
+    const all = paid.flatMap(({ payments }) => payments)
+    const paidAt = new Map(all.map(({ ref, paidAt }) => [ref, paidAt]))
+    const wanted = new Set([...current, ...all.map(({ ref }) => ref).slice(0, 3), ...(news?.paymentRef ? [news.paymentRef] : [])])
+    const payments = (await Promise.all([...wanted].map((ref) => readPayment(ref, current.has(ref), paidAt.get(ref))))).flatMap((payment) => payment ?? [])
 
     let status = STATUS[subscription.status]
     if (!status) throw new Error(`Stripe subscription ${providerRef} has the unknown status ${subscription.status}`)
@@ -105,7 +114,10 @@ export function stripeSubscriptions(secretKey: string, options: StripeSubscripti
     // A bank debit takes days, and Stripe says "active" from the first one on.
     if (status === 'active' && open?.billing_reason === 'subscription_create') status = 'agreed'
 
-    const counts = status === 'active' && lastEnd < item.current_period_end && await countsAsPaid(subscription, open)
+    // A month that you gave away: Stripe says "active", also after the pause has ended.
+    const forgiven = invoices.some((invoice) =>
+      invoice.billing_reason === 'subscription_cycle' && (invoice.status === 'void' || invoice.status === 'uncollectible') && endOf(invoice, item) === item.current_period_end)
+    const counts = status === 'active' && lastEnd < item.current_period_end && (forgiven || await countsAsPaid(subscription, open))
     const end = counts ? item.current_period_end : periodPaid(subscription, item, status, lastEnd)
     const endsAt = subscription.cancel_at ?? (subscription.cancel_at_period_end ? item.current_period_end : null)
     return {
@@ -115,8 +127,10 @@ export function stripeSubscriptions(secretKey: string, options: StripeSubscripti
       seats: item.quantity ?? 1,
       paidUntil: end === undefined ? undefined : at(end),
       endsAt: endsAt === null ? undefined : at(endsAt),
+      canceled: endsAt !== null && endsAt <= item.current_period_end,
       customerRef: idOf(subscription.customer),
       payments,
+      paidOtherwise: lastPeriod.some(({ total, payments }) => total > payments.reduce((sum, { amount }) => sum + amount, 0)),
       payUrl: open?.hosted_invoice_url ?? undefined,
     }
   }
@@ -128,7 +142,11 @@ export function stripeSubscriptions(secretKey: string, options: StripeSubscripti
     planOf,
 
     async start({ key, owner, priceRef, seats, trialDays, firstPaymentAt, customerRef, email, returnUrl, cancelUrl }) {
-      const { subscription_data: data, metadata, ...checkout } = options.checkout ?? {}
+      const { subscription_data: data, metadata, customer_update, ...checkout } = options.checkout ?? {}
+      // Only for a customer that Stripe has already. Without it, Stripe refuses the page when it has to ask for the address or the name.
+      const update: Stripe.Checkout.SessionCreateParams.CustomerUpdate = {
+        ...(checkout.automatic_tax?.enabled ? { address: 'auto' as const } : {}), ...(checkout.tax_id_collection?.enabled ? { name: 'auto' as const } : {}), ...customer_update,
+      }
       const mark = { openprim: MARK, subscription: key }
       const rest = firstPaymentAt && firstPaymentAt.getTime() - Date.now() > SHORTEST_TRIAL ? { trial_end: Math.floor(firstPaymentAt.getTime() / 1000) } : undefined
       const create = (customer: Stripe.Checkout.SessionCreateParams, idempotencyKey: string) => client.checkout.sessions.create({
@@ -143,7 +161,8 @@ export function stripeSubscriptions(secretKey: string, options: StripeSubscripti
       }, { idempotencyKey })
 
       const byEmail = email ? { customer_email: email } : {}
-      const session = await create(customerRef ? { customer: customerRef } : byEmail, `subscription:${key}`).catch((error: unknown) => {
+      const again = Object.keys(update).length > 0 ? { customer: customerRef, customer_update: update } : { customer: customerRef }
+      const session = await create(customerRef ? again : byEmail, `subscription:${key}`).catch((error: unknown) => {
         const { code, param } = (error ?? {}) as { code?: unknown; param?: unknown }
         // Somebody deleted the customer in the dashboard.
         if (customerRef && code === 'resource_missing' && param === 'customer') return create(byEmail, `subscription:${key}:new`)
@@ -200,6 +219,9 @@ export function stripeSubscriptions(secretKey: string, options: StripeSubscripti
     },
 
     async endLater(providerRef) {
+      const { cancel_at_period_end, cancel_at } = await client.subscriptions.retrieve(providerRef)
+      // A date that somebody chose in the dashboard, and that can be months away.
+      if (cancel_at && !cancel_at_period_end) await client.subscriptions.update(providerRef, { cancel_at: '' })
       await client.subscriptions.update(providerRef, { cancel_at_period_end: true })
     },
 
@@ -232,10 +254,7 @@ export function stripeSubscriptions(secretKey: string, options: StripeSubscripti
         return { providerRef: subscription.id, key: keyOf(subscription.metadata) ?? null }
       }
       if (INVOICE_EVENTS.has(message.type)) {
-        // The message has the fields of the API version of your webhook. Older ones have the subscription at the top.
-        const invoice = message.data.object as Stripe.Invoice & { subscription?: string | { id: string } | null }
-        const providerRef = subscriptionOf(invoice) ?? idOf(invoice.subscription)
-        return providerRef ? { providerRef } : undefined
+        return newsOfInvoice(message.data.object as AnyInvoice)
       }
       if (message.type.startsWith('checkout.session.')) {
         const session = message.data.object as Stripe.Checkout.Session
@@ -248,14 +267,37 @@ export function stripeSubscriptions(secretKey: string, options: StripeSubscripti
         if (!paymentRef) return undefined
         const { data } = await client.invoicePayments.list({ payment: { type: 'payment_intent', payment_intent: paymentRef }, expand: ['data.invoice'] })
         for (const { invoice } of data) {
-          const providerRef = typeof invoice === 'string' || invoice.deleted ? undefined : subscriptionOf(invoice)
-          if (providerRef) return { providerRef, paymentRef, refundFailed: message.type === 'refund.failed' }
+          const news = typeof invoice === 'string' || invoice.deleted ? undefined : newsOfInvoice(invoice)
+          if (news) return { ...news, paymentRef, refundFailed: message.type === 'refund.failed' }
         }
       }
       return undefined
     },
   }
 }
+
+/** The end of what an invoice is for. Other things that somebody added to the subscription don't count. */
+function endOf({ lines }: Stripe.Invoice, item: Stripe.SubscriptionItem): number {
+  // What was given back for the rest of an old plan has a negative amount, and can end later than the new one.
+  return Math.max(0, ...lines.data
+    .filter(({ amount, parent }) => amount >= 0 && (parent?.subscription_item_details?.subscription_item ?? item.id) === item.id)
+    .map(({ period }) => period.end))
+}
+
+function paidInvoices(invoices: readonly Stripe.Invoice[], item: Stripe.SubscriptionItem) {
+  return invoices.filter(({ status }) => status === 'paid').map((invoice) => ({
+    reason: invoice.billing_reason,
+    end: endOf(invoice, item),
+    total: invoice.total,
+    payments: (invoice.payments?.data ?? []).flatMap(({ status, payment, amount_paid, status_transitions }) => {
+      const ref = status === 'paid' ? idOf(payment.payment_intent) : undefined
+      // A bank debit arrives days after it was started.
+      return ref ? [{ ref, amount: amount_paid ?? 0, paidAt: status_transitions?.paid_at }] : []
+    }),
+  }))
+}
+
+const paysPeriod = ({ reason, end }: { reason: string | null; end: number }) => Boolean(reason?.startsWith('subscription')) && end > 0
 
 /**
  * Stripe moves the period on when it writes the next invoice, and not when that one is paid. An hour or more is in between, also when the
@@ -264,6 +306,8 @@ export function stripeSubscriptions(secretKey: string, options: StripeSubscripti
 function periodPaid(subscription: Stripe.Subscription, item: Stripe.SubscriptionItem, status: SubscriptionStatus, lastEnd: number): number | undefined {
   if (status === 'agreed') return undefined
   if (status === 'trial') return item.current_period_end
+  // Nothing was ever paid, as when the first bank debit came back. So there is no time that days of grace could follow.
+  if (!lastEnd && (status === 'late' || status === 'stopped')) return undefined
   const end = Math.min(lastEnd || (status === 'active' ? item.current_period_end : item.current_period_start), item.current_period_end)
   return status === 'ended' ? Math.min(end, subscription.ended_at ?? end) : end
 }

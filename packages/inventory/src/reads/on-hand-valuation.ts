@@ -126,7 +126,7 @@ export async function getValuation(
     value: agg.value,
   }))
 
-  // From the movements and not from the layers, which only know what is there today. Versions up to 0.1.7 could book a wrong cost for goods that
+  // From the movements and not from the layers, which only know what is there today. Versions up to 0.1.8 could book a wrong cost for goods that
   // were sold before they arrived. Once such a version had corrected a sale, the difference to what is really there today is taken off, unless it
   // comes from rounding.
   const asOf = sql`${input.asOf.toISOString()}::timestamptz`

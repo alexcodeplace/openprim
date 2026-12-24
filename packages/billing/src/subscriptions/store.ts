@@ -1,5 +1,5 @@
 import type { PostgresTransaction, Schema, TransactionalDatabase } from '@openprim/db'
-import { and, asc, eq, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, isNull, lt, ne, or, sql, type SQLWrapper } from 'drizzle-orm'
 import { InvalidRequestError, UnsupportedOperation } from '../errors.js'
 import { confirmRefund, confirmRefundFailed, confirmSettlement, idempotencyKey, type LedgerDeps, type ProviderEvent } from '../index.js'
 import { now } from '../store-db/clock.js'
@@ -35,6 +35,9 @@ export type Subscription = {
   paymentRef: string | null
 }
 
+/** What `onChange` said the last time. `plan` is null when the owner never had one. */
+export type SubscriptionBefore = { plan: string | null; active: boolean }
+
 /** Something that a person has to look at. */
 export type SubscriptionProblem = {
   /**
@@ -62,9 +65,9 @@ export type SubscriptionOptions<S extends Schema> = {
   ledger: LedgerDeps['ledger']
   /**
    * Runs in the transaction that saves the change, once for each real change. It gets what the owner has now, over all their
-   * subscriptions. When it throws, nothing of the change is saved, and the event comes again.
+   * subscriptions, and what they had before. When it throws, nothing of the change is saved, and the event comes again.
    */
-  onChange: (tx: PostgresTransaction<S>, subscription: Subscription) => void | Promise<void>
+  onChange: (tx: PostgresTransaction<S>, subscription: Subscription, before: SubscriptionBefore) => void | Promise<void>
   /** How long a late payment changes nothing. At least 1, because the provider needs some hours for each payment. The default is 3. */
   graceDays?: number
   /** It can run more than once for the same thing. The default is `console.error`. */
@@ -72,8 +75,20 @@ export type SubscriptionOptions<S extends Schema> = {
 }
 
 type Pages = { returnUrl: string; cancelUrl: string }
+type OnCheckError = (error: unknown, subscription: { owner: string; providerRef: string | null }) => void | Promise<void>
 
-export interface Subscriptions {
+export type CancelRequest<S extends Schema> = {
+  owner: string
+  /** At once, and not when the paid time is over. */
+  now?: boolean
+  /**
+   * Statements that are saved together with the cancellation, or neither, such as an entry in your log:
+   * `(subscription, db) => [auditStatement(db, …)]`. It gets what was there until now, and runs only when something is canceled.
+   */
+  alsoSave?: (subscription: Subscription, db: PostgresTransaction<S>) => readonly SQLWrapper[] | Promise<readonly SQLWrapper[]>
+}
+
+export interface Subscriptions<S extends Schema = Schema> {
   /**
    * Gives the page where the buyer agrees. Two clicks give the same page. It throws `ALREADY_SUBSCRIBED` when the owner has a
    * subscription, or has agreed to one that isn't paid yet. Only the first subscription of an owner has a trial. Whoever canceled and
@@ -91,9 +106,11 @@ export interface Subscriptions {
   change(request: { owner: string; plan?: string; seats?: number; price?: string } & Pages): Promise<{ kind: 'changed'; subscription: Subscription } | { kind: 'confirm'; url: string }>
   /**
    * Takes no more payments. The owner keeps the plan until the end of what they paid. With `now`, it ends at once. Money goes back only
-   * when you send it.
+   * when you send it. `canceled` is false when there was nothing to cancel, or it was canceled before. Of two clicks at once, one gets true.
+   *
+   * When the provider can't be reached, it throws, and `check` cancels it later: the cancellation is saved by then.
    */
-  cancel(request: { owner: string; now?: boolean }): Promise<Subscription | null>
+  cancel(request: CancelRequest<S>): Promise<{ canceled: boolean; subscription: Subscription | null }>
   /** Takes back a cancellation. At PayPal a cancellation is final, and this throws `UnsupportedOperation`: the buyer starts again. */
   resume(owner: string): Promise<Subscription>
   /** The page where the buyer changes the card. PayPal has none for you, and this throws `UnsupportedOperation`. */
@@ -108,15 +125,16 @@ export interface Subscriptions {
   handle(event: ProviderEvent): Promise<boolean>
   /**
    * For a timer, every hour or more often. It ends what was not paid, finds what a lost webhook missed, and repeats what failed.
-   * Returns how many subscriptions it looked at.
+   * Returns how many subscriptions it looked at: `limit` at most, and 100 if you don't say otherwise.
    */
-  check(options?: { limit?: number; onError?: (error: unknown, subscription: { owner: string; providerRef: string | null }) => void | Promise<void> }): Promise<number>
+  check(options?: { limit?: number; onError?: OnCheckError }): Promise<number>
   /** Takes over a subscription that your app started without this store. Calling it again changes nothing. */
   adopt(request: { owner: string; plan: string; providerRef: string }): Promise<Subscription | null>
 }
 
 type Row = typeof subscriptions.$inferSelect
-type Asked = { news?: SubscriptionNews | undefined; timer?: boolean }
+/** With `canceled`, the provider has just been told to end it later. */
+type Asked = { news?: SubscriptionNews | undefined; timer?: boolean; canceled?: boolean }
 type Saved = { endWanted: boolean; pages: string[] }
 type StartClaim =
   | { kind: 'found'; found: Row; age: number }
@@ -127,7 +145,7 @@ const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const earlier = (a: Date, b: Date) => (a < b ? a : b)
 
 /** Keeps the subscriptions of your owners, a team or a person each, and tells your app what they have. */
-export function dbSubscriptions<S extends Schema>(db: SubscriptionDatabase<S>, options: SubscriptionOptions<S>): Subscriptions {
+export function dbSubscriptions<S extends Schema>(db: SubscriptionDatabase<S>, options: SubscriptionOptions<S>): Subscriptions<S> {
   const { provider, ledger, onChange, graceDays = 3, onProblem = ({ message }) => { console.error(message) } } = options
   if (!(graceDays >= 1 && graceDays <= 60)) throw new InvalidRequestError('graceDays must be from 1 to 60', { field: 'graceDays' })
 
@@ -145,15 +163,20 @@ export function dbSubscriptions<S extends Schema>(db: SubscriptionDatabase<S>, o
   function activeUntil(row: Pick<Row, 'status' | 'paidUntil' | 'endsAt' | 'cutAt' | 'endWanted'>): Date | null {
     if (!row.paidUntil) return null
     if (row.cutAt) return earlier(row.paidUntil, row.cutAt)
-    const goesOn = row.status !== 'ended' && !row.endsAt && !row.endWanted
-    return goesOn ? new Date(row.paidUntil.getTime() + graceDays * DAY) : row.paidUntil
+    if (row.status === 'ended' || row.endWanted === 'second' || (row.endsAt && row.endsAt <= row.paidUntil)) return row.paidUntil
+    const late = new Date(row.paidUntil.getTime() + graceDays * DAY)
+    return row.endsAt ? earlier(late, row.endsAt) : late
   }
 
-  /** The one that lasts longest. Without an active one, the one that goes on, or else the newest. */
+  /**
+   * Of the active ones, the one that goes on: whoever cancels and buys another plan gets what they pay for now, and the rest of the old
+   * one after it. Then the one that lasts longest, or else the newest.
+   */
   function best(rows: readonly Row[], at: Date): Row | undefined {
     const until = (row: Row) => (row.activeUntil && row.activeUntil > at ? row.activeUntil.getTime() : 0)
     return rows.filter((row) => row.agreedAt).sort((a, b) =>
-      until(b) - until(a) || Number(a.closedAt !== null) - Number(b.closedAt !== null) || b.createdAt.getTime() - a.createdAt.getTime())[0]
+      Number(until(b) > 0) - Number(until(a) > 0) || Number(a.closedAt !== null) - Number(b.closedAt !== null)
+      || until(b) - until(a) || b.createdAt.getTime() - a.createdAt.getTime())[0]
   }
 
   function show(row: Row, at: Date): Subscription {
@@ -172,12 +195,13 @@ export function dbSubscriptions<S extends Schema>(db: SubscriptionDatabase<S>, o
     if (!row) return
     const subscription = show(row, at)
     const { plan, seats, status, active, paidUntil, activeUntil, endsAt, nextPlan, nextSeats } = subscription
-    const reported = JSON.stringify([plan, seats, status, active, paidUntil, activeUntil, endsAt, nextPlan, nextSeats])
-    const [before] = await tx.select().from(owners).where(eq(owners.owner, owner))
+    const reported = JSON.stringify({ plan, active, seats, status, paidUntil, activeUntil, endsAt, nextPlan, nextSeats })
+    const [told] = await tx.select().from(owners).where(eq(owners.owner, owner))
     // An owner who never had anything keeps what your app gave them.
-    if (before?.reported === reported || (!before?.reported && !active)) return
+    if (told?.reported === reported || (!told?.reported && !active)) return
     await tx.update(owners).set({ reported, activeUntil: active ? activeUntil : null }).where(eq(owners.owner, owner))
-    await onChange(tx, subscription)
+    const before = told?.reported ? JSON.parse(told.reported) as { plan: string; active: boolean } : { plan: null, active: false }
+    await onChange(tx, subscription, { plan: before.plan, active: before.active })
   }
 
   // ── What the provider says ─────────────────────────────────────────────────
@@ -188,6 +212,10 @@ export function dbSubscriptions<S extends Schema>(db: SubscriptionDatabase<S>, o
     sql`${subscriptions.createdAt} <= now() - ${olderThan}::interval`,
   ))
 
+  /** The page can't be used any more, so the timer doesn't have to look at it again. */
+  const forget = (id: string) => db.update(subscriptions).set({ status: 'ended', closedAt: sql`coalesce(${subscriptions.closedAt}, ${now})` })
+    .where(and(eq(subscriptions.id, id), isNull(subscriptions.agreedAt)))
+
   async function ask(row: Row, news: SubscriptionNews | undefined): Promise<SubscriptionReading | undefined> {
     let ref = row.providerRef
     if (!ref) {
@@ -195,12 +223,17 @@ export function dbSubscriptions<S extends Schema>(db: SubscriptionDatabase<S>, o
         await close(row.id, '10 minutes')
         return undefined
       }
-      const start = await provider.readStart(row.startRef)
-      if (start.kind === 'gone') await close(row.id)
+      // Another start has replaced a closed one. That can have been at the other provider, or its page couldn't be closed then.
+      const start = await (row.closedAt ? provider.closeStart(row.startRef) : provider.readStart(row.startRef))
+      if (start.kind === 'gone') await forget(row.id)
       if (start.kind !== 'agreed') return undefined
       ref = start.providerRef
     }
-    const reading = await provider.read(ref, news)
+    const reading = await provider.read(ref, news).catch(async (error: unknown) => {
+      // PayPal forgets a page that nobody used.
+      await close(row.id, '4 days')
+      throw error
+    })
     if (reading.status !== 'waiting') return reading
     await close(row.id, '4 days')
     return undefined
@@ -242,13 +275,14 @@ export function dbSubscriptions<S extends Schema>(db: SubscriptionDatabase<S>, o
     }
     if (!timer) return
     for (const payment of reading.payments) {
+      if (row.adoptedAt && payment.paidAt < row.adoptedAt) continue
       if (!payment.refunded || payment.refunds.length > 0 || Object.values(row.refunds).some(([ref]) => ref === payment.paymentRef)) continue
       await onProblem({ ...about, ...paid(payment), kind: 'refund_not_booked', message: `Payment ${payment.paymentRef} (${payment.amount} ${payment.currency} in the smallest unit) of ${row.owner} went back, and no message said so. Look for its refund, and book it` })
     }
   }
 
   /** Saves the answer, unless a question that was asked later has been answered already. Null means that the provider has to be asked again. */
-  function save(row: Row, reading: SubscriptionReading, news: SubscriptionNews | undefined): Promise<Saved | null> {
+  function save(row: Row, reading: SubscriptionReading, { news, canceled }: Asked): Promise<Saved | null> {
     return inTurn(row.owner, async (tx, at) => {
       const all = await tx.select().from(subscriptions).where(eq(subscriptions.owner, row.owner))
       const old = all.find(({ id }) => id === row.id)
@@ -262,9 +296,16 @@ export function dbSubscriptions<S extends Schema>(db: SubscriptionDatabase<S>, o
 
       const { status, priceRef, seats } = reading
       const agreed = old.agreedAt !== null || status !== 'ended' || reading.payments.length > 0
-      const cutAt = old.cutAt ?? (allWentBack(reading.payments, refunds) ? at : null)
-      let endWanted = status === 'ended' ? null : old.endWanted ?? (cutAt ? 'cut' as const : null)
-      let closedAt = status === 'ended' || endWanted ? old.closedAt ?? at : old.closedAt
+      const last = newest(reading.payments)
+      const paidLater = provider.changeIsPaid === 'next_payment'
+      // PayPal can still say how it was before the last payment, and that one was paid all the same.
+      const behind = paidLater && old.paidRef !== null && old.paidUntil !== null && reading.paidUntil !== undefined && reading.paidUntil < old.paidUntil
+        && !reading.payments.some(({ paymentRef }) => paymentRef === old.paidRef)
+      const cutAt = old.cutAt ?? (!behind && allWentBack(reading, refunds, old.adoptedAt) ? at : null)
+      const isLater = old.endWanted === 'later'
+      const isDone = status === 'ended' || (isLater && canceled && reading.endsAt !== undefined)
+      let endWanted = cutAt && status !== 'ended' && (isLater || !old.endWanted) ? 'cut' as const : isDone ? null : old.endWanted
+      let closedAt = status === 'ended' || (endWanted && endWanted !== 'later') ? old.closedAt ?? at : old.closedAt
       const pages: string[] = []
 
       // The first time that the buyer agreed here, or a page that was replaced and used all the same.
@@ -280,12 +321,11 @@ export function dbSubscriptions<S extends Schema>(db: SubscriptionDatabase<S>, o
         }
       }
 
-      const last = newest(reading.payments)
       const known = provider.planOf(priceRef)
       const plan = known ?? old.plan
       const changed = priceRef !== old.priceRef || seats !== old.seats
       // Nothing new was paid, so a new rhythm or a new price doesn't change what the last payment paid for.
-      const asPaid = provider.changeIsPaid === 'next_payment' && (!last || last.paymentRef === old.paidRef)
+      const asPaid = paidLater && (behind || !last || last.paymentRef === old.paidRef)
       const waits = asPaid && changed && old.paidRef !== null
       const next = {
         status, cutAt, endWanted, closedAt, refunds,
@@ -295,7 +335,7 @@ export function dbSubscriptions<S extends Schema>(db: SubscriptionDatabase<S>, o
         customerRef: reading.customerRef ?? old.customerRef,
         paidUntil: asPaid && old.paidUntil ? old.paidUntil : reading.paidUntil ?? old.paidUntil,
         endsAt: status === 'ended' ? null : reading.endsAt ?? null,
-        paidRef: last?.paymentRef ?? old.paidRef,
+        paidRef: (behind ? undefined : last?.paymentRef) ?? old.paidRef,
         unknownPrice: known === undefined ? priceRef : null,
         agreedAt: agreed ? old.agreedAt ?? at : null,
         answered: row.asked,
@@ -313,7 +353,7 @@ export function dbSubscriptions<S extends Schema>(db: SubscriptionDatabase<S>, o
       if (!row || !reading) return undefined
       await book(row, reading, asked.news)
       await reportProblems(row, reading, asked)
-      const saved = await save(row, reading, asked.news)
+      const saved = await save(row, reading, asked)
       if (saved) return { reading, saved }
     }
     throw new Error(`subscription ${id} is changing all the time`)
@@ -339,8 +379,10 @@ export function dbSubscriptions<S extends Schema>(db: SubscriptionDatabase<S>, o
         message: `${owner} agreed to a second subscription, ${providerRef}. It is ended now. If it was paid, send the money back`,
       })
     }
-    await provider.end(providerRef)
-    await read(id)
+    const isLater = row.endWanted === 'later' && (row.status === 'active' || row.status === 'trial')
+    if (isLater && provider.endLater) await provider.endLater(providerRef)
+    else await provider.end(providerRef)
+    await read(id, { canceled: true })
   }
 
   // ── What the owner has ─────────────────────────────────────────────────────
@@ -475,8 +517,11 @@ export function dbSubscriptions<S extends Schema>(db: SubscriptionDatabase<S>, o
       return { kind: 'changed', subscription: await nowOf(owner) }
     },
 
-    async cancel({ owner, now: atOnce = false }) {
+    async cancel({ owner, now: atOnce = false, alsoSave }) {
       check(owner)
+      const log = async (tx: PostgresTransaction<S>, subscription: Subscription) => {
+        for (const statement of await alsoSave?.(subscription, tx) ?? []) await tx.execute(statement)
+      }
       const waiting = await openRow(owner)
       if (waiting && !waiting.agreedAt) {
         const page = waiting.startRef && waiting.provider === provider.provider ? await provider.closeStart(waiting.startRef) : undefined
@@ -488,29 +533,39 @@ export function dbSubscriptions<S extends Schema>(db: SubscriptionDatabase<S>, o
         const cut = await inTurn(owner, async (tx, at) => {
           const rows = await tx.select().from(subscriptions).where(and(eq(subscriptions.owner, owner), isNotNull(subscriptions.agreedAt), isNull(subscriptions.cutAt)))
           const running = rows.filter((row) => row.status !== 'ended' || (row.activeUntil && row.activeUntil > at))
+          const until = best(running, at)
           for (const row of running) {
             const next = { status: row.status, paidUntil: row.paidUntil, endsAt: row.endsAt, cutAt: at, endWanted: row.status === 'ended' ? null : 'cut' as const }
             await tx.update(subscriptions).set({ ...next, closedAt: row.closedAt ?? at, activeUntil: activeUntil(next) }).where(eq(subscriptions.id, row.id))
           }
           await report(tx, owner, at)
-          return running.filter((row) => row.provider === provider.provider)
+          if (until) await log(tx, show(until, at))
+          return running
         })
-        for (const { id } of cut) await end(id)
-        return get(owner)
+        for (const row of cut) if (row.provider === provider.provider) await end(row.id)
+        return { canceled: cut.length > 0, subscription: await get(owner) }
       }
 
-      const row = await openRow(owner)
+      const open = await openRow(owner)
       // Canceled before, or never agreed.
-      if (!row?.providerRef) return get(owner)
-      if (row.provider !== provider.provider) {
-        throw new SubscriptionError('NO_SUBSCRIPTION', `the subscription of ${owner} is at ${row.provider}, and not at ${provider.provider}`, { owner })
+      if (!open?.providerRef) return { canceled: false, subscription: await get(owner) }
+      if (open.provider !== provider.provider) {
+        throw new SubscriptionError('NO_SUBSCRIPTION', `the subscription of ${owner} is at ${open.provider}, and not at ${provider.provider}`, { owner })
       }
-      const paid = row.status === 'active' || row.status === 'trial'
-      if (paid && provider.endLater) {
-        if (!row.endsAt) await provider.endLater(row.providerRef)
-      } else await provider.end(row.providerRef)
-      await sync(row.id)
-      return get(owner)
+      // Whoever has just paid a late invoice keeps what they paid for, also when its message isn't here yet.
+      const reading = await sync(open.id)
+      // Saved before the provider hears of it, so that one of two clicks cancels, and the entry in the log is there when the server stops.
+      const canceled = await inTurn(owner, async (tx, at) => {
+        const [row] = await tx.select().from(subscriptions).where(eq(subscriptions.id, open.id))
+        if (!row?.agreedAt || row.closedAt || row.endWanted) return false
+        // An end that is further away than the next payment is no cancellation, unless another click has just made it.
+        if (row.endsAt && (reading?.canceled || row.endsAt.getTime() !== reading?.endsAt?.getTime())) return false
+        await tx.update(subscriptions).set({ endWanted: 'later' }).where(eq(subscriptions.id, row.id))
+        await log(tx, show(row, at))
+        return true
+      })
+      if (canceled) await end(open.id)
+      return { canceled, subscription: await get(owner) }
     },
 
     async resume(owner) {
@@ -554,7 +609,7 @@ export function dbSubscriptions<S extends Schema>(db: SubscriptionDatabase<S>, o
       return true
     },
 
-    async check({ limit = 100, onError = (error, { owner, providerRef }) => console.error(`The subscription ${providerRef} of ${owner} could not be checked`, error) } = {}) {
+    async check({ limit = 100, onError = logCheckError }: { limit?: number; onError?: OnCheckError } = {}) {
       let taken = 0
       for (; taken < limit; taken++) {
         const row = await takeDue(db, provider.provider)
@@ -603,14 +658,22 @@ export function dbSubscriptions<S extends Schema>(db: SubscriptionDatabase<S>, o
   }
 }
 
+const logCheckError: OnCheckError = (error, { owner, providerRef }) => { console.error(`The subscription ${providerRef} of ${owner} could not be checked`, error) }
+
 /** The last payment. A list that is behind has older ones only, and they don't count here. */
 const newest = (payments: readonly SubscriptionPayment[]): SubscriptionPayment | undefined =>
   payments.filter(({ current }) => current).sort((a, b) => b.paidAt.getTime() - a.paidAt.getTime())[0]
 
-/** A part that went back changes nothing, and neither does an earlier payment. */
-function allWentBack(payments: readonly SubscriptionPayment[], told: Row['refunds']): boolean {
+/**
+ * A part that went back changes nothing, and neither does an earlier payment. What went back before the app handed the subscription over was
+ * decided there, and the subscription went on.
+ */
+function allWentBack({ payments, paidOtherwise }: SubscriptionReading, told: Row['refunds'], since: Date | null): boolean {
   const paid = payments.filter(({ current, amount }) => current && amount > 0n)
-  return paid.length > 0 && paid.every(({ paymentRef, amount, refunded, refunds }) => {
+  if (paid.length === 0 || paidOtherwise) return false
+  const isNew = !since || paid.some(({ paymentRef, paidAt, refunds }) =>
+    paidAt >= since || refunds.some((refund) => refund.at >= since) || Object.values(told).some(([ref]) => ref === paymentRef))
+  return isNew && paid.every(({ paymentRef, amount, refunded, refunds }) => {
     if (refunded) return true
     const back = new Map(Object.entries(told).flatMap(([ref, [payment, part]]) => (payment === paymentRef ? [[ref, BigInt(part)] as const] : [])))
     for (const refund of refunds) {
@@ -621,7 +684,10 @@ function allWentBack(payments: readonly SubscriptionPayment[], told: Row['refund
   })
 }
 
-/** Two timers at once take different ones. What is open, late or about to end gets its turn more often. */
+/**
+ * Two timers at once take different ones. What is open, late or about to end gets its turn more often. What still has to be ended at the
+ * provider comes first, because the buyer pays for it, and then the one that has waited longest beyond its turn.
+ */
 async function takeDue<S extends Schema>(db: SubscriptionDatabase<S>, provider: string): Promise<Row | undefined> {
   const { id, status, closedAt, endWanted, agreedAt, createdAt, checkedAt, paidUntil, activeUntil } = subscriptions
   const pause = sql`CASE
@@ -633,10 +699,10 @@ async function takeDue<S extends Schema>(db: SubscriptionDatabase<S>, provider: 
     .where(and(
       eq(subscriptions.provider, provider),
       // The rest of the paid time can be refunded, and a page that was replaced can still be used for some days.
-      or(isNull(closedAt), isNotNull(endWanted), sql`${activeUntil} > now()`, and(isNull(agreedAt), sql`${createdAt} > now() - interval '4 days'`)),
+      or(isNull(closedAt), isNotNull(endWanted), sql`${activeUntil} > now()`, and(isNull(agreedAt), ne(status, 'ended'), sql`${createdAt} > now() - interval '4 days'`)),
       or(isNull(checkedAt), sql`${checkedAt} < now() - ${pause}`),
     ))
-    .orderBy(sql`${checkedAt} NULLS FIRST`).limit(1).for('update', { skipLocked: true })
+    .orderBy(sql`${endWanted} IS NULL`, sql`${checkedAt} + ${pause} NULLS FIRST`).limit(1).for('update', { skipLocked: true })
   const [row] = await db.update(subscriptions).set({ checkedAt: now }).where(eq(id, next)).returning()
   return row
 }

@@ -58,6 +58,13 @@ describe('what is paid at PayPal', () => {
   })
 })
 
+it('knows from the message whose subscription it is about', async () => {
+  const { provider } = paypalWorld()
+  const about = (resource: object) => provider.newsOf({ eventId: 'WH-1', kind: 'other', raw: { event_type: 'BILLING.SUBSCRIPTION.ACTIVATED', resource } })
+  expect(await about({ id: 'I-1', custom_id: 'another-app-7' })).toEqual({ providerRef: 'I-1', key: 'another-app-7' })
+  expect(await about({ id: 'I-1' })).toEqual({ providerRef: 'I-1' })
+})
+
 it('sends seats, a trial and the rhythm of the plan through the real client', async () => {
   const bodies: Array<Record<string, unknown>> = []
   const answer = {
