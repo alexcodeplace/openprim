@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { JobRunnerDO, type DurableObjectAlarmContext } from './do-runner.js'
-import { createJobRegistry, type JobEnvelope } from './index.js'
 import {
   heldRetryDelayMs,
   isJobWakeError,
@@ -257,7 +256,6 @@ describe('isJobWakeError', () => {
 })
 
 describe('with JobRunnerDO', () => {
-  type Env = Record<string, never>
   type TimedJob = { id: string; dueAt: number }
 
   /** A clock that fires the stored alarm, clearing it first as the platform does, and records each wake. */
@@ -280,10 +278,10 @@ describe('with JobRunnerDO', () => {
   }
 
   /** Runs one due job per wake. `plan` decides the next wake from the jobs that are left. */
-  class TimedRunner extends JobRunnerDO<Env> {
+  class TimedRunner extends JobRunnerDO {
     readonly ran: { id: string; at: number }[] = []
     constructor(ctx: DurableObjectAlarmContext, private jobs: readonly TimedJob[], private readonly plan: (jobs: readonly TimedJob[]) => number | null) {
-      super(ctx, createJobRegistry<Env>(), {})
+      super(ctx, {})
     }
     protected override async runNext(): Promise<void> {
       const due = this.jobs.find(job => job.dueAt <= Date.now())
@@ -292,8 +290,7 @@ describe('with JobRunnerDO', () => {
       this.ran.push({ id: due.id, at: Date.now() })
     }
     protected override async nextDueAt(): Promise<number | null> { return this.plan(this.jobs) }
-    protected async pullNext(): Promise<JobEnvelope | null> { return null }
-    protected async hasBacklog(): Promise<boolean> { return this.jobs.length > 0 }
+    protected override async hasBacklog(): Promise<boolean> { return this.jobs.length > 0 }
   }
 
   const PERIOD = 1_500

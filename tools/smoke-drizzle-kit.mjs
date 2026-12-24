@@ -85,10 +85,9 @@ const CASES = [
   {
     name: 'jobs',
     peers: ['drizzle-orm'],
-    schema: "export { jobsTable } from '@openprim/jobs/db-poll'",
+    schema: "export { jobsTable } from '@openprim/jobs'",
     tables: ['jobs'],
     installer: 'pushSchema',
-    from: 'jobs/db-poll',
   },
   {
     name: 'jobs',

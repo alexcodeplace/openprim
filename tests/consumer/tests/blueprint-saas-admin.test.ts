@@ -9,8 +9,7 @@
  *
  * The security property under test is FAIL-CLOSED composition: capabilities are tenant-scoped, so a
  * caller acting on a tenant they don't belong to — or with no session — is rejected at the gate
- * BEFORE any audit row, email, or job is produced. billing is touched (proration-refund intent) to
- * give the cleanup job its at-most-once key.
+ * BEFORE any audit row, email, or job is produced. billing is touched (proration-refund intent).
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import { InvalidSessionError, type Auth, type AuthRequest } from '@openprim/auth'
@@ -20,12 +19,7 @@ import { bearer, createExampleAuth, stranger } from '../src/blueprints/saas-admi
 import { seedTenancy, type SeededTenancy } from '../src/blueprints/saas-admin/wiring/tenancy'
 import { createAuditDb, type AuditDb } from '../src/blueprints/saas-admin/wiring/audit'
 import { createCaptureMail, type CaptureMail } from '../src/blueprints/saas-admin/wiring/mail'
-import {
-  CLEANUP_JOB,
-  createCleanupJobs,
-  createMemoryIdempotencyStore,
-  type CleanupEnv,
-} from '../src/blueprints/saas-admin/wiring/jobs'
+import { createCleanupJobs } from '../src/blueprints/saas-admin/wiring/jobs'
 import { prorationRefundIntent } from '../src/blueprints/saas-admin/wiring/billing'
 
 // What somebody may do comes from the team. The website itself only knows that they are signed in.
@@ -36,9 +30,7 @@ type SuspendDeps = {
   tenancy: SeededTenancy['tenancy']
   auditDb: AuditDb
   mail: CaptureMail['mail']
-  jobs: ReturnType<typeof createCleanupJobs>
-  jobEnv: CleanupEnv
-  idem: ReturnType<typeof createMemoryIdempotencyStore>
+  jobs: Awaited<ReturnType<typeof createCleanupJobs>>
 }
 
 /**
@@ -74,11 +66,8 @@ async function runAdminSuspend(
     subject: 'Your membership was suspended',
     text: `An administrator suspended your access to tenant ${input.tenantId}.`,
   }) // mail touch
-  await deps.jobs.dispatch(
-    deps.jobEnv,
-    { type: CLEANUP_JOB, payload: { tenantId: input.tenantId, userId: input.targetMemberId } },
-    { idempotency: { key: refund.key, store: deps.idem } },
-  ) // jobs touch
+  await deps.jobs.add({ tenantId: input.tenantId, userId: input.targetMemberId }) // jobs touch
+  await deps.jobs.run()
   return { logged, refund }
 }
 
@@ -86,18 +75,18 @@ describe('blueprint: saas-admin — tenant-scoped admin action composes auth →
   let seeded: SeededTenancy
   let deps: SuspendDeps
   let capture: CaptureMail
+  let cleaned: string[]
 
   beforeEach(async () => {
     seeded = await seedTenancy()
     capture = createCaptureMail()
+    cleaned = []
     deps = {
       auth: createExampleAuth(ROLES, { 'tok-admin': { userId: seeded.adminUserId, sessionId: 's-admin', roles: ['user'] } }),
       tenancy: seeded.tenancy,
       auditDb: await createAuditDb(),
       mail: capture.mail,
-      jobs: createCleanupJobs(),
-      jobEnv: { cleaned: [] },
-      idem: createMemoryIdempotencyStore(),
+      jobs: await createCleanupJobs(cleaned),
     }
   })
 
@@ -117,8 +106,8 @@ describe('blueprint: saas-admin — tenant-scoped admin action composes auth →
 
     expect(capture.sent).toHaveLength(1)
     expect(capture.sent[0]?.subject).toContain('suspended')
-    // the job HANDLER actually executed (not merely dispatched) — composition reaches jobs
-    expect(deps.jobEnv.cleaned).toEqual([seeded.memberUserId])
+    // the job HANDLER actually executed (not merely added) — composition reaches jobs
+    expect(cleaned).toEqual([seeded.memberUserId])
   })
 
   it('cross-tenant: same valid admin acting on a tenant they are NOT a member of → caps empty → PermissionDenied, zero side effects', async () => {
@@ -134,7 +123,7 @@ describe('blueprint: saas-admin — tenant-scoped admin action composes auth →
     const page = await listAudit(deps.auditDb, { tenant: seeded.tenantB.id })
     expect(page.items).toHaveLength(0)
     expect(capture.sent).toHaveLength(0)
-    expect(deps.jobEnv.cleaned).toHaveLength(0)
+    expect(cleaned).toHaveLength(0)
   })
 
   it('unauthenticated caller: no session token → InvalidSessionError before any module side effect', async () => {

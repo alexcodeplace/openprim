@@ -60,43 +60,35 @@ const smokeRows = await db.$client.query('SELECT name FROM smoke_items')
 assert.equal(smokeRows.rows[0]?.name, 'smoke')
 console.log('SMOKE PASS: db/pglite round-trip via package import')
 
-// @openprim/jobs — registry dispatch + cf-queues consume ack path
-import { createJobRegistry } from '@openprim/jobs'
+// @openprim/jobs — saved in a transaction, run once, kept as failed; the same handlers for a queue
+import { createJobs, defineJobs, pushSchema as pushJobsSchema } from '@openprim/jobs'
 import { consume } from '@openprim/jobs/cf-queues'
 
-const jobsRegistry = createJobRegistry()
-let jobsHandlerRan = false
-let jobsAcked = false
-jobsRegistry.register('smoke-job', {
-  '~standard': {
-    version: 1,
-    vendor: 'smoke',
-    validate: (value) => ({ value }),
+const jobsDb = createPgliteClient()
+await pushJobsSchema(jobsDb)
+const jobsRan = []
+const jobHandlers = defineJobs({
+  'smoke-job': {
+    schema: { '~standard': { version: 1, vendor: 'smoke', validate: (value) => ({ value }) } },
+    run: ({ ok }, { id }) => { jobsRan.push(id); if (!ok) throw new Error('not ok') },
+    tries: 1,
   },
-}, async () => {
-  jobsHandlerRan = true
 })
+const smokeJobs = createJobs({ db: jobsDb, handlers: jobHandlers, onError() {} })
+const smokeJobId = await jobsDb.transaction((tx) => smokeJobs.add(tx, 'smoke-job', { ok: true }))
+assert.deepEqual(await smokeJobs.run(), { done: 1, failed: 0 })
+assert.deepEqual(await smokeJobs.run(), { done: 0, failed: 0 })
+const failedJobId = await smokeJobs.add(jobsDb, 'smoke-job', { ok: false })
+assert.deepEqual(await smokeJobs.run(), { done: 0, failed: 1 })
+assert.deepEqual((await smokeJobs.failed()).items.map(({ id, error }) => ({ id, error })), [{ id: failedJobId, error: 'Error' }])
 
-await consume(
-  jobsRegistry,
-  {
-    queue: 'smoke',
-    messages: [{
-      id: 'smoke-1',
-      timestamp: new Date(),
-      body: { type: 'smoke-job', payload: { ok: true } },
-      attempts: 1,
-      ack() { jobsAcked = true },
-      retry() {},
-    }],
-    retryAll() {},
-    ackAll() {},
-  },
-  {},
-)
-assert.equal(jobsHandlerRan, true)
+let jobsAcked = false
+await consume(jobHandlers, {
+  messages: [{ id: 'smoke-1', body: { type: 'smoke-job', payload: { ok: true } }, attempts: 1, ack() { jobsAcked = true }, retry() {} }],
+})
 assert.equal(jobsAcked, true)
-console.log('SMOKE PASS: jobs registry dispatch + consume ack via package import')
+assert.deepEqual(jobsRan, [smokeJobId, failedJobId, 'smoke-1'])
+console.log('SMOKE PASS: jobs are saved with your data, run once and are kept when they fail, also through a queue')
 
 // @openprim/cache — getOrSet miss→hit + single-flight coalesce
 import { createCache } from '@openprim/cache'
@@ -2935,7 +2927,6 @@ await import('../packages/affiliate-react/tools/programs-smoke.mjs')
 
 await import('../packages/commerce-marketplace/tools/public-catalog-smoke.mjs')
 
-await import('../packages/jobs/tools/leases-smoke.mjs')
 
 await import('../packages/auth/tools/user-reactivation-smoke.mjs')
 
