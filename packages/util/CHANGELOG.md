@@ -1,5 +1,132 @@
 # @openprim/util
 
+## 0.6.0
+
+### Minor Changes
+
+- 2cbe0b6: A health page in one line. `handleHealth` answers with 200, or with 503 when something is down:
+  
+  ```ts
+  app.get('/health', () => handleHealth([dbHealth(db), cacheHealth(cache)]))
+  ```
+  
+  A check of your own only has to throw when something is wrong. One that takes longer than 5 seconds is down, so the page answers also when the database hangs. `dbHealth` works on D1 too, and `cacheHealth` on Cloudflare KV.
+  
+  | Before | After |
+  | --- | --- |
+  | `import { healthCheck } from '@openprim/db/health'` | `import { dbHealth } from '@openprim/db/health'` |
+  | `healthCheck(db, { name: 'primary' })` | `dbHealth(db, 'primary')` |
+  | `import { healthCheck } from '@openprim/cache/health'` | `import { cacheHealth } from '@openprim/cache/health'` |
+  | `healthCheck(backend, { name, key, ttlSeconds })` | `cacheHealth(cache, name)`, with the finished cache. It takes a new key each time and keeps it for 60 seconds at most |
+  | `await healthCheck(db).check()`, which gave the result | `(await aggregateHealth([dbHealth(db)])).checks[0]` |
+  | `{ name: 'mail', check: async () => ({ name: 'mail', status: 'ok' }) }` | `{ name: 'mail', check: async () => { await ping() } }`, or return `{ status, detail }` |
+  | Your own `Response` around `aggregateHealth` | `handleHealth(checks)` |
+  | `detail` was `query failed` or `probe failed` | `check failed`, or `no answer in time` |
+  | `DbHealthOptions`, `CacheHealthOptions` | removed |
+- fa8c2af: Bytes as text, and secrets that know their key and their owner, in `@openprim/util/crypto`.
+  
+  ```ts
+  const box = createSecretBox({ current: 'v1', keys: { v1: env.SECRET_KEY } }) // the key that you have now
+  const stored = await box.seal(apiKey, { for: `connection:${id}` })
+  await box.open(stored, { for: `connection:${id}` })
+  ```
+  
+  **What you stored with `encryptSecret` stays readable.** Give the same key to `createSecretBox`, under a name of your choice, and `open` reads the old texts too. They get their owner and the name of the key when you seal them again. A new text is a little longer: the name of the key, a dot, and the same as before. So look at the length of your column.
+  
+  | Before | After |
+  | --- | --- |
+  | `encryptSecret(secret, key)` | `createSecretBox({ current: 'v1', keys: { v1: key } }).seal(secret, { for: 'connection:42' })` |
+  | `decryptSecret(stored, key)` | `createSecretBox({ current: 'v1', keys: { v1: key } }).open(stored, { for: 'connection:42' })` |
+  | `decryptSecret` threw different errors | `open` throws `SecretBoxError`, with `SECRET_KEY_MISSING` or `SECRET_UNREADABLE` as its `code` |
+  | `base64url(bytes)` | `toBase64Url(bytes)` |
+  | Your own code for hex and base64 | `toHex`, `fromHex`, `toBase64`, `toBase64Url`, `fromBase64` |
+  | `sha256(text)` | the same, and also `sha256(bytes)` |
+- 516809f: One way to limit how often a visitor may do something: `limitVisitors` from `@openprim/util/rate-limit`.
+  
+  ```ts
+  const visitorLimit = limitVisitors(env.VISITOR_LIMITER, (request) => request.headers.get('cf-connecting-ip'))
+  
+  createCustomAuth({ …, rateLimit, visitorLimit })
+  ```
+  
+  It counts an IPv6 visitor by the network, the first 64 bits, because one home or server has all addresses in it. The visitor and the email now have numbers of their own: a whole office can share an address, and an email belongs to one person.
+  
+  - `createCustomAuth` and `createBetterAuth` take `visitorLimit` beside `rateLimit`, which counts one email.
+  - `handleAuth` needs both when it sends emails.
+  - `uploads.receive(request, { …, visitorLimit })` asks it before the file is read.
+  - `visitorLimit.check(request, 'contact')` does the same in a route of your own. It throws `RateLimitedError`, a 429 in `errorResponse`.
+  
+  | Before | After |
+  | --- | --- |
+  | `RateLimitedError` from `@openprim/auth` is an `AuthError`: `error instanceof AuthError` | It is the one of `@openprim/util/rate-limit`, with the same name and code, and still comes from `@openprim/auth`, too: `error instanceof RateLimitedError` |
+- 0ceb76b: Ask your own routes, and show what they answer. `httpJson('/api')` sends and reads JSON and throws one kind of error, with a text for people. `@openprim/util/react` has three hooks: `useLoad` loads something, `useList` loads a list page by page, and `useCall` runs something and says that it runs.
+  
+  An error shows up once: in the `error` of `useCall` and `useList` when your screen uses it, and otherwise at whoever waits for the call, such as a `Button`.
+  
+  What is on the screen always belongs to what you asked for. The old data stays while you load the same again, and goes at once when you ask for something else, such as another ID or filter. `{ keepData: true }` keeps it while the new one loads.
+  
+  ```tsx
+  const api = httpJson('/api')
+  const { items, hasMore, loadMore } = useList(({ cursor }) => api.get<Page<Order>>('/orders', { query: { cursor } }))
+  ```
+- d46a863: `@openprim/billing` and `@openprim/commerce-marketplace` use the new names in `@openprim/db` and `@openprim/util`. **Update `@openprim/db` and `@openprim/util` together with them.** Hashes that are saved, such as those of pickup proofs and of long webhook claims, stay valid.
+  
+  While servers of the earlier version still run, `applyVendor` doesn't wait for an application of the same user on one of them. Nobody becomes a seller twice, because the table allows one for each user: the second call fails, and can be repeated.
+- 6ec604a: Three helpers that existed under two names have one name each.
+  
+  **Everybody can still sign in.** `verifyPassword` of `@openprim/auth/engine-custom` knows the hashes of both helpers, and `createCustomAuth` too. A hash from `@openprim/util/password` is replaced by one with your `pepper` when that person signs in. The hashes of tokens are the same as before.
+  
+  | Before | After |
+  | --- | --- |
+  | `import { hashToken } from '@openprim/util/tokens'`, `hashToken(token)` | `import { sha256 } from '@openprim/util/crypto'`, `sha256(token)` |
+  | `import { issueCsrfToken } from '@openprim/util/csrf'`, `issueCsrfToken()` | `import { generateOpaqueToken } from '@openprim/util/tokens'`, `generateOpaqueToken()` |
+  | `import { hashPassword, verifyPassword } from '@openprim/util/password'` | `import { hashPassword, verifyPassword } from '@openprim/auth/engine-custom'` |
+  | `hashPassword(password)` | `hashPassword(password, pepper)`, where `pepper` is a secret of yours: `openssl rand -hex 32` |
+  | `verifyPassword(password, stored)` | `verifyPassword(password, stored, pepper)` |
+  | `import type { DeriveBitsFn } from '@openprim/util/password'` | `import type { DeriveBitsFn } from '@openprim/auth/engine-custom'` |
+  
+  If your own `passwordHasher` calls the two of `@openprim/util/password`, leave it out and pass only `pepper`.
+- 05b6517: One way for a page to ask your own server:
+  
+  - `handleCalls(request, { origin, actor }, calls)` from `@openprim/util/calls` answers several calls at one address. It checks who is signed in, every value that comes from the browser (`date` takes years with four digits), and that a change comes from your own site.
+  - `httpCalls(url)` from `@openprim/util/calls/browser` asks it. Every failure is an `HttpError` with `code`, `status`, `message` and `fields`, and dates arrive as dates.
+  - `askJson(url, init)` does the same for one request to a route of any shape.
+- 8141f96: `@openprim/util/actor` says who does something, in one shape for every package: `{ userId, capabilities, tenantId? }`. `can(actor, 'orders.manage')` asks, `assertCan` throws `PermissionDeniedError` (403), and `system` is for your own webhooks and timers.
+  
+  `errorResponse` takes its options by name, and also the headers that you gave to `auth.require`, so that a renewed sign-in reaches the browser with an error too. An error is
+  never kept in a shared cache, also when those headers say that the page may be.
+  
+  | Before | After |
+  | --- | --- |
+  | `errorResponse(error, texts, report)` | `errorResponse(error, texts, { report })` |
+  | | `errorResponse(error, texts, { answer })` |
+- 5036e4d: `can` and `assertCan` take `capabilities` as a list or as a set. Anything else, such as one text, gives no right. `RequireCapability` shows its children only for a list, too.
+  
+  | Before | After |
+  | --- | --- |
+  | `Actor['capabilities']` is `readonly string[]` | `readonly string[] \| ReadonlySet<string>` |
+  | `actor.capabilities.includes('orders.manage')` on an `Actor` | `can(actor, 'orders.manage')` from `@openprim/util/actor` |
+  
+  The user of `auth.require` and the actor of `createTenancy` still have a list.
+- 382e670: `readBoundedBytes` and `readBoundedText` from `@openprim/util/outbound-fetch` say with a code of `OutboundFetchError` why there is no answer. `retryable` says whether another try is worth it.
+  
+  | Before | After |
+  |---|---|
+  | `error instanceof TypeError` for a body that is no UTF-8, from `readBoundedText(response)` | `isOutboundFetchError(error) && error.code === 'invalid_text'`, with `retryable: false` |
+  | the stream's own error when the connection breaks off, from `readBoundedBytes(response)` and `readBoundedText(response)` | `isOutboundFetchError(error) && error.code === 'network'`, with `retryable: true` and the stream's own error in `error.cause` |
+  
+  If you have a `switch` or a `Record` over `OutboundFetchErrorCode`, add `invalid_text`.
+  
+  The `signal` that you give to `outboundFetch` also ends the reading of the answer with the code `canceled`, so `readBoundedBytes` and `readBoundedText` don't need it again.
+  
+  In `@openprim/marketing/brevo`, a key that no request can carry is a `MarketingProviderError` with `retryable: false`, before anything is sent.
+  
+  In `@openprim/ai/google`, an answer that breaks off is a `TransientError` with the reason `network`, as with the other providers. So `executeWithFallback` asks the next one.
+
+### Patch Changes
+
+- 8c5ba5a: The npm page of each package now says what it is for in the words that people search for, and its README starts with that.
+
 ## 0.5.0
 
 ### Minor Changes

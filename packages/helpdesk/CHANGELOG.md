@@ -1,5 +1,25 @@
 # @openprim/helpdesk
 
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies [2cbe0b6]
+- Updated dependencies [8695031]
+- Updated dependencies [d306041]
+- Updated dependencies [85297d9]
+- Updated dependencies [d46a863]
+- Updated dependencies [ec20322]
+- Updated dependencies [ed8b69f]
+- Updated dependencies [064afb1]
+- Updated dependencies [e09e69c]
+- Updated dependencies [8d5772a]
+- Updated dependencies [3d6782b]
+- Updated dependencies [7d1405f]
+- Updated dependencies [468f53e]
+- Updated dependencies [8c5ba5a]
+  - @openprim/db@0.5.0
+
 ## 0.2.0
 
 ### Minor Changes
