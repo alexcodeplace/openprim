@@ -42,21 +42,21 @@ const programs = [
 ]
 try {
   const referrer = await addUser(db), seller = await addUser(db)
-  await db.transaction(tx => enrollAffiliate(tx, { userId: referrer }, { accepted: true, termsVersion: 'native-terms' }))
+  await db.transaction(tx => enrollAffiliate(tx, { userId: referrer, capabilities: [] }, { accepted: true, termsVersion: 'native-terms' }))
   const linkInput = { operationId: 'native-partner-link', programKey: 'partners', kind: 'affiliate', targetPath: '/products/original' }
-  const link = await db.transaction(tx => createProgramLink(tx, { userId: referrer }, linkInput))
-  assert.deepEqual(await db.transaction(tx => createProgramLink(tx, { userId: referrer }, linkInput)), link)
+  const link = await db.transaction(tx => createProgramLink(tx, { userId: referrer, capabilities: [] }, linkInput))
+  assert.deepEqual(await db.transaction(tx => createProgramLink(tx, { userId: referrer, capabilities: [] }, linkInput)), link)
   const registration = await register(db, referrer)
-  const grant = await db.transaction(tx => issueReferralWelcome(tx, welcomeDeps, { userId: registration.userId }, { userId: registration.userId, policy: policy() }))
+  const grant = await db.transaction(tx => issueReferralWelcome(tx, welcomeDeps, { userId: registration.userId, capabilities: [] }, { userId: registration.userId, policy: policy() }))
   assert.equal(grant.bindingState, 'accepted'); assert.equal(grant.incentiveState, 'issued')
   const buyerWorkspace = { ownerUserId: registration.userId, programs, enrollment: null, links: { items: [], nextCursor: null },
     conversions: { items: [], nextCursor: null }, welcomes: [grant], balances: [], payouts: [] }
   assert.deepEqual(reviveProgramWorkspace(wire(buyerWorkspace)), buyerWorkspace)
-  assert.equal(await getReferralWelcome(db, { userId: referrer }, { userId: registration.userId, programKey: 'friends' }), null)
+  assert.equal(await getReferralWelcome(db, { userId: referrer, capabilities: [] }, { userId: registration.userId, programKey: 'friends' }), null)
 
   const late = await register(db, referrer)
   await db.execute(sql`UPDATE conversion_proof_user SET created_at=created_at-interval '2 days' WHERE id=${late.userId}::uuid`)
-  const excluded = await db.transaction(tx => issueReferralWelcome(tx, welcomeDeps, { userId: late.userId }, { userId: late.userId, policy: policy() }))
+  const excluded = await db.transaction(tx => issueReferralWelcome(tx, welcomeDeps, { userId: late.userId, capabilities: [] }, { userId: late.userId, policy: policy() }))
   assert.equal(excluded.reason, 'SIGNUP_WINDOW_EXPIRED')
   assert.equal(excluded.bindingState, 'excluded')
   assert.equal(excluded.promotionId, null)
@@ -88,9 +88,9 @@ try {
   assert.deepEqual(await db.transaction(tx => requestReviewedPayoutInTransaction(tx, request)), payout)
   await db.transaction(tx => setAccountStatus(tx, account, 'frozen'))
   let current = { ownerUserId: referrer, programs,
-    enrollment: await getAffiliateEnrollment(db, { userId: referrer }, referrer),
-    links: await listProgramLinks(db, { userId: referrer }, { ownerUserId: referrer, limit: 100 }),
-    conversions: await listProgramConversions(db, { userId: referrer }, { ownerUserId: referrer, limit: 100 }),
+    enrollment: await getAffiliateEnrollment(db, { userId: referrer, capabilities: [] }, referrer),
+    links: await listProgramLinks(db, { userId: referrer, capabilities: [] }, { ownerUserId: referrer, limit: 100 }),
+    conversions: await listProgramConversions(db, { userId: referrer, capabilities: [] }, { ownerUserId: referrer, limit: 100 }),
     welcomes: [], balances: [await getAccountBalance(db, account)], payouts: [await getReviewedPayout(db, funding, request.payoutId)] }
   assert.equal(current.balances[0].maturedMinor, 149n)
   assert.deepEqual(reviveProgramWorkspace(wire(current)), current)

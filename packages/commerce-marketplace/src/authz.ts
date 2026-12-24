@@ -17,7 +17,7 @@ function toVendor(row: typeof vendor.$inferSelect): Vendor {
   }
 }
 
-export const managesVendors = (actor: Actor): boolean => Array.isArray(actor.capabilities) && can(actor, 'vendors.manage')
+export const managesVendors = (actor: Actor): boolean => can(actor, 'vendors.manage')
 
 export async function requireVendorForActor<S extends MarketplaceDbSchema>(
   q: Querier<S>,

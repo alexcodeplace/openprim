@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   AuthError,
-  getAdapter,
   QuotaExhaustedError,
   RateLimitError,
   TransientError,
+  type AIAdapter,
   type AIRequest,
 } from './index.js'
 import {
@@ -14,7 +14,6 @@ import {
   mapContentToGemini,
   mapGeminiResponse,
   mapMessagesToGemini,
-  registerGoogleAdapter,
   type GoogleGenAIClient,
 } from './google.js'
 
@@ -107,13 +106,9 @@ describe('google adapter', () => {
     expect('cost' in mapped.usage).toBe(false)
   })
 
-  it('registerGoogleAdapter wires getAdapter("google") — closes the live FatalError throw', () => {
-    registerGoogleAdapter()
-    const adapter = getAdapter('google', { apiKey: 'k' })
+  it('is an AIAdapter that takes images', () => {
+    const adapter: AIAdapter = makeGoogleAdapter({ apiKey: 'k' })
     expect(adapter.provider).toBe('google')
-    expect(typeof adapter.call).toBe('function')
-    // seam-level read: supportsImage is visible through the AIAdapter type
-    // returned by getAdapter(), not only on the concrete factory return.
     expect(adapter.supportsImage).toBe(true)
   })
 

@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { TransientError, type AIRequest } from '@openprim/ai'
 import { extractMessageText, makeMockAdapter } from '@openprim/ai/mock'
+import { makeOpenAiCompatAdapter } from '@openprim/ai/openai-compat'
 import type { TransactionalDatabase } from '@openprim/db'
 import { createD1Client } from '@openprim/db/sqlite/d1'
 import { NoAdaptersConfiguredError } from './errors.js'
@@ -115,6 +116,17 @@ describe.each([['PostgreSQL', await makePgHarness()], ['D1', await makeD1()]] as
     const now = await rows()
     expect(now.filter((row) => row.endsWith('before STALE'))).toHaveLength(2)
     expect(now.filter((row) => row.endsWith('before FAILED'))).toHaveLength(1)
+  })
+
+  it('stops at the first record when a provider can not be reached', async () => {
+    originals = { a: 'New a', b: 'New b' }
+    await translated('a')
+    await translated('b')
+    let requests = 0
+    const unreachable = makeOpenAiCompatAdapter({ apiKey: 'synthetic-key', fetch: async () => { requests++; throw new TypeError('fetch failed') } })
+    expect(await translateOutdated(db, { ...options, fallbackChain: [{ adapter: unreachable, model: 'x' }] })).toEqual({ translated: 0, failed: 1 })
+    expect(requests).toBe(1)
+    expect(await translateOutdated(db, { ...options, fallbackChain: [{ adapter: unreachable, model: 'x' }, ...options.fallbackChain] })).toEqual({ translated: 1, failed: 0 })
   })
 
   it('goes on when only one of two providers is down', async () => {

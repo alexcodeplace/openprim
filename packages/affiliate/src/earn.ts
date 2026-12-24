@@ -56,6 +56,9 @@ function platformNetToCtx(platformNetMinor: bigint): number {
 
 /**
  * Process a settled purchase EARN: fraud EARN gate (fail-closed) first, then commission + accrual.
+ *
+ * It throws when your app can't answer the fraud checks. So call it in a transaction of its own after the payment is saved, for
+ * example in a job: the payment stays, and the next try books the commission.
  */
 export async function processReferralEarn<
   S extends AffiliateSchema & LedgerSchema & VestingSchema,

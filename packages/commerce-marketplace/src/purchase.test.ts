@@ -103,6 +103,19 @@ describe('complete physical purchase composition', () => {
     await expect(prepare({ ...config, fraudConfig: undefined }, request('second'), proof)).rejects.toMatchObject({ code: 'PURCHASE_INVALID_INPUT', field: 'fraudConfig' })
   })
 
+  it('makes no order for an amount that the provider of the market can never take', async () => {
+    const checkAmount = vi.fn((amount: bigint, currency: string) => { if (amount === 1760n) throw new Error(`never ${amount} ${currency}`) })
+    const config = { ...deps(), payments: [{ provider: 'other', checkAmount: () => { throw new Error('not asked') } }, { provider: 'fixture', checkAmount }] }
+    await expect(prepare(config)).rejects.toMatchObject({ code: 'PURCHASE_UNAVAILABLE', field: 'externalMinor', message: 'never 1760 USD' })
+    expect(await db.select().from(order)).toEqual([])
+    expect(await db.select().from(purchaseSession)).toEqual([])
+    expect(await db.select().from(stockReservation)).toEqual([])
+    // Store credit pays a part, so the provider takes another amount.
+    const { accountId } = await credit()
+    expect((await prepare(config, { ...request(), credit: { accountId, amountMinor: 60n } })).externalMinor).toBe(1700n)
+    expect(checkAmount).toHaveBeenLastCalledWith(1700n, 'USD')
+  })
+
   it('accepts a payment whose provider reports the time in whole seconds, but not one from before the commit', async () => {
     const view = await prepare()
     await claim(view)
@@ -559,10 +572,24 @@ describe('complete physical purchase composition', () => {
     await pay(view, config)
     await expect(db.transaction(tx => queuePurchaseReconciliation(tx, config, view.id, { kind: 'refund', refundId: crypto.randomUUID() }))).rejects.toBeDefined()
     await expect(db.transaction(tx => queuePurchaseReconciliation(tx, config, view.id, { kind: 'shipment', shipmentId: crypto.randomUUID(), operationId: 'invented' }))).rejects.toBeDefined()
+    // Real ones, but of another purchase, and a step that this parcel never took.
+    const { result: other } = await pay(await prepare(deps(), request('other')))
+    const [item] = (await getOrderFinance(db, system, other.orderId))!.items
+    const refund = await db.transaction(tx => requestOrderRefund(tx, system, { orderId: other.orderId, operationId: 'other-refund', items: [{ itemId: item!.id, amountMinor: item!.totalMinor }] }))
+    await db.transaction(tx => claimOrderRefundDispatch(tx, refund.id))
+    await db.transaction(tx => recordPurchaseRefundOutcome(tx, deps(), other.id, refund.id, { kind: 'refunded', provider: 'fixture', providerRef: 'other-refund-proof', amountMinor: refund.externalMinor, currency: 'USD' }))
+    const [own] = (await getPurchase(db, actor, view.id))!.shipments
+    const published = (await db.select().from(outboxTable)).length
+    for (const event of [
+      { kind: 'refund' as const, refundId: refund.id },
+      { kind: 'shipment' as const, shipmentId: other.shipments[0]!.shipmentId, operationId: 'created' },
+      { kind: 'shipment' as const, shipmentId: own!.shipmentId, operationId: 'invented' },
+    ]) await expect(db.transaction(tx => queuePurchaseReconciliation(tx, config, view.id, event))).rejects.toMatchObject({ code: 'PURCHASE_NOT_FOUND' })
+    expect(await db.select().from(outboxTable)).toHaveLength(published)
     await db.update(customer).set({ phone: null }).where(eq(customer.id, BUYER))
     expect((await db.transaction(tx => reconcilePurchasePrograms(tx, config, view.id))).conversions[0]?.state).toBe('held')
     expect((await getPurchase(db, actor, view.id))?.state).toBe('paid')
-    expect(await db.select().from(shipment)).toHaveLength(2)
+    expect(await db.select().from(shipment)).toHaveLength(4)
   })
 
   it('rolls back all settlement/stock/shipments when durable publication fails and retries once safely', async () => {

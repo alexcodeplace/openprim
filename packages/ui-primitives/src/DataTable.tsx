@@ -5,6 +5,7 @@ import { getPageRows, SelectionCheckbox, usePageSelection, type DataTableSelecti
 import { ErrorState } from './ErrorState'
 import { Input } from './Input'
 import { Pagination } from './Pagination'
+import { errorText, MoreButton, readQuery, textsFor, useKeepFocus, useMounted, type AnyQuery, type ListLike, type QueryTexts } from './query'
 import { Skeleton } from './Skeleton'
 import { Table } from './Table'
 
@@ -13,7 +14,9 @@ export type { DataTableSelectionOptions } from './data-table/selection'
 export interface DataTableColumn<T> {
   id: string
   header: React.ReactNode
+  /** What stands in the cell. Without it, the property of the row with the name of the column. */
   cell?(row: T): React.ReactNode
+  /** Says it for this column alone. */
   sortable?: boolean
   sortValue?(row: T): string | number | null
   searchValue?(row: T): string
@@ -31,6 +34,7 @@ export interface DataTableSortingOptions {
   sort?: DataTableSort | null
   defaultSort?: DataTableSort | null
   onSortChange?(sort: DataTableSort | null): void
+  /** The rows come sorted from your server. */
   manual?: boolean
 }
 
@@ -38,6 +42,7 @@ export interface DataTableSearchOptions {
   query?: string
   defaultQuery?: string
   onQueryChange?(query: string): void
+  /** Your server searches. */
   manual?: boolean
   label?: string
   /** In manual mode, updates the request when the draft is submitted. */
@@ -53,63 +58,39 @@ export interface DataTableColumnResizingOptions {
   onWidthsChange?(widths: Record<string, number>): void
 }
 
-interface DataTablePaginationBaseOptions {
+export interface DataTablePaginationOptions {
   page?: number
   defaultPage?: number
   onPageChange?(page: number): void
+  /** How many pages your server has. Then `rows` is one page. */
+  pageCount?: number
   label?: string
   showBoundaryControls?: boolean
 }
 
-export type DataTablePaginationOptions = DataTablePaginationBaseOptions &
-  (
-    | { manual: true; pageCount: number; pageSize?: never }
-    | { manual?: false; pageSize?: number; pageCount?: never }
-  )
-
-export type DataTableStaticCapability =
-  | { readonly kind: 'sorting'; readonly options: DataTableSortingOptions }
-  | { readonly kind: 'search'; readonly options: DataTableSearchOptions }
-  | { readonly kind: 'resizing'; readonly options: DataTableColumnResizingOptions }
-  | { readonly kind: 'pagination'; readonly options: DataTablePaginationOptions }
-
-export interface DataTableSelectionCapability<T> {
-  readonly kind: 'selection'
-  readonly options: DataTableSelectionOptions<T>
-}
-
-export type DataTableCapability<T = unknown> = DataTableStaticCapability | DataTableSelectionCapability<T>
-
-export function withSorting(options: DataTableSortingOptions = {}): DataTableStaticCapability {
-  return { kind: 'sorting', options }
-}
-
-export function withSearch(options: DataTableSearchOptions = {}): DataTableStaticCapability {
-  return { kind: 'search', options }
-}
-
-export function withColumnResizing(options: DataTableColumnResizingOptions = {}): DataTableStaticCapability {
-  return { kind: 'resizing', options }
-}
-
-export function withPagination(options: DataTablePaginationOptions): DataTableStaticCapability {
-  return { kind: 'pagination', options }
-}
-
-export function withSelection<T>(options: DataTableSelectionOptions<T>): DataTableSelectionCapability<T> {
-  return { kind: 'selection', options }
-}
-
 export interface DataTableProps<T> {
+  /** What the table shows. It stands above it, and a screen reader says it. */
   caption: string
-  columns: Array<DataTableColumn<T>>
-  rows: readonly T[]
-  getRowId(row: T): string
-  capabilities?: readonly DataTableCapability<T>[]
-  loading?: boolean
-  error?: string | null
-  onRetry?(): void
+  columns: readonly DataTableColumn<T>[]
+  rows?: readonly T[]
+  /** Instead of `rows`: what a list hook, `useLoad` or `useQuery` gives back. The table then shows waiting, errors and the next page. */
+  query?: AnyQuery<readonly T[]>
+  /** The property that is different in every row, or a function that gives it. `id` unless you say otherwise. */
+  rowId?: (keyof T & string) | ((row: T) => string)
+  /** People sort by a click on the head of a column. */
+  sortable?: boolean | DataTableSortingOptions
+  /** A field for a search in all columns. A text is its label. */
+  search?: boolean | string | DataTableSearchOptions
+  /** Rows on one page. */
+  pageSize?: number
+  pagination?: DataTablePaginationOptions
+  /** A box in front of every row. */
+  selection?: DataTableSelectionOptions<T>
+  /** People change the width of the columns. */
+  resizable?: boolean | DataTableColumnResizingOptions
   emptyState?: React.ReactNode
+  /** Your own words for waiting, an error and the next page. */
+  texts?: Partial<QueryTexts>
   className?: string
 }
 
@@ -133,37 +114,12 @@ function useControllableState<S>(
   return [value, set]
 }
 
-interface DataTableOptions<T> {
-  sorting?: DataTableSortingOptions
-  search?: DataTableSearchOptions
-  resizing?: DataTableColumnResizingOptions
-  pagination?: DataTablePaginationOptions
-  selection?: DataTableSelectionOptions<T>
-}
+const NO_ROWS: readonly never[] = []
 
-function resolveCapabilities<T>(capabilities: readonly DataTableCapability<T>[] = []): DataTableOptions<T> {
-  const options: DataTableOptions<T> = {}
-  for (const capability of capabilities) {
-    if (!capability?.options) continue
-    switch (capability.kind) {
-      case 'sorting':
-        options.sorting = capability.options
-        break
-      case 'search':
-        options.search = capability.options
-        break
-      case 'resizing':
-        options.resizing = capability.options
-        break
-      case 'pagination':
-        options.pagination = capability.options
-        break
-      case 'selection':
-        options.selection = capability.options
-        break
-    }
-  }
-  return options
+/** `true` for the usual options. */
+function optionsOf<O extends object>(given: boolean | O | undefined): O | undefined {
+  if (!given) return undefined
+  return given === true ? ({} as O) : given
 }
 
 function accessorValue<T>(row: T, column: DataTableColumn<T>): unknown {
@@ -251,17 +207,34 @@ function ResizeHandle({ columnLabel, width, minWidth, onResize }: ResizeHandlePr
 export function DataTable<T>({
   caption,
   columns,
-  rows,
-  getRowId,
-  capabilities,
-  loading = false,
-  error = null,
-  onRetry,
+  rows: givenRows,
+  query: givenQuery,
+  rowId = 'id' as keyof T & string,
+  sortable,
+  search: givenSearch,
+  pageSize,
+  pagination,
+  selection,
+  resizable,
   emptyState = 'No results.',
+  texts: ownTexts,
   className,
 }: DataTableProps<T>) {
   const searchId = React.useId()
-  const { sorting, search, resizing, pagination, selection } = resolveCapabilities(capabilities)
+  const sorting = optionsOf(sortable)
+  const resizing = optionsOf(resizable)
+  const search = optionsOf<DataTableSearchOptions>(typeof givenSearch === 'string' ? { label: givenSearch } : givenSearch)
+
+  const texts = textsFor(caption, ownTexts)
+  const source: AnyQuery<readonly T[]> = givenQuery ?? ({ items: givenRows ?? NO_ROWS, loading: false, error: null } satisfies ListLike<readonly T[]>)
+  const { status, data, busy, error, retry } = readQuery(source, useMounted())
+  const rows = data ?? NO_ROWS
+  const { region, keeping } = useKeepFocus(busy || ('loadingMore' in source && source.loadingMore === true))
+  const getRowId = (row: T): string => {
+    const id = typeof rowId === 'function' ? rowId(row) : row[rowId]
+    if (id === undefined || id === null) throw new Error(`DataTable "${caption}": a row has no "${String(rowId)}". Pass rowId.`)
+    return String(id)
+  }
 
   const [sort, setSort] = useControllableState<DataTableSort | null>(
     sorting?.sort,
@@ -288,10 +261,10 @@ export function DataTable<T>({
     if (!search || search.manual || query.trim() === '') return rows
     const needle = query.trim().toLowerCase()
     return rows.filter((row) => columns.some((column) => searchKey(row, column).toLowerCase().includes(needle)))
-  }, [rows, columns, query, search])
+  }, [rows, columns, query, search === undefined, search?.manual])
 
   const sorted = React.useMemo(() => {
-    if (!sorting || sorting.manual || !sort) return filtered
+    if (sorting?.manual || !sort) return filtered
     const column = columns.find((c) => c.id === sort.columnId)
     if (!column) return filtered
     const direction = sort.direction === 'asc' ? 1 : -1
@@ -308,27 +281,21 @@ export function DataTable<T>({
         return order !== 0 ? order * direction : a.index - b.index
       })
       .map((entry) => entry.row)
-  }, [filtered, columns, sort, sorting])
+  }, [filtered, columns, sort, sorting?.manual])
 
-  const clientPaginated = pagination !== undefined && !pagination.manual && pagination.pageSize !== undefined
-  const pageCount = pagination?.manual
-    ? pagination.pageCount
-    : clientPaginated && pagination?.pageSize !== undefined
-      ? Math.max(1, Math.ceil(sorted.length / pagination.pageSize))
-      : 1
+  const serverPages = pagination?.pageCount
+  const clientPaginated = serverPages === undefined && pageSize !== undefined
+  const pageCount = serverPages ?? (pageSize === undefined ? 1 : Math.max(1, Math.ceil(sorted.length / pageSize)))
   const effectivePage = clientPaginated ? Math.min(page, pageCount) : page
   const paginated = React.useMemo(() => {
-    if (!clientPaginated || pagination?.pageSize === undefined) return sorted
-    return sorted.slice((effectivePage - 1) * pagination.pageSize, effectivePage * pagination.pageSize)
-  }, [sorted, effectivePage, clientPaginated, pagination?.pageSize])
+    if (!clientPaginated || pageSize === undefined) return sorted
+    return sorted.slice((effectivePage - 1) * pageSize, effectivePage * pageSize)
+  }, [sorted, effectivePage, clientPaginated, pageSize])
 
-  const showPagination = pagination?.showBoundaryControls ? pageCount > 0 : pagination?.manual || pageCount > 1
-  const resultsReady = !loading && !error
-  const pageRows = React.useMemo(
-    () => resultsReady ? getPageRows(rows, paginated, getRowId, selection) : [],
-    [resultsReady, rows, paginated, getRowId, selection],
-  )
-  const enabledIds = React.useMemo(() => new Set(pageRows.filter((item) => !item.disabled).map((item) => item.id)), [pageRows])
+  const showPagination = pagination?.showBoundaryControls ? pageCount > 0 : serverPages !== undefined || pageCount > 1
+  const resultsReady = !busy && !error
+  const pageRows = getPageRows(rows, paginated, getRowId, selection)
+  const enabledIds = new Set(pageRows.filter((item) => !item.disabled).map((item) => item.id))
   const { selectedIds, setSelection, setRowSelected } = usePageSelection(selection, enabledIds, resultsReady)
   const headerChecked = selectedIds.size === 0 ? false : selectedIds.size === enabledIds.size ? true : 'mixed'
   const submitSearch = search?.manual ? search.onSubmit : undefined
@@ -353,8 +320,12 @@ export function DataTable<T>({
     resetToFirstPage()
   }
 
+  /** A column with only buttons in it has nothing to sort by. */
+  const canSort = (column: DataTableColumn<T>) =>
+    column.sortable ?? (sorting !== undefined && (column.sortValue !== undefined || rows.some((row) => accessorValue(row, column) !== undefined)))
+  const canResize = (column: DataTableColumn<T>) => column.resizable ?? resizing !== undefined
   const anyWidth =
-    resizing !== undefined && columns.some((column) => widths[column.id] !== undefined || column.width !== undefined)
+    columns.some(canResize) && columns.some((column) => widths[column.id] !== undefined || column.width !== undefined)
 
   function columnLabel(column: DataTableColumn<T>): string {
     return typeof column.header === 'string' ? column.header : column.id
@@ -370,28 +341,28 @@ export function DataTable<T>({
         type="search"
         size="sm"
         value={query}
-        disabled={search.manual && loading}
-        onChange={(event) => updateQuery(event.currentTarget.value)}
+        disabled={search.manual && busy}
+        onValueChange={updateQuery}
       />
     </div>
   ) : null
 
   let searchAnnouncement = `${serverResultCount ?? sorted.length} results`
-  if (error) searchAnnouncement = announceAsyncSearch ? error : ''
-  else if (loading) searchAnnouncement = announceAsyncSearch ? 'Loading results…' : ''
+  if (error) searchAnnouncement = announceAsyncSearch ? errorText(error, texts.failed) : ''
+  else if (busy) searchAnnouncement = announceAsyncSearch ? 'Loading results…' : ''
 
   return (
-    <div className={cn('flex min-w-0 flex-col gap-3', className)} aria-busy={(loading && !announceAsyncSearch) || undefined}>
+    <div ref={region} tabIndex={-1} className={cn('flex min-w-0 flex-col gap-3 outline-none', className)} aria-busy={(busy && !announceAsyncSearch) || undefined}>
       {submitSearch ? (
         <form
           className="flex flex-wrap items-end gap-2"
           onSubmit={(event) => {
             event.preventDefault()
-            if (!loading) submitSearch(query)
+            if (!busy) submitSearch(query)
           }}
         >
           {searchField}
-          <Button type="submit" tone="surface" size="sm" disabled={loading}>
+          <Button type="submit" tone="surface" size="sm" disabled={busy}>
             {search?.submitLabel ?? 'Search'}
           </Button>
         </form>
@@ -403,20 +374,20 @@ export function DataTable<T>({
         </p>
       ) : null}
 
-      {error ? (
-        <ErrorState
-          variant="inline"
-          title="Data couldn't load"
-          message={error}
-          action={
-            onRetry ? (
-              <Button tone="surface" size="sm" type="button" onClick={onRetry}>
-                Try again
+      {status === 'failed' ? (
+        <div role="alert">
+          <ErrorState
+            variant="inline"
+            title={texts.failed}
+            message={errorText(error, '')}
+            action={
+              <Button size="sm" onClick={keeping(retry)}>
+                {texts.retry}
               </Button>
-            ) : undefined
-          }
-        />
-      ) : loading ? (
+            }
+          />
+        </div>
+      ) : status === 'waiting' ? (
         <div className="flex flex-col gap-2" aria-busy={announceAsyncSearch || undefined}>
           <Skeleton variant="block" />
           <Skeleton variant="block" />
@@ -448,9 +419,9 @@ export function DataTable<T>({
                   </Table.Th>
                 ) : null}
                 {columns.map((column) => {
-                  const sortEnabled = sorting !== undefined && column.sortable === true
+                  const sortEnabled = canSort(column)
                   const isSorted = sort?.columnId === column.id
-                  const resizeEnabled = resizing !== undefined && column.resizable === true
+                  const resizeEnabled = canResize(column)
                   const width = widths[column.id] ?? column.width ?? 0
                   return (
                     <Table.Th
@@ -480,7 +451,7 @@ export function DataTable<T>({
                   {selection ? (
                     <Table.Td>
                       <SelectionCheckbox
-                        label={selection.getRowLabel(row)}
+                        label={selection.getRowLabel?.(row) ?? `Select ${columns[0] ? searchKey(row, columns[0]) || id : id}`}
                         checked={selectedIds.has(id)}
                         disabled={disabled}
                         onCheckedChange={(checked) => setRowSelected(id, checked)}
@@ -497,7 +468,18 @@ export function DataTable<T>({
         </div>
       )}
 
-      {!error && !loading && showPagination ? (
+      {error && status !== 'failed' && status !== 'waiting' ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-danger">
+          <span>{errorText(error, texts.failed)}</span>
+          <Button size="sm" onClick={keeping(retry)}>
+            {texts.retry}
+          </Button>
+        </div>
+      ) : null}
+
+      {status === 'ready' ? <MoreButton query={source} label={texts.more} keeping={keeping} /> : null}
+
+      {status !== 'failed' && status !== 'waiting' && showPagination ? (
         <Pagination
           page={effectivePage}
           pageCount={pageCount}

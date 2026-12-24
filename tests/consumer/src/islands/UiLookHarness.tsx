@@ -1,7 +1,8 @@
 import {
-  Button, Calendar, Checkbox, CheckboxGroup, Cluster, Container, Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger,
+  Button, Calendar, Checkbox, CheckboxGroup, Cluster, Container, DataTable, Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger,
   Divider, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field, Grid, Input, RadioGroup, Select, Stack, Switch, Tabs,
   TabsList, TabsTrigger,
+  QueryBoundary, type DateRange,
 } from '@openprim/ui-primitives'
 import { useState } from 'react'
 
@@ -10,6 +11,38 @@ const PLANS = [{ value: 'free', label: 'Free' }, { value: 'pro', label: 'Pro', d
 const NEWS = [{ value: 'offers', label: 'Offers' }, { value: 'tips', label: 'Tips' }, { value: 'press', label: 'Press', disabled: true }]
 
 const cards = (count: number) => Array.from({ length: count }, (_, index) => <p key={index} className="border border-border p-3">Card {index + 1}</p>)
+
+const ORDERS = [{ number: 'A-103', total: 40 }, { number: 'A-101', total: 120 }, { number: 'A-102', total: 7 }]
+
+function Trip() {
+  const [trip, setTrip] = useState<DateRange>()
+  const day = (date?: Date) => date?.toLocaleDateString('en-US') ?? '…'
+  return (
+    <div id="trip">
+      <Calendar mode="range" month={new Date(2026, 2, 1)} value={trip} onValueChange={setTrip} />
+      <p>Trip: {trip ? `${day(trip.from)} to ${day(trip.to)}` : 'none'}</p>
+    </div>
+  )
+}
+
+function Messages() {
+  const [state, setState] = useState<{ items: string[]; error: Error | null }>({ items: [], error: new Error('There was no answer.') })
+  const more = state.items.length === 1
+  return (
+    <QueryBoundary
+      title="Messages"
+      query={{
+        ...state,
+        loading: false,
+        reload: () => setState({ items: ['Hello'], error: null }),
+        hasMore: more,
+        loadMore: () => setState({ items: ['Hello', 'Good morning'], error: null }),
+      }}
+    >
+      {(items) => <ul>{items.map((item) => <li key={item}>{item}</li>)}</ul>}
+    </QueryBoundary>
+  )
+}
 
 export default function UiLookHarness() {
   const [picked, setPicked] = useState('nothing')
@@ -57,7 +90,19 @@ export default function UiLookHarness() {
         <Checkbox label="I accept the terms" error="Please accept the terms." required />
         <Switch label="Maintenance" hint="Visitors see a notice." defaultChecked />
         {/* This month has no days of another month around it. */}
-        <div id="calendar"><Calendar month={new Date(2026, 1, 1)} selected={new Date(2026, 1, 10)} /></div>
+        <div id="calendar"><Calendar month={new Date(2026, 1, 1)} defaultValue={new Date(2026, 1, 10)} /></div>
+        <Trip />
+        <DataTable
+          caption="Orders"
+          columns={[{ id: 'number', header: 'Number' }, { id: 'total', header: 'Total', cell: ({ total }) => `${total} €` }]}
+          rows={ORDERS}
+          rowId="number"
+          sortable
+          search="Search orders"
+          pageSize={2}
+          selection={{}}
+        />
+        <Messages />
       </Stack>
     </Container>
   )

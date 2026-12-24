@@ -2,7 +2,7 @@ import { assertCan, type Actor } from '@openprim/util/actor'
 import { handleCalls, maybe, number, object, read, refusal, shape, text, write, type CallOptions, type Reads } from '@openprim/util/calls'
 import { applyFieldGroupChange, createFieldGroup, previewFieldGroupChange, type FieldsDefinitionChangeOptions } from './definition-calls.js'
 import { groupDefinitionRef, resolveFieldGroups, type FieldGroupChangeStrategy, type FieldGroupPatch, type ResolvedFieldGroup } from './definition-lifecycle.js'
-import { createLocationResolverRegistry } from './location.js'
+import { createLocationResolverRegistry, type LocationContext } from './location.js'
 import type { FieldsDb } from './one-write.js'
 import type { RecordRef } from './model.js'
 import { getValues, setValues, type GroupedValues, type SetValuesOptions, type StoredValues } from './record-values.js'
@@ -41,6 +41,13 @@ const grouped: Reads<GroupedValues> = (value, field) => {
   return groups as GroupedValues
 }
 
+/** As `setValues` sees it: a rule about something that `where` does not tell counts for nothing. */
+function isTold(parameter: string, context: LocationContext): boolean {
+  if (parameter === 'actorRole') return context.actorRoles !== undefined
+  if (parameter.startsWith('taxonomy')) return context.taxonomy !== undefined
+  return (context as unknown as Record<string, unknown>)[parameter] !== undefined
+}
+
 /**
  * The server side of the field editors, at one address. `httpFields` of `@openprim/fields-react` speaks to it. Values need the right
  * `fields.edit`, and definitions what your `definitions.authorization` asks for.
@@ -60,9 +67,12 @@ export async function handleFields(request: Request, options: HandleFieldsOption
   return handleCalls(request, { ...options, texts: { ...TEXTS, ...options.texts } }, {
     getValues: read({ record }, async ({ record: ref }, actor): Promise<EditableValues> => {
       await assertMayEdit(ref, actor)
-      const context = { ...await options.where?.(ref), entityType: ref.type, entityId: ref.id }
+      const context: LocationContext = { ...await options.where?.(ref), entityType: ref.type, entityId: ref.id }
       const locations = createLocationResolverRegistry(), groups: ResolvedFieldGroup[] = []
-      for (const group of await resolveFieldGroups(db)) if (group.active && await locations.evaluate(group.location, context)) groups.push(group)
+      for (const group of await resolveFieldGroups(db)) {
+        const rules = group.location.filter((all) => all.every(({ parameter }) => isTold(parameter, context)))
+        if (group.active && await locations.evaluate(rules, context)) groups.push(group)
+      }
       return { ...await getValues(db, ref, { cloneResolver }), groups }
     }),
     setValues: write({ record, values: grouped, version: maybe(text) }, async ({ record: ref, values, version }, actor) => {

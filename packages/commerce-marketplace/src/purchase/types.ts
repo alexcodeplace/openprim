@@ -1,5 +1,5 @@
 import type { PostgresTransaction } from '@openprim/db'
-import type { ChargeRequest } from '@openprim/billing'
+import type { ChargeRequest, PaymentProvider } from '@openprim/billing'
 import type { Order, PriceMode } from '@openprim/commerce-orders'
 import type { OrderPaymentEvidence } from '@openprim/commerce-orders/finance'
 import type { PromoFunder } from '@openprim/commerce-promotions'
@@ -72,6 +72,8 @@ export interface PurchaseComposition<S extends PurchaseDbSchema> {
   markets: readonly PurchaseMarket[]
   programs: readonly PurchaseRewardProgram[]
   commission: CommissionPolicy
+  /** Your payment providers. The one of the market says before the order is made when it can never take the amount. */
+  payments?: readonly Pick<PaymentProvider, 'provider' | 'checkAmount'>[]
   /** For the fraud checks of `programs`. Without programs you need neither of the two. */
   fraudHost?(tx: PostgresTransaction<S>): ProgramFraudHostStore
   fraudConfig?: Record<string, AdapterConfig>

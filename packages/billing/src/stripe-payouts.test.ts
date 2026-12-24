@@ -32,6 +32,7 @@ describe('paying a partner through Stripe', () => {
     [{ type: 'StripePermissionError' }, { status: 'failed', code: 'STRIPE_REFUSED' }],
     [{ type: 'StripeConnectionError' }, { status: 'unknown', code: 'STRIPE_TRANSFER_UNCERTAIN' }],
     [{ type: 'StripeIdempotencyError', code: 'idempotency_key_in_use' }, { status: 'unknown', code: 'STRIPE_TRANSFER_UNCERTAIN' }],
+    [{ type: 'StripeInvalidRequestError', code: 'idempotency_key_in_use' }, { status: 'unknown', code: 'STRIPE_TRANSFER_UNCERTAIN' }],
     [new Error('socket hang up'), { status: 'unknown', code: 'STRIPE_TRANSFER_UNCERTAIN' }],
   ])('says it failed only when Stripe certainly moved nothing: %o', async (error, outcome) => {
     const { transfers, payments } = open()
