@@ -4,7 +4,7 @@ import { LabelPurchaseError } from '../errors.js'
 import type { CarrierAdapter } from '../seams.js'
 import type { FulfillmentSchema } from '../schema.js'
 import { assertUuid, type Label } from '../types.js'
-import { firstRow, rowToShipment } from './shipment.js'
+import { rowToShipment } from './shipment.js'
 
 function defaultIdempotencyKey(shipmentId: string): string {
   return `label:${shipmentId}`
@@ -14,7 +14,7 @@ async function loadShipment(
   db: TransactionalDatabase<FulfillmentSchema>,
   shipmentId: string,
 ) {
-  const res = await db.execute(sql`
+  const [row] = await db.execute(sql`
     SELECT
       id,
       order_id,
@@ -30,7 +30,6 @@ async function loadShipment(
     FROM shipment
     WHERE id = ${shipmentId}::uuid
   `)
-  const row = firstRow(res)
   if (!row || row.handling !== 'carrier') {
     throw new LabelPurchaseError(shipmentId, 'shipment not found or not carrier-managed')
   }

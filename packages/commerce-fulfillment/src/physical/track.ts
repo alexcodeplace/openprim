@@ -5,7 +5,7 @@ import { FulfillmentValidationError } from '../errors.js'
 import type { CarrierAdapter } from '../seams.js'
 import type { FulfillmentSchema } from '../schema.js'
 import { assertUuid, type CarrierTrackResult } from '../types.js'
-import { firstRow, rowToShipment } from './shipment.js'
+import { rowToShipment } from './shipment.js'
 
 export async function trackShipment(
   db: TransactionalDatabase<FulfillmentSchema>,
@@ -14,7 +14,7 @@ export async function trackShipment(
 ): Promise<CarrierTrackResult> {
   assertUuid(shipmentId, 'shipmentId')
 
-  const res = await db.execute(sql`
+  const [row] = await db.execute(sql`
     SELECT
       id,
       order_id,
@@ -30,7 +30,6 @@ export async function trackShipment(
     FROM shipment
     WHERE id = ${shipmentId}::uuid
   `)
-  const row = firstRow(res)
   if (!row || row.handling !== 'carrier') {
     throw new FulfillmentValidationError('shipment')
   }

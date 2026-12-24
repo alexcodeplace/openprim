@@ -14,7 +14,7 @@ export interface CommentAggregate {
 }
 
 export interface CommentAggregateDatabase {
-  execute(query: SQLWrapper): PromiseLike<unknown>
+  execute(query: SQLWrapper): PromiseLike<readonly Record<string, unknown>[]>
 }
 
 export type CommentAggregateOptions = CommentOptions & {
@@ -112,7 +112,7 @@ export async function countCommentsByTargets(
   // Both engines expose object keys through json_each. One JSON binding keeps a
   // full 100-target page below D1's parameter limit and preserves exact pairs.
   const targetJson = JSON.stringify(Object.fromEntries(targetsByType))
-  const response = await db.execute(sql`
+  const rows = await db.execute(sql`
     SELECT ${comments.targetType} AS target_type, ${comments.targetId} AS target_id, ${countColumns}
     FROM ${comments}
     WHERE (${comments.targetType}, ${comments.targetId}) IN (
@@ -122,15 +122,7 @@ export async function countCommentsByTargets(
     ) AND ${visibility}
     GROUP BY ${comments.targetType}, ${comments.targetId}
   `)
-  const rows: unknown = Array.isArray(response) ? response : (response as { rows?: unknown } | null)?.rows
-  if (!Array.isArray(rows)) {
-    throw new CommentValidationError('aggregate', 'database returned an invalid row set')
-  }
-  for (const row of rows as unknown[]) {
-    if (typeof row !== 'object' || row === null) {
-      throw new CommentValidationError('aggregate', 'database returned an invalid row')
-    }
-    const fields = row as Record<string, unknown>
+  for (const fields of rows) {
     const key = JSON.stringify([fields.target_type, fields.target_id])
     if (!Object.hasOwn(result, key)) {
       throw new CommentValidationError('aggregate', 'database returned an unexpected target')

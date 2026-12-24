@@ -8,7 +8,7 @@ import type { ShippingService } from '@openprim/commerce-fulfillment/shipping'
 import type { ManualShipmentCommand } from '../manual.js'
 import type { CommissionPolicy } from '@openprim/affiliate'
 import type { AdapterConfig } from '@openprim/affiliate/fraud'
-import type { ProgramConversion, ProgramFraudHostStore, ProgramRewardPolicy } from '../conversions.js'
+import type { ProgramConversion, ProgramConversionView, ProgramFraudHostStore, ProgramRewardPolicy } from '../conversions.js'
 import type { TaxRateEvidence } from '@openprim/tax/line-pricing'
 import type { PurchaseDbSchema } from './schema.js'
 
@@ -130,6 +130,8 @@ export interface PurchaseWorkPage { items: { purchaseId: string; orderId: string
 export type PurchaseChange = { kind: 'paid' } | { kind: 'refund'; refundId: string } | { kind: 'shipment'; shipmentId: string; operationId: string }
 export interface PurchaseChangedEvent { purchaseId: string; orderId: string; event: PurchaseChange }
 export interface PurchaseProgramResults { purchaseId: string; conversions: ProgramConversion[] }
+/** What `getPurchaseProgramResults` shows: everything to an administrator, and to the buyer how each reward stands. */
+export interface PurchaseProgramResultsView { purchaseId: string; conversions: ProgramConversionView[] }
 export interface AdvancePurchaseShipmentInput { purchaseId: string; shipmentId: string; operationId: string; command: ManualShipmentCommand }
 
 /** Service-owned original seller obligation, independent of the mutable current vendor profile. */

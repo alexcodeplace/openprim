@@ -59,7 +59,7 @@ async function credit(amountMinor = 3000n, ownerRef = BUYER, purpose = 'referral
 }
 async function campaign(vendorId: string | null = null, basisPoints = 1000, first = false) {
   return db.transaction(tx => createPromotion(tx, { vendorId }, { operationId: crypto.randomUUID(),
-    definition: { code: vendorId === null ? 'PROMO' : 'VENDORPROMO', kind: 'percentage', valueBps: basisPoints,
+    definition: { code: vendorId === null ? 'PROMO' : 'VENDORPROMO', kind: 'percentage', percent: basisPoints / 100,
       scope: { kind: 'all' }, eligibility: { firstPurchaseOnly: first }, active: true, maxUses: 5, perUserCap: 1 }, recipientUserIds: [] }))
 }
 async function partners() {
@@ -238,18 +238,18 @@ describe('complete physical purchase composition', () => {
     await db.update(variantPrice).set({ priceMode: 'inclusive' }).where(eq(variantPrice.variantId, SKU_A))
     await expect(prepare(deps(), input)).rejects.toBeDefined()
     await db.update(variantPrice).set({ priceMode: 'exclusive' }).where(eq(variantPrice.variantId, SKU_A))
-    await db.update(inventoryItem).set({ vendorId: VENDOR_B }).where(eq(inventoryItem.skuId, SKU_A))
+    await db.update(inventoryItem).set({ vendorId: VENDOR_B }).where(eq(inventoryItem.variantId, SKU_A))
     await expect(prepare(deps(), input)).rejects.toBeDefined()
     expect(await db.select().from(promoReservation)).toHaveLength(0)
     expect(await db.select().from(order)).toHaveLength(0)
   })
 
   it('does not oversell or silently treat missing stock as unlimited', async () => {
-    await db.update(inventoryItem).set({ quantityTotal: 1 }).where(eq(inventoryItem.skuId, SKU_A))
+    await db.update(inventoryItem).set({ quantityTotal: 1 }).where(eq(inventoryItem.variantId, SKU_A))
     await prepare()
     await expect(prepare(deps(), request('second'))).rejects.toBeDefined()
     expect(await db.select().from(order)).toHaveLength(1)
-    await db.delete(inventoryItem).where(eq(inventoryItem.skuId, SKU_B))
+    await db.delete(inventoryItem).where(eq(inventoryItem.variantId, SKU_B))
     await expect(db.transaction(tx => preparePurchase(tx, deps(), { userId: OTHER, capabilities: [] }, request('other'), attribution))).rejects.toBeDefined()
     expect(await db.select().from(order)).toHaveLength(1)
   })
@@ -272,7 +272,7 @@ describe('complete physical purchase composition', () => {
     // The timer for purchases that nobody pays.
     await db.transaction(tx => cancelReadyPurchase(tx, deps(), system, sellerQuote.id))
     const oversized = await db.transaction(tx => createPromotion(tx, { vendorId: null }, { operationId: 'unfunded',
-      definition: { code: 'UNFUNDED', kind: 'percentage', valueBps: 9000, scope: { kind: 'all' }, eligibility: {}, active: true }, recipientUserIds: [] }))
+      definition: { code: 'UNFUNDED', kind: 'percentage', percent: 90, scope: { kind: 'all' }, eligibility: {}, active: true }, recipientUserIds: [] }))
     await expect(prepare(deps(), { ...request('unfunded'), promotion: { code: oversized.promotion.code, vendorId: null } }))
       .rejects.toMatchObject({ code: 'PURCHASE_UNAVAILABLE' })
     expect((await db.select().from(promo).where(eq(promo.id, oversized.promotion.id)))[0]?.uses).toBe(0)
@@ -462,7 +462,10 @@ describe('complete physical purchase composition', () => {
       run: async (payload) => { await db.transaction(tx => reconcilePurchasePrograms(tx, config, payload.purchaseId)) } } } })
     expect(await jobs.run()).toEqual({ done: 1, failed: 0 })
     expect(await jobs.run()).toEqual({ done: 0, failed: 0 })
-    const resultViews = await getPurchaseProgramResults(db, actor, view.id)
+    const resultViews = await getPurchaseProgramResults(db, system, view.id)
+    const [shown] = (await getPurchaseProgramResults(db, actor, view.id))!.conversions
+    expect(shown).toMatchObject({ state: 'credited', programKey: 'partners' })
+    for (const key of ['beneficiaryUserId', 'nominalMinor', 'creditedMinor', 'reversedMinor', 'accountId', 'creditId']) expect(shown).not.toHaveProperty(key)
     expect(resultViews?.conversions[0]).toMatchObject({ state: 'credited', creditedMinor: 30n, withdrawableAt: null })
     const accountId = resultViews!.conversions[0]!.accountId!
     expect((await getAccountBalance(db, { accountId, ownerRef: REFERRER })).maturedMinor).toBe(30n)
@@ -502,7 +505,7 @@ describe('complete physical purchase composition', () => {
     rewards = await db.transaction(tx => reconcilePurchasePrograms(tx, config, view.id))
     expect(rewards.conversions[0]).toMatchObject({ id: original.id, creditedMinor: 30n, reversedMinor: 20n })
     expect((await getAccountBalance(db, { accountId: original.accountId!, ownerRef: REFERRER })).maturedMinor).toBe(10n)
-    expect((await db.select().from(inventoryItem).where(eq(inventoryItem.skuId, SKU_A)))[0]?.quantitySold).toBe(1)
+    expect((await db.select().from(inventoryItem).where(eq(inventoryItem.variantId, SKU_A)))[0]?.quantitySold).toBe(1)
   })
 
   it('uses the original signup promise without a current cookie and limits the resulting credit to the first purchase', async () => {

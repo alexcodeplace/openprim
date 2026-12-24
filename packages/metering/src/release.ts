@@ -1,5 +1,5 @@
-import { sql, type SQLWrapper } from 'drizzle-orm'
-import type { Schema } from '@openprim/db'
+import { sql } from 'drizzle-orm'
+import type { Schema, Transaction } from '@openprim/db'
 import {
   isMeteringError,
   MeteringStorageError,
@@ -16,12 +16,7 @@ export type ReleaseDeps<S extends Schema = Record<string, never>> = {
 }
 
 type SqlRow = Record<string, unknown>
-type SqlExecutor = { execute(query: SQLWrapper): Promise<unknown> }
-
-function firstRow(result: unknown): SqlRow | undefined {
-  const rows = (Array.isArray(result) ? result : (result as { rows?: SqlRow[] }).rows) ?? []
-  return rows[0]
-}
+type SqlExecutor = Pick<Transaction, 'execute'>
 
 function assertReservationId(reservationId: string): void {
   if (typeof reservationId !== 'string' || reservationId.trim() === '') {
@@ -42,12 +37,11 @@ async function findReservationLocator(
   tx: SqlExecutor,
   reservationId: string,
 ): Promise<{ key: CounterKey; idempotencyKey: string } | undefined> {
-  const result = await tx.execute(sql`
+  const [row] = await tx.execute(sql`
     SELECT tenant_id, account, meter, period_id, idempotency_key
     FROM metering_reservation
     WHERE id = ${reservationId}
   `)
-  const row = firstRow(result)
   if (!row) return undefined
   return {
     key: keyFromRow(row),
@@ -86,13 +80,13 @@ async function releaseInTransaction(
   }
 
   await applyDelta(tx, locator.key, { reserved: -reservation.reservedUnits })
-  const updateResult = await tx.execute(sql`
+  const [updated] = await tx.execute(sql`
     UPDATE metering_reservation
     SET status = 'released'
     WHERE id = ${reservationId} AND status = 'reserved'
     RETURNING id
   `)
-  if (!firstRow(updateResult)?.id) {
+  if (!updated) {
     throw new MeteringStorageError('reservation disappeared during release', new Error(reservationId))
   }
 }

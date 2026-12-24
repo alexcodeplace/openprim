@@ -66,7 +66,7 @@ export async function markSent<S extends FulfillmentDbSchema>(tx: PostgresTransa
   getTransactionIdentity(tx)
   const { orderId, lineIds, trackingNumber, carrierName } = snapshot(input)
   const { vendorId } = record(actor, 'actor')
-  const manages = Array.isArray(actor.capabilities) && can(actor, 'orders.manage')
+  const manages = can(actor, 'orders.manage')
 
   // A refund locks the order first too. It either waits for this, or is seen below.
   const [purchase] = await tx.select({ status: order.status, total: order.total, chargeRef: order.chargeRef })

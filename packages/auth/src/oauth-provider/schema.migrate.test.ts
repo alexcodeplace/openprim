@@ -23,9 +23,9 @@ it('pushSchema leaves a table alone that has the same name and is not ours', asy
   const db = createPgliteClient({ schema: oauthProviderSchema })
   await db.execute(sql`CREATE TABLE oauth_codes (id text PRIMARY KEY, code text)`)
   await expect(pushSchema(db)).rejects.toMatchObject({ cause: { code: '42703' } })
-  const { rows } = await db.execute(sql`SELECT column_name FROM information_schema.columns WHERE table_name = 'oauth_codes' ORDER BY 1`)
+  const rows = await db.execute(sql`SELECT column_name FROM information_schema.columns WHERE table_name = 'oauth_codes' ORDER BY 1`)
   expect(rows.map((row) => row.column_name)).toEqual(['code', 'id'])
-  expect((await db.execute(sql`SELECT to_regclass('oauth_tokens') AS tokens`)).rows).toEqual([{ tokens: null }])
+  expect(await db.execute(sql`SELECT to_regclass('oauth_tokens') AS tokens`)).toEqual([{ tokens: null }])
 })
 
 describe('oauthProviderMigrationSql', () => {

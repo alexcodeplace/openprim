@@ -19,7 +19,8 @@ export interface Promo {
   id: string
   code: string
   kind: PromoKind
-  valueBps?: number
+  /** For `percentage`: `10`, or `'12.5'`, with at most two decimals. What you read back is a number. */
+  percent?: number | string
   valueAmount?: bigint
   currency?: string
   /** Percentage promos only: maximum discount granted, in minor units. */

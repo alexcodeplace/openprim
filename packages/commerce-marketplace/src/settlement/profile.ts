@@ -18,7 +18,7 @@ export async function applySeller<S extends MarketplaceSettlementSchema>(tx: Pos
   const requestHash = await v.hash(request)
   return safely(() => tx.transaction(async scoped => {
     // Two applications of one user wait for each other, so that a repeated one finds the first.
-    await lock(scoped, `seller-application:${actor.userId}`)
+    await lock(scoped, `@openprim/commerce-marketplace:seller-application ${actor.userId}`)
     const existing = await ownedVendor(scoped, actor.userId, true)
     if (existing) {
       const [profile] = await scoped.select().from(sellerProfile).where(eq(sellerProfile.vendorId, existing.id)).limit(1)

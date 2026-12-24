@@ -3,9 +3,9 @@ import type { Logger } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { Schema, TransactionalDatabase } from '../index.js'
-import { withTransactionIdentity } from '../transaction.js'
+import { withTransactionIdentity, type Executes } from '../transaction.js'
 
-type PostgresJsTransactionalDatabase<S extends Schema> = Omit<PostgresJsDatabase<S>, 'transaction'> & {
+type PostgresJsTransactionalDatabase<S extends Schema> = Omit<PostgresJsDatabase<S>, 'transaction' | 'execute'> & Executes & {
   transaction: TransactionalDatabase<S>['transaction']
 }
 

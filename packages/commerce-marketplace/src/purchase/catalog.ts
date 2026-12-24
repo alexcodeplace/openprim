@@ -50,7 +50,7 @@ export async function catalog<S extends PurchaseDbSchema>(tx: PostgresTransactio
   v.money(lines.reduce((sum, line) => sum + line.unitAmountMinor * BigInt(line.quantity), 0n), 'cartTotal')
   // All inventory locks precede any promotion/account lock for both preparation and completion.
   for (const line of lines.slice().sort((a, b) => a.variantId.localeCompare(b.variantId))) {
-    const [stock] = await tx.select().from(inventoryItem).where(eq(inventoryItem.skuId, line.variantId)).for('update')
+    const [stock] = await tx.select().from(inventoryItem).where(eq(inventoryItem.variantId, line.variantId)).for('update')
     if (!stock || stock.vendorId !== line.vendorId) throw new PurchaseError('PURCHASE_UNAVAILABLE', 'inventory')
   }
   return { lines, vendors }

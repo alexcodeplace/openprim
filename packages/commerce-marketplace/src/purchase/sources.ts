@@ -61,18 +61,18 @@ export function stockReader<S extends PurchaseDbSchema>(deps: PurchaseCompositio
     const line = source.lines.find(line => line.stockReservationId === target.reservationId)
     if (!line) return null
     if (row.state === 'paid') integrity(source.finance.status === 'paid' && source.finance.paidAt?.getTime() === row.paidAt?.getTime())
-    return { reservationId: target.reservationId, holderRef: target.holderRef, skuId: line.variantId, qty: line.quantity, state: sourceState(row) }
+    return { reservationId: target.reservationId, holderRef: target.holderRef, variantId: line.variantId, qty: line.quantity, state: sourceState(row) }
   } }
 }
 /** Hold all cross-owner resources in the same order before entering account or source effect bodies. */
 export async function lockOriginalReservations<S extends PurchaseDbSchema>(tx: PostgresTransaction<S>, source: PurchaseSnapshot): Promise<void> {
   const sorted = source.lines.slice().sort((a, b) => a.variantId.localeCompare(b.variantId))
   for (const line of sorted) {
-    const [item] = await tx.select().from(inventoryItem).where(eq(inventoryItem.skuId, line.variantId)).for('update')
+    const [item] = await tx.select().from(inventoryItem).where(eq(inventoryItem.variantId, line.variantId)).for('update')
     integrity(item !== undefined && item.vendorId === line.vendorId)
     const [held] = await tx.select().from(stockReservation).where(and(eq(stockReservation.id, line.stockReservationId!),
       eq(stockReservation.holderRef, stockHolder(source.row.id)))).for('update')
-    integrity(held !== undefined && held.skuId === line.variantId && held.qty === line.quantity)
+    integrity(held !== undefined && held.variantId === line.variantId && held.qty === line.quantity)
   }
   if (source.row.promotionReservationId !== null) {
     const [reservation] = await tx.select().from(promoReservation).where(eq(promoReservation.id, source.row.promotionReservationId))

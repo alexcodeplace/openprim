@@ -75,13 +75,11 @@ describe('buyShippingLabel', () => {
       (e: unknown) => isLabelPurchaseError(e),
     )
 
-    const pending = await db.execute(sql`
+    const rows = await db.execute(sql`
       SELECT status, label_id, tracking_number
       FROM shipment
       WHERE id = ${shipment.id}::uuid
     `)
-
-    const rows = (Array.isArray(pending) ? pending : (pending as { rows?: unknown[] }).rows) ?? []
     const row = rows[0] as { status: string; label_id: string | null; tracking_number: string | null }
     expect(row.status).toBe('pending')
     expect(row.label_id).toBeNull()

@@ -135,7 +135,7 @@ it('books a PayPal refund once, however often the shop does it', async () => {
     if (result.kind !== 'refunded') throw new Error(result.kind)
     await confirmRefund(result.refundKey, result, { ledger })
   }
-  const { rows } = await db.execute(sql`SELECT count(*)::int AS entries FROM ledger_entries e JOIN refund_intent r ON r.refund_key = e.idempotency_key WHERE r.order_id = ${order.order.id}`) as unknown as { rows: { entries: number }[] }
+  const rows = await db.execute(sql`SELECT count(*)::int AS entries FROM ledger_entries e JOIN refund_intent r ON r.refund_key = e.idempotency_key WHERE r.order_id = ${order.order.id}`)
   expect(rows).toEqual([{ entries: 1 }])
 })
 
@@ -149,7 +149,7 @@ describe('the query of the README', () => {
   const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8')
   const query = /```sql\n(WITH booked[\s\S]*?)```/.exec(readme)![1]!
   type Row = { refund: string; currency: string; amount: string | number | bigint; too_much: string | number | bigint; keys: string[] }
-  const find = async () => (await db.execute(sql.raw(query)) as unknown as { rows: Row[] }).rows
+  const find = () => db.execute<Row>(sql.raw(query))
 
   it('finds refunds that were booked twice, and the correction ends it', async () => {
     const [twice, purchase, once, open] = [await paidOrder(db), await paidOrder(db), await paidOrder(db), await paidOrder(db)]

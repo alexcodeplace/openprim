@@ -19,7 +19,7 @@ const grantDeps: WelcomeDependencies<WelcomeFixtureSchema> = { source: signupRea
 const commission = { resolve: ({ amountPaidMinor }: { amountPaidMinor: bigint }) => amountPaidMinor / 10n }
 const admin = { userId: ADMIN, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }
 const freeze = (userId: string, checkoutId = 'bound-checkout', programKey = 'friends') => db.transaction(tx =>
-  freezeSignupReferralConversion<WelcomeFixtureSchema>(tx, { source: purchaseReader, commission }, { userId, capabilities: [] }, { checkoutId, buyerUserId: userId, programKey }))
+  freezeSignupReferralConversion<WelcomeFixtureSchema>(tx, { source: purchaseReader, commission }, admin, { checkoutId, buyerUserId: userId, programKey }))
 async function registered(hold = false) {
   const signup = await newSignup(db)
   unavailable = hold
@@ -63,7 +63,8 @@ describe('welcome durable signup-to-purchase attribution', () => {
     const resolve = vi.fn<CommissionPolicy['resolve']>(({ amountPaidMinor }) => amountPaidMinor / 10n)
     const frozen = await db.transaction(tx => freezeSignupReferralConversion<WelcomeFixtureSchema>(tx, { source: purchaseReader, commission: { resolve } },
       { userId: user.userId, capabilities: [] }, { checkoutId: 'historical-policy-order', buyerUserId: user.userId, programKey: promised.programKey }))
-    expect(frozen.nominalMinor).toBe(199n)
+    expect(frozen).not.toHaveProperty('nominalMinor')
+    expect((await db.select().from(programConversion))[0]?.nominalMinor).toBe(199n)
     expect(resolve).toHaveBeenCalledTimes(2)
     for (const [input] of resolve.mock.calls) {
       expect(input.context).toMatchObject({ programKey: promised.programKey, policyVersion: 'original-promise-v1' })
@@ -244,7 +245,8 @@ describe('welcome durable signup-to-purchase attribution', () => {
       configured.resolve = () => 400n
       return pending
     })
-    expect(frozen.nominalMinor).toBe(200n)
+    expect(frozen.state).toBe('frozen')
+    expect((await db.select().from(programConversion))[0]?.nominalMinor).toBe(200n)
   })
 
   it('captures the authenticated subject, and takes a permission only from a list', async () => {
@@ -260,7 +262,10 @@ describe('welcome durable signup-to-purchase attribution', () => {
       actor.userId = BENEFICIARY
       return work
     })
-    expect(result.beneficiaryUserId).toBe(BENEFICIARY)
-    expect((await db.select().from(programConversion))[0]?.buyerUserId).toBe(user.userId)
+    // The buyer doesn't learn who the partner is, also when the call is repeated.
+    expect(result).not.toHaveProperty('beneficiaryUserId')
+    expect(await db.transaction(tx => freezeSignupReferralConversion<WelcomeFixtureSchema>(tx, { source: purchaseReader, commission },
+      { userId: user.userId, capabilities: [] }, { checkoutId: 'bound-checkout', buyerUserId: user.userId, programKey: 'friends' }))).toEqual(result)
+    expect((await db.select().from(programConversion))[0]).toMatchObject({ buyerUserId: user.userId, beneficiaryUserId: BENEFICIARY })
   })
 })

@@ -14,26 +14,26 @@ describe.each([['read committed', 'done'], ['repeatable read', 'STOCK_RESERVATIO
   const at = <T>(work: (tx: Tx) => Promise<T>) => pg.db.transaction(work, { isolationLevel })
   const outcome = (work: Promise<unknown>) => work.then(() => 'done', (error: { code?: string }) => error.code ?? String(error))
   /** `late` has looked at the stock already when another buyer takes some of it. */
-  const overtaken = (skuId: string, buyer: string, late: (tx: Tx) => Promise<unknown>) => at(async (tx) => {
+  const overtaken = (variantId: string, buyer: string, late: (tx: Tx) => Promise<unknown>) => at(async (tx) => {
     await tx.execute(sql`SELECT count(*) FROM inventory_item`)
-    await at((other) => reserve(other, { skuId, qty: 1, holderRef: buyer, now: new Date() }))
+    await at((other) => reserve(other, { variantId, qty: 1, holderRef: buyer, now: new Date() }))
     return late(tx)
   })
 
   it('reports another buyer of the same item as a retry, not as broken data', async () => {
-    const skuId = crypto.randomUUID()
-    await pg.db.transaction((tx) => setInventory(tx, { skuId, quantityTotal: 3 }))
-    const held = await at((tx) => reserve(tx, { skuId, qty: 1, holderRef: 'paying', now: new Date() }))
+    const variantId = crypto.randomUUID()
+    await pg.db.transaction((tx) => setInventory(tx, { variantId, quantityTotal: 3 }))
+    const held = await at((tx) => reserve(tx, { variantId, qty: 1, holderRef: 'paying', now: new Date() }))
     const target = { reservationId: held.reservationId, holderRef: 'paying' }
-    const source = (state: StockCommitmentFacts['state']): StockCommitmentReader<InventorySchema> => ({ readCommitment: async () => ({ ...target, skuId, qty: 1, state }) })
+    const source = (state: StockCommitmentFacts['state']): StockCommitmentReader<InventorySchema> => ({ readCommitment: async () => ({ ...target, variantId, qty: 1, state }) })
     const commit = (tx: Tx) => commitStockReservation<InventorySchema>(tx, source('committed'), target)
     const pay = (tx: Tx) => reconcileStockReservation<InventorySchema>(tx, source('paid'), target)
 
-    expect(await outcome(overtaken(skuId, 'other-1', commit))).toBe(overtakenBy)
+    expect(await outcome(overtaken(variantId, 'other-1', commit))).toBe(overtakenBy)
     await at(commit)
-    expect(await outcome(overtaken(skuId, 'other-2', pay))).toBe(overtakenBy)
+    expect(await outcome(overtaken(variantId, 'other-2', pay))).toBe(overtakenBy)
     await at(pay)
-    const [item] = await pg.db.select().from(inventoryItem).where(sql`${inventoryItem.skuId} = ${skuId}::uuid`)
-    expect([item?.quantitySold, await getAvailability(pg.db, skuId)]).toEqual([1, 0])
+    const [item] = await pg.db.select().from(inventoryItem).where(sql`${inventoryItem.variantId} = ${variantId}::uuid`)
+    expect([item?.quantitySold, await getAvailability(pg.db, variantId)]).toEqual([1, 0])
   })
 })

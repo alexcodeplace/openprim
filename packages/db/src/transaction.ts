@@ -1,5 +1,13 @@
+import type { SQLWrapper } from 'drizzle-orm'
+
 export type TransactionIdentity = {
   readonly $platformTransactionIdentity: 'v1'
+}
+
+/** SQL that you wrote yourself. */
+export type Executes = {
+  /** Gives a plain list of rows, whatever the driver. To know which rows a change has changed, end it with `RETURNING id`. */
+  execute<Row extends Record<string, unknown> = Record<string, unknown>>(query: SQLWrapper | string): Promise<readonly Row[]>
 }
 
 /** Structural phantom marker; runtime authenticity is callback-scoped. */
@@ -148,16 +156,37 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
   ) && typeof Reflect.get(value, 'then') === 'function'
 }
 
-function normalizeRows(result: unknown): unknown {
-  if (
-    typeof result === 'object' &&
-    result !== null &&
-    'rows' in result &&
-    Array.isArray(result.rows)
-  ) {
-    return result.rows
+/** Most drivers give an object that has the list in `rows`. */
+function plainRows(result: unknown): unknown {
+  const rows: unknown = typeof result === 'object' && result !== null && 'rows' in result && Array.isArray(result.rows) ? result.rows : result
+  // postgres-js gives a list of its own kind, which also knows the command and the columns.
+  return Array.isArray(rows) && Object.getPrototypeOf(rows) !== Array.prototype ? [...rows as unknown[]] : rows
+}
+
+type WithPlainRows<T> = T extends { execute: unknown } ? Omit<T, 'execute'> & Executes : T
+
+/** Makes `execute` of a Drizzle client give plain rows. */
+export function withPlainRows<T extends object>(client: T): WithPlainRows<T> {
+  const execute: unknown = Reflect.get(client, 'execute')
+  if (typeof execute === 'function') {
+    Object.defineProperty(client, 'execute', {
+      configurable: true,
+      value: (...args: unknown[]) => {
+        const query = Reflect.apply(execute, client, args) as PromiseLike<unknown> & {
+          execute?: () => Promise<unknown>
+          mapResult?: (result: unknown, isFromBatch?: boolean) => unknown
+        }
+        if (typeof query.execute !== 'function') return Promise.resolve(query).then(plainRows)
+        // It stays a query of Drizzle, which runs when it is awaited and also fits into `batch` of Neon.
+        return Object.create(query, {
+          execute: { value: async () => plainRows(await query.execute!()) },
+          mapResult: { value: (result: unknown, isFromBatch?: boolean) => plainRows(query.mapResult!(result, isFromBatch)) },
+        }) as unknown
+      },
+      writable: true,
+    })
   }
-  return result
+  return client as WithPlainRows<T>
 }
 
 function guardValue<T>(
@@ -280,7 +309,7 @@ export function createFacade<T extends object>(
               throw new TransactionCapabilityError('inactive')
             }
             return trackOperation(
-              Promise.resolve(execute.apply(raw, args)).then(normalizeRows),
+              Promise.resolve(execute.apply(raw, args)).then(plainRows),
             )
           } catch (error) {
             const rejection = Promise.reject(error)
@@ -434,15 +463,16 @@ async function runTransaction<T extends object, R>(
 }
 
 /**
- * Brands a driver-built handle so its transactions carry platform transaction identity. First-party
+ * Brands a driver-built handle so its transactions carry platform transaction identity, and its `execute` gives plain rows. First-party
  * adapters apply it for you. It is public because a consumer that constructs its own driver client — a
  * real-Postgres test harness, or any driver with no first-party adapter — otherwise cannot produce a
  * value satisfying `TransactionalDatabase`, and reaching into `db/src` for it breaks the moment the
  * package is consumed as published `dist`.
  */
-export function withTransactionIdentity<T extends object>(database: T): T {
+export function withTransactionIdentity<T extends object>(database: T): WithPlainRows<T> {
+  const branded = withPlainRows(database)
   const transaction = (database as T & TransactionalHandle).transaction
-  if (transaction === undefined) return database
+  if (transaction === undefined) return branded
 
   Object.defineProperty(database, clientKey, { configurable: true, value: true })
   Object.defineProperty(database, 'transaction', {
@@ -454,5 +484,5 @@ export function withTransactionIdentity<T extends object>(database: T): T {
     writable: true,
   })
 
-  return database
+  return branded
 }

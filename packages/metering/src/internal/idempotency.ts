@@ -1,4 +1,4 @@
-import type { SQLWrapper } from 'drizzle-orm'
+import type { Transaction } from '@openprim/db'
 import { sql } from 'drizzle-orm'
 import type { Reservation as MeteringReservation } from '../types.js'
 import { asBigint } from './bigint.js'
@@ -16,17 +16,9 @@ export type FingerprintInput = {
 
 export type Reservation = MeteringReservation & { fingerprint: string }
 
-type SqlExecutor = {
-  execute(query: SQLWrapper): Promise<unknown>
-}
+type SqlExecutor = Pick<Transaction, 'execute'>
 
 type SqlRow = Record<string, unknown>
-
-function firstRow(result: unknown): SqlRow | undefined {
-  const rows = (Array.isArray(result) ? result : (result as { rows?: SqlRow[] }).rows) ?? []
-  return rows[0]
-}
-
 
 function asDate(value: unknown, field: string): Date {
   const date = value instanceof Date ? new Date(value.getTime()) : new Date(String(value))
@@ -87,7 +79,7 @@ export async function findByIdempotencyKey(
   tenantId: string,
   key: string,
 ): Promise<Reservation | undefined> {
-  const result = await q.execute(sql`
+  const [row] = await q.execute(sql`
     SELECT
       id,
       tenant_id,
@@ -111,6 +103,5 @@ export async function findByIdempotencyKey(
       AND idempotency_key = ${key}
     FOR UPDATE
   `)
-  const row = firstRow(result)
   return row ? toReservation(row) : undefined
 }

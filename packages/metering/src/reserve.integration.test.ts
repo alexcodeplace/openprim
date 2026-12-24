@@ -152,10 +152,6 @@ async function startPg(): Promise<{
   } catch (error) { await stop(); throw error }
 }
 
-function rows(result: unknown): Array<Record<string, unknown>> {
-  return (Array.isArray(result) ? result : (result as { rows?: Array<Record<string, unknown>> }).rows) ?? []
-}
-
 function asBigint(value: unknown): bigint {
   return typeof value === 'bigint' ? value : BigInt(String(value))
 }
@@ -278,16 +274,14 @@ describe('reserve concurrency (real Postgres)', () => {
     expect(isQuotaExhaustedError((results[1] as PromiseRejectedResult).reason)).toBe(true)
     expect(secondReadBeforeRelease).toBe(false)
 
-    const counter = rows(
-      await db.execute(sql`
-        SELECT committed, reserved
-        FROM metering_counter
-        WHERE tenant_id = ${SUBJECT.tenantId}
-          AND account = ${SUBJECT.account}
-          AND meter = ${METER}
-          AND period_id = ${PERIOD.id}
-      `),
-    )[0]
+    const [counter] = await db.execute(sql`
+      SELECT committed, reserved
+      FROM metering_counter
+      WHERE tenant_id = ${SUBJECT.tenantId}
+        AND account = ${SUBJECT.account}
+        AND meter = ${METER}
+        AND period_id = ${PERIOD.id}
+    `)
     const committed = asBigint(counter?.committed)
     const reserved = asBigint(counter?.reserved)
     expect(committed + reserved).toBeLessThanOrEqual(POLICY.includedUnits)

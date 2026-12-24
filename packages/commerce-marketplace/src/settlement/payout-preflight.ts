@@ -22,7 +22,7 @@ export async function sellerSourcePreflight<S extends MarketplaceSettlementSchem
   if (!seller || seller.ownerUserId !== row.ownerUserId || seller.status !== 'approved') changed()
   const owned = await payoutView(tx, row)
   if (owned.provider !== payout.provider || owned.recipient.kind !== payout.recipient.kind || owned.recipient.id !== payout.recipient.id) changed()
-  const raw: unknown = await tx.execute(sql`SELECT (
+  const rows = await tx.execute(sql`SELECT (
     EXISTS (
       SELECT 1 FROM seller_earning e
       LEFT JOIN purchase_session p ON p.id=e.purchase_id
@@ -65,7 +65,5 @@ export async function sellerSourcePreflight<S extends MarketplaceSettlementSchem
           AND e.vendor_id=${row.vendorId}::uuid AND e.owner_user_id=${row.ownerUserId}::uuid)
     )
   ) AS invalid`)
-  const result: unknown = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? (raw as { rows?: unknown }).rows : undefined
-  if (!Array.isArray(result) || result.length !== 1 || !result[0] || typeof result[0] !== 'object'
-    || (result[0] as { invalid?: unknown }).invalid !== false) changed()
+  if (rows.length !== 1 || rows[0]?.invalid !== false) changed()
 }

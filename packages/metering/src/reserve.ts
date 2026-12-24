@@ -32,13 +32,6 @@ type ReserveInput = {
   expiresAt: Date
 }
 
-type SqlRow = Record<string, unknown>
-
-function firstRow(result: unknown): SqlRow | undefined {
-  const rows = (Array.isArray(result) ? result : (result as { rows?: SqlRow[] }).rows) ?? []
-  return rows[0]
-}
-
 function isValidDate(value: unknown): value is Date {
   return value instanceof Date && Number.isFinite(value.getTime())
 }
@@ -112,11 +105,6 @@ function publicReservation(stored: StoredReservation): Reservation {
   return reservation
 }
 
-function insertResultId(result: unknown): string | undefined {
-  const id = firstRow(result)?.id
-  return id === undefined || id === null ? undefined : String(id)
-}
-
 /** `created` is false when there was a reservation for the same request already. */
 export async function reserveOnce<S extends Schema = Record<string, never>>(
   deps: ReserveDeps<S>,
@@ -188,7 +176,7 @@ export async function reserveOnce<S extends Schema = Record<string, never>>(
         RETURNING id
       `)
 
-      if (insertResultId(inserted) === undefined) {
+      if (inserted.length === 0) {
         const winner = await findByIdempotencyKey(tx, input.subject.tenantId, input.idempotencyKey)
         if (!winner) throw new MeteringStorageError('reserve.idempotency', new Error('winner row missing'))
         if (winner.fingerprint !== requestFingerprint) {

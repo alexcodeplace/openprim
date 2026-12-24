@@ -260,7 +260,51 @@ describe.each(await bothDatabases())('entries on %s', (database, { db, other, st
     expect((await updateEntry(db, editor, entry.id, { title: 'Newer' }, options)).body).toBe('<p>secret words</p>')
   })
 
-  it('takes no text that it could not change again', async () => {
+  it('leaves the protected text out of versions and autosaves too, and says so', async () => {
+    const entry = await draft(editor, { body: '<p>secret words</p>' })
+    const colleague: Actor = { userId: 'colleague', capabilities: rights('read', 'editOthers', 'manageTerms') }
+    await updateEntry(db, editor, entry.id, { body: '<p>other secret</p>' }, options)
+    await createAutosave(db, editor, entry.id, { title: 'Soon', body: '<p>next secret</p>' }, options)
+    const seen = async (actor: Actor) => {
+      const [listed] = (await listRevisions(db, actor, entry.id)).items
+      return [listed!, await getRevision(db, actor, entry.id, listed!.id), (await getAutosave(db, actor, entry.id))!] as const
+    }
+    const open = await seen(colleague)
+    expect(open).toEqual(await seen(editor))
+    expect(open[0].body).toBe('<p>secret words</p>')
+    await setEntryPassword(db, editor, entry.id, 'sesame', { passwords })
+    expect(await seen(editor)).toEqual(open)
+
+    const [listed, revision, autosave] = await seen(colleague)
+    for (const each of [listed, revision]) expect(each).toMatchObject({ title: 'Hello', body: '', textHidden: true, snapshot: { title: 'Hello', body: '' } })
+    expect(autosave).toMatchObject({ snapshot: { title: 'Soon' }, textHidden: true })
+    expect(JSON.stringify([listed, revision, autosave])).not.toContain('secret')
+    expect(await restoreRevision(db, colleague, entry.id, revision.id, options)).toMatchObject({ passwordProtected: true, body: '' })
+    expect((await getEntry(db, editor, { id: entry.id }))?.body).toBe('<p>secret words</p>')
+
+    const mine = await createAutosave(db, colleague, entry.id, { body: '<p>mine</p>' }, options)
+    expect(await getAutosave(db, colleague, entry.id, mine.id)).toEqual(mine)
+  })
+
+  it('changes and deletes an entry that is longer than it takes now', async () => {
+    const long = `<p class="a">${'"x'.repeat(700_000)}</p>`, entry = await draft()
+    await db.execute(sql`UPDATE content_entries SET body = ${long} WHERE id = ${entry.id}`)
+    expect((await updateEntry(db, editor, entry.id, { title: 'Long' }, options)).body).toBe(long)
+    expect((await publish(db, editor, entry.id)).status).toBe('published')
+    if (database === 'D1') await expect(updateEntry(db, editor, entry.id, { body: `${long}!` }, options)).rejects.toMatchObject({ code: 'validation', field: 'body' })
+    expect((await updateEntry(db, editor, entry.id, { body: long.slice(1_000) }, options)).body).toHaveLength(long.length - 1_000)
+    expect((await updateEntry(db, editor, entry.id, { body: 'Short' }, options)).body).toBe('Short')
+    const [last, first] = (await listRevisions(db, editor, entry.id)).items
+    expect([last!.body, last!.snapshot!.body, first!.body]).toEqual([long.slice(1_000), long.slice(1_000), long])
+
+    await db.execute(sql`UPDATE content_entries SET body = ${long} WHERE id = ${entry.id}`)
+    expect((await restoreRevision(db, editor, entry.id, last!.id, options)).body).toBe(long.slice(1_000))
+    expect((await trash(db, editor, entry.id)).status).toBe('trashed')
+    await remove(db, editor, entry.id)
+    expect(await getEntry(db, editor, { id: entry.id })).toBeNull()
+  })
+
+  it('takes no new text that is too long for it', async () => {
     const long = `<p class="a">${'"'.repeat(400_000)}</p>`, entry = await draft()
     if (database === 'PostgreSQL') {
       expect((await updateEntry(db, editor, entry.id, { body: long }, options)).body).toBe(long)
@@ -270,6 +314,8 @@ describe.each(await bothDatabases())('entries on %s', (database, { db, other, st
     await expect(draft(editor, { body: long })).rejects.toMatchObject({ code: 'validation', field: 'body' })
     await updateEntry(db, editor, entry.id, { body: 'a'.repeat(900_000) }, options)
     expect((await trash(db, editor, entry.id)).status).toBe('trashed')
+    await remove(db, editor, entry.id)
+    expect(await getEntry(db, editor, { id: entry.id })).toBeNull()
   })
 
   it('keeps what was there before', async () => {

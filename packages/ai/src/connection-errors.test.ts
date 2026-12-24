@@ -37,7 +37,7 @@ describe.each(makers)('%s without a connection', (provider, make) => {
   })
 })
 
-describe.each(makers.slice(0, 2))('%s', (_name, make) => {
+describe.each(makers)('%s', (_name, make) => {
   it('reports an answer that breaks off in the same way', async () => {
     const body = new ReadableStream({ pull(controller) { controller.error(new TypeError('terminated')) } })
     vi.stubGlobal('fetch', async () => new Response(body))
@@ -46,7 +46,9 @@ describe.each(makers.slice(0, 2))('%s', (_name, make) => {
     expect(failure).toBeInstanceOf(TransientError)
     expect(failureReasonOf(failure)).toBe('network')
   })
+})
 
+describe.each(makers.slice(0, 2))('%s', (_name, make) => {
   it('reports a key that can not be sent, without showing it', async () => {
     const adapter: AIAdapter = make({ apiKey: 'synthetic\nkey' })
     const failure = await adapter.call(req).catch((thrown: unknown) => thrown)

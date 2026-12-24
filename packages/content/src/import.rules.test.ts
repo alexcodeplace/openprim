@@ -7,11 +7,15 @@ import { exportContent, exportContentD1 } from './export.js'
 import {
   createDbContentImportJournal,
   planContentImport,
+  planPublishedContentImportReverse,
+  planPublishedContentImportReverseD1,
   preparePublishContentImportD1,
   prepareResumeContentImportD1,
+  prepareReversePublishedContentImportD1,
   prepareStartContentImportD1,
   publishContentImport,
   resumeContentImport,
+  reversePublishedContentImport,
   startContentImport,
   type ContentExportBundle,
   type ContentImportAuthorization,
@@ -20,6 +24,7 @@ import {
   type ContentImportDependencies,
   type ContentImportPlan,
   type ContentImportSession,
+  type ContentPublishedReversePlan,
 } from './import.js'
 import { admin, bookType } from './lifecycle.test-helpers.js'
 import { canonicalContentMigrationHash } from './canonical-hash.js'
@@ -44,6 +49,7 @@ interface Site {
   resume(bundle: ContentExportBundle, plan: ContentImportPlan, session: ContentImportSession, deps?: ContentImportDependencies): Promise<ContentImportSession>
   /** `between` runs when D1 has prepared its batch and not sent it yet. */
   publish(plan: ContentImportPlan, session: ContentImportSession, between?: () => Promise<unknown>): Promise<ContentImportSession>
+  reverse(plan: ContentImportPlan, session: ContentImportSession, between?: () => Promise<unknown>): Promise<ContentImportSession>
   export(type: string): Promise<ContentExportBundle>
   /** How many statements D1 has run for the import. */
   statements?(): number
@@ -56,6 +62,9 @@ const command = (plan: ContentImportPlan, session: ContentImportSession): Conten
   requiredAuthority: plan.requiredAuthority, expectedAuthorizationPolicyVersion: plan.authorizationPolicyVersion,
   expectedJournalVersion: session.journalVersion, expectedSection: session.nextSection, expectedOffset: session.nextOffset,
 })
+const permission = (plan: ContentImportPlan) => ({ scope: plan.scope, requiredAuthority: plan.requiredAuthority, expectedPolicyVersion: plan.authorizationPolicyVersion })
+const reverseCommand = (plan: ContentImportPlan, session: ContentImportSession, back: ContentPublishedReversePlan) =>
+  ({ ...command(plan, session), expectedReversePlanHash: back.reversePlanHash, expectedPublishedCorpusVersion: back.publishedCorpusVersion })
 
 async function postgres(): Promise<Site> {
   const db = createPgliteClient({ schema: contentSchema })
@@ -68,6 +77,10 @@ async function postgres(): Promise<Site> {
     start: (bundle, plan) => db.transaction((tx) => startContentImport(tx, admin, journal, allow, bundle, startInput(plan))),
     resume: (bundle, plan, session, deps = clean) => db.transaction((tx) => resumeContentImport(tx, admin, journal, allow, bundle, session.id, command(plan, session), deps)),
     publish: (plan, session) => db.transaction((tx) => publishContentImport(tx, admin, journal, allow, undefined, session.id, command(plan, session))),
+    reverse: (plan, session) => db.transaction(async (tx) => {
+      const back = await planPublishedContentImportReverse(tx, admin, journal, allow, session.id, permission(plan))
+      return reversePublishedContentImport(tx, admin, journal, allow, undefined, back, reverseCommand(plan, session, back))
+    }),
     export: (type) => db.transaction((tx) => exportContent(tx, admin, { typeKeys: [type], includeRevisions: true, limits }, { audit: { recordOverride: async () => {} } })),
   }
 }
@@ -92,6 +105,12 @@ async function d1(): Promise<Site> {
     resume: async (bundle, plan, session, deps = clean) => commit(await prepareResumeContentImportD1(db, admin, allow, bundle, session.id, command(plan, session), deps) as never),
     publish: async (plan, session, between) => {
       const prepared = await preparePublishContentImportD1(db, admin, allow, session.id, command(plan, session))
+      await between?.()
+      return commit(prepared as never)
+    },
+    reverse: async (plan, session, between) => {
+      const back = await planPublishedContentImportReverseD1(db, admin, allow, session.id, permission(plan))
+      const prepared = await prepareReversePublishedContentImportD1(db, admin, allow, back, reverseCommand(plan, session, back))
       await between?.()
       return commit(prepared as never)
     },
@@ -286,24 +305,37 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
     expect(both.conflicts).toEqual([])
   }, 90_000)
 
-  it('looks again when it is published', async () => {
+  it('looks again when it is published, and when it is reversed', async () => {
     const site = await open(), pages = await bundleOf({ types: [{ key: 'page' }] })
     await importAll(site, pages, { types: ['page'] })
-    const { plan, session } = await stage(site, await bundleOf({ types: [{ key: 'book' }], statuses: [{ key: 'live', label: 'Changed' }], entries: [{ id: id(1), type: 'book' }] }), { types: ['book'] })
+    const { plan, session } = await stage(site, await bundleOf({ types: [{ key: 'book' }], statuses: [{ key: 'live', label: 'Changed' }, { key: 'fresh' }], entries: [{ id: id(1), type: 'book' }] }), { types: ['book'] })
     const revision = async () => Number((await site.query<{ revision: number | string }>(sql`SELECT current_revision AS revision FROM content_status_definitions WHERE key = 'live'`))[0]!.revision)
-    const write = () => site.query(sql`INSERT INTO content_entries (id, slug, type, title, body, status, visibility, author, created_at, updated_at, last_edited_by)
-      VALUES (${id(2)}, 'mine', 'page', 'Mine', '', 'live', 'public', 'writer', ${fixed}, ${fixed}, 'writer')`)
+    const write = (status = 'live') => site.query(sql`INSERT INTO content_entries (id, slug, type, title, body, status, visibility, author, created_at, updated_at, last_edited_by)
+      VALUES (${id(2)}, 'mine', 'page', 'Mine', '', ${status}, 'public', 'writer', ${fixed}, ${fixed}, 'writer')`)
     const forget = () => site.query(sql`DELETE FROM content_entries WHERE id = ${id(2)}`)
     await write()
     await expect(site.publish(plan, session)).rejects.toMatchObject({ code: 'conflict', field: 'status' })
     await forget()
     if (site.statements) {
-      await expect(site.publish(plan, session, write)).rejects.toThrow()
+      await expect(site.publish(plan, session, () => write())).rejects.toThrow()
       await forget()
     }
     expect([await revision(), await entryRow(site, id(1))]).toEqual([1, undefined])
-    expect(await site.publish(plan, session)).toMatchObject({ state: 'published' })
+    const published = await site.publish(plan, session)
+    expect([published.state, await revision(), (await entryRow(site, id(1)))?.type]).toEqual(['published', 2, 'book'])
+
+    for (const status of ['live', 'fresh']) {
+      await write(status)
+      await expect(site.reverse(plan, published), status).rejects.toMatchObject({ code: 'conflict', field: 'status' })
+      await forget()
+    }
+    if (site.statements) {
+      await expect(site.reverse(plan, published, () => write())).rejects.toThrow()
+      await forget()
+    }
     expect([await revision(), (await entryRow(site, id(1)))?.type]).toEqual([2, 'book'])
+    expect((await site.reverse(plan, published)).state).toBe('reversed')
+    expect([await revision(), await entryRow(site, id(1))]).toEqual([1, undefined])
   }, 90_000)
 
   it('asks for the rights on every content type that a changed status or term belongs to', async () => {

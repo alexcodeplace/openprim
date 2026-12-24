@@ -227,16 +227,16 @@ describe('a checkout paid with Stripe', () => {
   })
 
   /** A promo code that works once. */
-  async function onceCode(valueBps: number): Promise<{ promoCode: string; uses: () => Promise<number> }> {
+  async function onceCode(percent: number): Promise<{ promoCode: string; uses: () => Promise<number> }> {
     const promoCode = `C${crypto.randomUUID().slice(0, 8).toUpperCase()}`
     await (db as unknown as TransactionalDatabase<PromotionsSchema>).transaction((tx) => createPromotion(tx, { vendorId: null }, {
-      operationId: promoCode, definition: { code: promoCode, kind: 'percentage', valueBps, scope: { kind: 'all' }, eligibility: {}, active: true, maxUses: 1 },
+      operationId: promoCode, definition: { code: promoCode, kind: 'percentage', percent, scope: { kind: 'all' }, eligibility: {}, active: true, maxUses: 1 },
     }))
     return { promoCode, uses: async () => (await db.select().from(promo).where(eq(promo.code, promoCode)))[0]!.uses }
   }
 
   it('takes what the cart page showed, and gives the promo code back when nobody pays', async () => {
-    const { promoCode, uses } = await onceCode(1000)
+    const { promoCode, uses } = await onceCode(10)
     const shop = open({ shipping: (_tx, { delivery }) => delivery.service === 'post' ? 490n : null })
     const input = { ...baseCheckoutInput(), promoCode, delivery: { service: 'post' } }
     const { total } = await shop.quote(input)
@@ -250,7 +250,7 @@ describe('a checkout paid with Stripe', () => {
   })
 
   it('delivers an order that costs nothing, and asks Stripe for no payment', async () => {
-    const { promoCode } = await onceCode(10_000)
+    const { promoCode } = await onceCode(100)
     const shop = open()
     const input = { ...baseCheckoutInput(), promoCode }
     const started = await shop.start(input)

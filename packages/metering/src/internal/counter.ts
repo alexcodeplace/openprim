@@ -1,4 +1,4 @@
-import type { SQLWrapper } from 'drizzle-orm'
+import type { Transaction } from '@openprim/db'
 import { sql } from 'drizzle-orm'
 import { asBigint } from './bigint.js'
 
@@ -14,17 +14,7 @@ export type CounterDelta = {
   reserved?: bigint
 }
 
-type SqlExecutor = {
-  execute(query: SQLWrapper): Promise<unknown>
-}
-
-type SqlRow = Record<string, unknown>
-
-function firstRow(result: unknown): SqlRow | undefined {
-  const rows = (Array.isArray(result) ? result : (result as { rows?: SqlRow[] }).rows) ?? []
-  return rows[0]
-}
-
+type SqlExecutor = Pick<Transaction, 'execute'>
 
 export async function lockCounter(
   tx: SqlExecutor,
@@ -39,7 +29,7 @@ export async function lockCounter(
     ON CONFLICT (tenant_id, account, meter, period_id) DO NOTHING
   `)
 
-  const result = await tx.execute(sql`
+  const [row] = await tx.execute(sql`
     SELECT committed, reserved
     FROM metering_counter
     WHERE tenant_id = ${key.tenantId}
@@ -48,7 +38,6 @@ export async function lockCounter(
       AND period_id = ${key.periodId}
     FOR UPDATE
   `)
-  const row = firstRow(result)
   if (!row) throw new Error('metering counter row missing after insert')
 
   return {

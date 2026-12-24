@@ -23,11 +23,10 @@ export const ADMIN = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
 export const admin = { userId: ADMIN, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }
 export const origin = { name: 'Original Seller', line1: 'Warehouse 12', city: 'Test City', postalCode: '', country: 'DE' }
 export const attribution = { visitorRef: 'marketplace_settlement_fixture_visitor_01', receipts: [] }
-function rows(value) { return Array.isArray(value) ? value : value.rows }
 export function composition() {
   return {
     customers: { async lockCustomer(tx, userId) {
-      const [row] = rows(await tx.execute(sql`SELECT id, status, member FROM settlement_fixture_customer WHERE id=${userId}::uuid FOR UPDATE`))
+      const [row] = (await tx.execute(sql`SELECT id, status, member FROM settlement_fixture_customer WHERE id=${userId}::uuid FOR UPDATE`))
       return row ? { userId: row.id, status: row.status, isMember: row.member } : null
     } },
     vendors: createMarketplaceVendorReader(),
@@ -124,7 +123,7 @@ export async function pay(db, context) {
   await db.transaction(tx => claimPurchaseCharge(tx, context.config, context.buyer, context.purchase.id))
   await db.execute(sql`INSERT INTO settlement_fixture_payment(order_id,provider,ref,amount_minor,currency,settled_at)
     VALUES (${context.purchase.orderId}::uuid,'fixture-rail',${`paid-${context.purchase.id}`},${context.purchase.externalMinor},'EUR',clock_timestamp())`)
-  const [source] = rows(await db.execute(sql`SELECT provider,ref,amount_minor::text AS amount,currency,
+  const [source] = (await db.execute(sql`SELECT provider,ref,amount_minor::text AS amount,currency,
     floor(extract(epoch FROM settled_at)*1000)::text AS millis FROM settlement_fixture_payment WHERE order_id=${context.purchase.orderId}::uuid`))
   assert.ok(source)
   const evidence = { kind: 'provider', provider: source.provider, providerRef: source.ref, amountMinor: BigInt(source.amount), currency: source.currency, settledAt: new Date(Number(source.millis)) }

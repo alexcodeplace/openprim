@@ -9,7 +9,7 @@ import { assertPositiveInt, assertUuid } from './types.js'
 export interface PutBackInput {
   /** One per returned line, for example `${refundId}:${orderLineId}`. The same key again changes nothing. */
   key: string
-  skuId: string
+  variantId: string
   qty: number
   /** The hold it was sold from. */
   reservationId?: string
@@ -28,10 +28,10 @@ async function origin<S extends InventorySchema>(tx: PostgresTransaction<S>, inp
   if (input.reservationId === undefined) {
     return input.soldOn === undefined ? null : { ref: `line:${input.soldOn.ref}`, qty: input.soldOn.qty }
   }
-  const [hold] = await tx.select({ skuId: stockReservation.skuId, qty: stockReservation.qty, consumedAt: stockReservation.consumedAt })
+  const [hold] = await tx.select({ variantId: stockReservation.variantId, qty: stockReservation.qty, consumedAt: stockReservation.consumedAt })
     .from(stockReservation).where(eq(stockReservation.id, input.reservationId))
   if (!hold) throw new StockReservationError('STOCK_RESERVATION_NOT_FOUND')
-  if (hold.skuId !== input.skuId.toLowerCase()) throw new StockReservationError('STOCK_RESERVATION_CONFLICT', 'skuId')
+  if (hold.variantId !== input.variantId.toLowerCase()) throw new StockReservationError('STOCK_RESERVATION_CONFLICT', 'variantId')
   if (hold.consumedAt === null) throw new StockReservationError('STOCK_RESERVATION_INVALID_STATE')
   return { ref: `hold:${input.reservationId.toLowerCase()}`, qty: hold.qty }
 }
@@ -43,9 +43,9 @@ async function origin<S extends InventorySchema>(tx: PostgresTransaction<S>, inp
  */
 export async function putBack<S extends InventorySchema>(tx: PostgresTransaction<S>, input: PutBackInput): Promise<boolean> {
   getTransactionIdentity(tx)
-  const { skuId, qty, reservationId, soldOn } = input
+  const { variantId, qty, reservationId, soldOn } = input
   const key = text(input.key, 'key')
-  assertUuid(skuId, 'skuId')
+  assertUuid(variantId, 'variantId')
   assertPositiveInt(qty, 'qty')
   if (reservationId !== undefined) assertUuid(reservationId, 'reservationId')
   if (soldOn !== undefined) {
@@ -56,13 +56,13 @@ export async function putBack<S extends InventorySchema>(tx: PostgresTransaction
   }
 
   return orRetry(async () => {
-    const [item] = await tx.select({ sold: inventoryItem.quantitySold }).from(inventoryItem).where(eq(inventoryItem.skuId, skuId)).for('update')
-    if (!item) throw new InventoryItemNotFoundError(skuId)
+    const [item] = await tx.select({ sold: inventoryItem.quantitySold }).from(inventoryItem).where(eq(inventoryItem.variantId, variantId)).for('update')
+    if (!item) throw new InventoryItemNotFoundError(variantId)
     const from = await origin(tx, input)
 
     const [same] = await tx.select().from(stockReturn).where(eq(stockReturn.key, key))
     if (same) {
-      if (same.skuId === skuId.toLowerCase() && same.qty === qty && same.soldRef === (from?.ref ?? null)) return false
+      if (same.variantId === variantId.toLowerCase() && same.qty === qty && same.soldRef === (from?.ref ?? null)) return false
       throw new StockReservationError('STOCK_RESERVATION_CONFLICT', 'key')
     }
 
@@ -70,14 +70,14 @@ export async function putBack<S extends InventorySchema>(tx: PostgresTransaction
       const before = await tx.select({ qty: stockReturn.qty, soldQty: stockReturn.soldQty }).from(stockReturn).where(eq(stockReturn.soldRef, from.ref))
       if (before.some((row) => row.soldQty !== from.qty)) throw new StockReservationError('STOCK_RESERVATION_CONFLICT', 'soldOn')
       const returned = before.reduce((sum, row) => sum + row.qty, 0)
-      if (returned + qty > from.qty) throw new ReturnExceedsSoldError({ skuId, requested: qty, sold: from.qty, returned })
+      if (returned + qty > from.qty) throw new ReturnExceedsSoldError({ variantId, requested: qty, sold: from.qty, returned })
     }
-    if (qty > item.sold) throw new ReturnExceedsSoldError({ skuId, requested: qty, sold: item.sold, returned: 0 })
+    if (qty > item.sold) throw new ReturnExceedsSoldError({ variantId, requested: qty, sold: item.sold, returned: 0 })
 
     const [changed] = await tx.execute(sql`
       WITH back AS (
         INSERT INTO stock_return (key, sku_id, qty, sold_ref, sold_qty)
-        VALUES (${key}, ${skuId}::uuid, ${qty}, ${from?.ref ?? null}, ${from?.qty ?? null}::integer)
+        VALUES (${key}, ${variantId}::uuid, ${qty}, ${from?.ref ?? null}, ${from?.qty ?? null}::integer)
         ON CONFLICT (key) DO NOTHING
         RETURNING sku_id, qty
       )
