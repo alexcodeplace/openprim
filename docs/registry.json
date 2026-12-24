@@ -1415,14 +1415,12 @@
       "version": "0.1.3",
       "directory": "packages/perf-react",
       "description": "Measures Core Web Vitals in your React app.",
-      "deps": [],
-      "peer": [
-        "react",
-        "react-dom",
+      "deps": [
         "web-vitals"
       ],
-      "optional_peers": [
-        "web-vitals"
+      "peer": [
+        "react",
+        "react-dom"
       ],
       "subpaths": [
         {

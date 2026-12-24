@@ -80,6 +80,48 @@ export function Settings() {
 - Give a control a `name`, and a form sends its value.
 - `Field` puts the same texts around an `Input`, a `Textarea` or a control of your own. In your control, `useFieldControl()` has the ID and the rest.
 
+## A form that saves
+
+```tsx
+import { Button, Field, Form, Input } from '@openprim/ui-primitives'
+
+export function Profile() {
+  return (
+    <Form done="Profile saved" onSubmit={(data) => api.put('/profile', { name: data.get('name') })}>
+      <Field label="Name" name="name">
+        <Input />
+      </Field>
+      <Button type="submit" tone="accent">Save</Button>
+    </Form>
+  )
+}
+```
+
+- `data` has the values by their names. If you hold them in state, leave it out.
+- While it saves, the button waits, and nothing is sent twice.
+- What your `onSubmit` throws stands in the form. An error with `fields: [{ field, message }]`, as `httpJson` of `@openprim/util` throws it, goes to the field with that name, and the first one gets the focus.
+
+## Buttons that wait or ask
+
+Give a `Button` a function that returns a promise. It is busy until that ends, and ignores more clicks. `done` is the message when it has worked, and an error shows as a message, too. Put a `ToastProvider` around your app for them.
+
+```tsx
+<Button done="Entry moved to the trash" onClick={() => api.post(`/entries/${id}/trash`)}>
+  Move to the trash
+</Button>
+
+<ConfirmButton
+  question="Delete this entry for good?"
+  description="You can't get it back."
+  done="Entry deleted"
+  onConfirm={() => api.delete(`/entries/${id}`)}
+>
+  Delete
+</ConfirmButton>
+```
+
+`ConfirmButton` asks first. Its dialog stays open with the error when it fails.
+
 ## Load something and show it
 
 `QueryBoundary` shows a gray block while something loads, the error with "Try again", and then your data. It takes what `useLoad` and `useList` of [`@openprim/util/react`](https://www.npmjs.com/package/@openprim/util) give back, the list hooks of our packages, and `useQuery` of TanStack Query.

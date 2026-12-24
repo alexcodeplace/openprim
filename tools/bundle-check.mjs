@@ -215,7 +215,8 @@ for (const token of [
     process.exit(1)
   }
 }
-if (queryPrefetchBytes > 8 * 1024) {
+// The scheduler and the rules for slow connections are in it, so that a link needs one call.
+if (queryPrefetchBytes > 16 * 1024) {
   console.error(`HEADLESS FAIL: query-react/prefetch bundle too large (${queryPrefetchBytes} bytes)`)
   process.exit(1)
 }

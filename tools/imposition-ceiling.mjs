@@ -93,7 +93,7 @@ function proveRed() {
     throw new Error('RED proof failed: manifest dependency violation was not detected')
   }
 
-  const fakeSource = "import { prefetchQueryData } from '@openprim/query-react/prefetch'\n"
+  const fakeSource = "import { usePrefetchOnIntent } from '@openprim/query-react/prefetch'\n"
   if (!fakeSource.includes(TARGET)) {
     throw new Error('RED proof failed: source import violation was not detected')
   }

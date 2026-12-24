@@ -3,13 +3,13 @@ import { FieldsLifecycleError } from '../definition-lifecycle.js'
 import type { Reader } from '../one-write.js'
 import { FIELDS_RECURSIVE_EAV_MIGRATION_ID } from './recursive-eav.js'
 
-/** Whether this database has the older tables and nobody has finished moving them. An app that did it by itself calls that `enforced`. */
+/** Whether this database has the older tables and nobody has finished moving them. */
 export async function hasOldTables(db: Reader, d1: boolean): Promise<boolean> {
   const exists = (name: string) => d1
     ? sql`EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ${name})`
     : sql`to_regclass(${name}) IS NOT NULL`
   const result = await db.execute(sql`SELECT 1 AS found WHERE ${exists('field_values')} AND ${exists('field_groups')} AND NOT EXISTS
-    (SELECT 1 FROM fields_migration_checkpoints WHERE migration_id = ${FIELDS_RECURSIVE_EAV_MIGRATION_ID} AND phase IN ('complete', 'enforced'))`)
+    (SELECT 1 FROM fields_migration_checkpoints WHERE migration_id = ${FIELDS_RECURSIVE_EAV_MIGRATION_ID} AND phase = 'complete')`)
   return rowCount(result) > 0
 }
 
