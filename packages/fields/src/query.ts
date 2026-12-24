@@ -1,6 +1,8 @@
 import { sql, type SQL } from 'drizzle-orm'
+import { isD1Client } from '@openprim/db/locking'
 import { fieldsImportSessionIsVisible } from './definitions.js'
 import { FieldValidationError } from './errors.js'
+import { assertOldFieldsMoved } from './migrations/old-tables.js'
 import type { EntityId, EntityType, Facet } from './model.js'
 import { rowsOf, type FieldsDb } from './one-write.js'
 
@@ -31,6 +33,7 @@ export async function queryEntities(
   const conditions = q.facets.map(facetCondition)
   if (conditions.length === 0 || conditions.includes(null)) return { entityIds: [], capped: false }
 
+  await assertOldFieldsMoved(db, db, isD1Client(db))
   const [first, ...others] = conditions as SQL[]
   const visible = fieldsImportSessionIsVisible(sql`node.host_session_id`)
   const result = await db.execute(sql`SELECT DISTINCT candidate.entity_id AS "entityId" FROM field_value_nodes AS candidate

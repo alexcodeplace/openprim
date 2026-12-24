@@ -48,7 +48,7 @@ describe('recursive field values',()=>{
     const decoded=decodeFieldValueNodes(group,nodes,{definitionRevision:4})
     expect(decoded).toEqual(values)
     expect((decoded.links as { rowId: string }[]).map((row)=>row.rowId)).toEqual(['row/b','row~a'])
-    expect((decoded.sections as { rowId: string }[]).map((row)=>row.rowId)).toEqual(['s1'])
+    expect((decoded.sections as { rowId: string }[]).map((row)=>row.rowId)).toEqual(['s2','s1'])
   })
 
   it('validates representative contracts from every built-in family',async()=>{

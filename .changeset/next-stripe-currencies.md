@@ -15,6 +15,7 @@ Amounts in Icelandic króna (ISK) and Ugandan shillings (UGX) are what they say,
 | `charge({ amount: 500000, currency: 'ISK' })` for 5000 ISK | `charge({ amount: 5000n, currency: 'ISK' })` |
 | the same factor in `applicationFeeAmount`, `refund`, `startHold`, `captureHold`, `startCharge` and `submitPayout` | the plain amount |
 | `event.amount / 100` in a webhook, and with `readCharge` | `event.amount` |
+| `startCheckout` of `@openprim/commerce-checkout` with a total that the provider can never take, such as 5001 in KWD: there is an order, and you get `PaymentFailedError` | there is no order, and you get `InvalidAmountError` from Stripe or `PaypalPayloadError` from PayPal |
 
 **Payments in ISK and UGX that were started before the update:**
 
@@ -26,4 +27,4 @@ Amounts in Icelandic króna (ISK) and Ugandan shillings (UGX) are what they say,
 
 **BHD, JOD, KWD, OMR and TND** have three decimals, and Stripe takes only amounts whose last digit is 0. Another amount is an `InvalidAmountError` before anything is sent, and before the checkout makes an order. Round your prices, taxes included, to 10 of the smallest unit.
 
-**PayPal** takes HUF and TWD only without decimals, and has no ISK, UGX or KWD. The checkout refuses such a total before it makes an order, too. `checkAmount(amount, currency)` of a provider tells you the same for orders that you make yourself.
+**PayPal** takes HUF and TWD only without decimals, and has no ISK, UGX or KWD. The checkout refuses such a total before it makes an order, too, and such a refund before it saves one. `checkAmount(amount, currency)` of a provider tells you the same for orders that you make yourself.

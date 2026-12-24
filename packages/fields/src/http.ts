@@ -4,7 +4,8 @@ import { applyFieldGroupChange, createFieldGroup, previewFieldGroupChange, type 
 import { groupDefinitionRef, resolveFieldGroups, type FieldGroupChangeStrategy, type FieldGroupPatch, type ResolvedFieldGroup } from './definition-lifecycle.js'
 import { createLocationResolverRegistry } from './location.js'
 import type { FieldsDb } from './one-write.js'
-import { getValues, setValues, type GroupedValues, type RecordRef, type SetValuesOptions, type StoredValues } from './record-values.js'
+import type { RecordRef } from './model.js'
+import { getValues, setValues, type GroupedValues, type SetValuesOptions, type StoredValues } from './record-values.js'
 import type { FieldGroup } from './schema.js'
 
 type Where = NonNullable<SetValuesOptions['where']>

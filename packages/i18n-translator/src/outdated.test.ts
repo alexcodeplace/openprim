@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import type { AIRequest } from '@openprim/ai'
+import { TransientError, type AIRequest } from '@openprim/ai'
 import { extractMessageText, makeMockAdapter } from '@openprim/ai/mock'
 import type { TransactionalDatabase } from '@openprim/db'
 import { createD1Client } from '@openprim/db/sqlite/d1'
@@ -82,14 +82,54 @@ describe.each([['PostgreSQL', await makePgHarness()], ['D1', await makeD1()]] as
     expect(await rows()).toEqual(['a before STALE', 'b [fr] New b OK'])
   })
 
-  it('tries a translation that failed again after a day', async () => {
+  it('keeps the older text when it fails, and tries again with growing gaps', async () => {
     originals = { a: 'refuse' }
     await translated('a')
     expect(await translateOutdated(db, options)).toEqual({ translated: 0, failed: 1 })
-    originals = { a: 'Better' }
+    expect(await rows()).toEqual(['a before FAILED'])
     expect(await translateOutdated(db, options)).toEqual({ translated: 0, failed: 0 })
-    await db.execute(sql`UPDATE translation_value SET updated_at = ${new Date(Date.now() - 90_000_000).toISOString()}`)
+
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
+    /** Tries when it was tried `last` minutes ago, and has been failing for `since` minutes. */
+    const tries = async (last: number, since: number | null) => {
+      await db.execute(sql`UPDATE translation_value SET status = 'FAILED', updated_at = ${ago(last)}, translated_at = ${since === null ? null : ago(since)}`)
+      return (await translateOutdated(db, options)).failed === 1
+    }
+    expect([await tries(4, 4), await tries(6, 6)]).toEqual([false, true])
+    expect([await tries(25, 60), await tries(35, 60)]).toEqual([false, true])
+    expect([await tries(23 * 60, 9_000), await tries(25 * 60, 9_000)]).toEqual([false, true])
+    expect(await tries(6, null)).toBe(true) // from an older version
+
+    originals = { a: 'Better' }
+    await db.execute(sql`UPDATE translation_value SET updated_at = ${ago(6)}, translated_at = ${ago(6)}`)
     expect(await translateOutdated(db, options)).toEqual({ translated: 1, failed: 0 })
+    expect(await rows()).toEqual(['a [fr] Better OK'])
+  })
+
+  it('stops at the first record when the providers are down', async () => {
+    originals = { a: 'New a', b: 'New b', c: 'New c' }
+    for (const id of ['a', 'b', 'c']) await translated(id)
+    meanwhile = () => { throw new TransientError('down', 'mock') }
+    expect(await translateOutdated(db, options)).toEqual({ translated: 0, failed: 1 })
+    expect(asked).toHaveLength(1)
+    const now = await rows()
+    expect(now.filter((row) => row.endsWith('before STALE'))).toHaveLength(2)
+    expect(now.filter((row) => row.endsWith('before FAILED'))).toHaveLength(1)
+  })
+
+  it('goes on when only one of two providers is down', async () => {
+    originals = { a: 'New a', b: 'New b' }
+    await translated('a')
+    await translated('b')
+    const down = { provider: 'down', call: async () => { throw new TransientError('down', 'down') } }
+    expect(await translateOutdated(db, { ...options, fallbackChain: [{ adapter: down, model: 'x' }, ...options.fallbackChain] })).toEqual({ translated: 2, failed: 0 })
+  })
+
+  it('stops when three records in a row fail', async () => {
+    originals = Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((id) => [id, 'a page']))
+    for (const id of Object.keys(originals)) await translated(id)
+    expect(await translateOutdated(db, options)).toEqual({ translated: 0, failed: 3 })
+    expect((await rows()).filter((row) => row.endsWith('before STALE'))).toHaveLength(2)
   })
 
   it('finds an original again that changed while the model worked', async () => {
@@ -125,7 +165,7 @@ describe.each([['PostgreSQL', await makePgHarness()], ['D1', await makeD1()]] as
     await translated('a')
     await translated('b')
     expect(await translateOutdated(db, options)).toEqual({ translated: 1, failed: 1 })
-    expect(await rows()).toEqual(['a  FAILED', 'b [fr] New b OK'])
+    expect(await rows()).toEqual(['a before FAILED', 'b [fr] New b OK'])
   })
 
   it('says so when it can not work at all', async () => {

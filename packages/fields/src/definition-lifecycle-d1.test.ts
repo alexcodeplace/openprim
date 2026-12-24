@@ -75,7 +75,7 @@ describe('native D1 field group creation', () => {
     expect(await db.execute(sql`SELECT group_key, revision FROM field_definition_versions`))
       .toEqual([{ group_key: 'profile', revision: 1 }])
     expect(await db.execute(sql`SELECT principal_scope FROM fields_operation_receipts`))
-      .toEqual([{ principal_scope: 'actor:editorial-admin' }])
+      .toEqual([{ principal_scope: 'principal:editorial-admin' }])
     await expect(prepareCreateFieldGroupD1(db, { ...group, title: 'Changed' }, admin, input))
       .rejects.toMatchObject({ code: 'operation-conflict' })
   })

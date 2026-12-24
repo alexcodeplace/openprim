@@ -10,6 +10,7 @@ Content has one search, on Postgres and on D1. It finds the entries that this pe
 | `createContentSearchProvider({ textSearchConfig })` on Postgres, `createContentSqliteSearchProvider()` from `@openprim/content/search-sqlite` on D1 | `createContentSearchProvider({ types, language })` on both |
 | `searchEntities({ content }, { query, ctx: { db, viewer } })` | `searchEntities({ content }, { query, ctx: { db, actor } })`, with `actor: null` for a visitor |
 | `createContentPostgresSearchAdapter()` in `capabilities.search` of a list | `listEntries(db, actor, { search: 'some words' })` |
+| type `ContentSearchCtx` from `@openprim/content/search-sqlite`: `{ db, viewer }` | from `@openprim/content`: `{ db, actor }` |
 | type `ContentSearchAdapter` | gone |
 
 Run `pushSearch(db)` once. An index from before stays as it is and keeps working.

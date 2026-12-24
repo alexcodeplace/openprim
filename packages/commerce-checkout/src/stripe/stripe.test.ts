@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { stripe, type StripeCreds } from '@openprim/billing/stripe'
 import { variantPrice } from '@openprim/commerce-catalog'
 import { fulfillOrder, type FulfillmentDbSchema } from '@openprim/commerce-fulfillment'
-import { order, orderLine } from '@openprim/commerce-orders'
+import { order, orderLine, refundIntent } from '@openprim/commerce-orders'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
 import { ledgerEntries } from '@openprim/ledger'
 import { type AccountsDbSchema, pushAccountsSchema } from '@openprim/ledger/accounts'
@@ -159,6 +159,19 @@ describe('a checkout paid with Stripe', () => {
     await expect(shop.start({ ...input, cart, currency: 'KWD' })).rejects.toMatchObject({ code: 'INVALID_AMOUNT', context: { value: '1191' } })
     expect(await db.select().from(order).where(eq(order.idempotencyKey, input.idempotencyKey))).toEqual([])
     expect(shop.server.intents.size).toBe(0)
+  })
+
+  it('saves no refund of an amount that Stripe can never send', async () => {
+    const shop = open()
+    await db.insert(variantPrice).values({ variantId: VARIANT_DIGITAL, currency: 'BHD', amount: 1000n, priceMode: 'exclusive' })
+    const input = baseCheckoutInput()
+    const cart = { ...buildDigitalCart(VARIANT_DIGITAL, 1000n, 'BHD'), id: input.cart.id }
+    const { orderId, paymentId } = await shop.checkout({ ...input, cart, currency: 'BHD' })
+    shop.server.pay(paymentId)
+    expect(await shop.finish(orderId)).toEqual({ status: 'paid' })
+    await expect(shop.refund(staff, orderId, await lineOf(orderId, 401n), 'odd')).rejects.toMatchObject({ code: 'INVALID_AMOUNT', context: { value: '401' } })
+    expect(await db.select().from(refundIntent).where(eq(refundIntent.orderId, orderId))).toEqual([])
+    expect(shop.server.calls).toEqual([])
   })
 
   it('says that a repeated start is paid, and shows no form again', async () => {
