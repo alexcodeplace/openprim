@@ -160,6 +160,11 @@ export type ProviderEvent =
 export interface PaymentProvider {
   readonly provider: string
   readonly emitsInvoiceOnCharge: boolean
+  /**
+   * Throws for an amount that this provider can never take, such as 5.001 KWD at Stripe. It asks nobody, and runs before a charge or
+   * an order is saved.
+   */
+  checkAmount?(amount: bigint, currency: string): void
   charge(req: ChargeRequest): Promise<ChargeResult>
   refund(req: RefundRequest): Promise<RefundResult>
   reconcileRefund(req: RefundReconciliationRequest): Promise<RefundReconciliationResult>
@@ -558,6 +563,7 @@ export async function settleCharge(
 ): Promise<ChargeResult> {
   // Before anything is saved, because no provider could take it, and the charge would stay open.
   if (typeof req.amount !== 'bigint') throw new InvalidAmountError('amounts are bigint, such as 5000n', { value: String(req.amount), field: 'amount' })
+  provider.checkAmount?.(req.amount, req.currency)
   // Phase 1 — durable claim BEFORE any provider effect.
   const claim = await intentStore.claimIntent(req.chargeKey, {
     amount: req.amount,

@@ -177,7 +177,8 @@
       "directory": "packages/auth-react",
       "description": "React hooks for sign-in, sign-up and password reset, plus role and permission checks.",
       "deps": [
-        "@openprim/auth"
+        "@openprim/auth",
+        "@openprim/util"
       ],
       "peer": [
         "react",
@@ -762,6 +763,9 @@
           "name": "feed"
         },
         {
+          "name": "http"
+        },
+        {
           "name": "migrate"
         },
         {
@@ -784,7 +788,8 @@
       "description": "A content editor for React with autosave, plus a consent banner.",
       "deps": [
         "@openprim/content",
-        "@openprim/ui-editor"
+        "@openprim/ui-editor",
+        "@openprim/util"
       ],
       "peer": [
         "react",
@@ -905,6 +910,9 @@
           "name": "."
         },
         {
+          "name": "http"
+        },
+        {
           "name": "migrate"
         },
         {
@@ -918,7 +926,8 @@
       "description": "React editors for custom fields and content blocks.",
       "deps": [
         "@openprim/fields",
-        "@openprim/ui-primitives"
+        "@openprim/ui-primitives",
+        "@openprim/util"
       ],
       "peer": [
         "react",
@@ -1810,6 +1819,12 @@
       "directory": "packages/util",
       "description": "Small helpers for tokens, secrets, CSRF, health checks, logging and config.",
       "deps": [],
+      "peer": [
+        "react"
+      ],
+      "optional_peers": [
+        "react"
+      ],
       "subpaths": [
         {
           "name": "."
@@ -1891,6 +1906,9 @@
         },
         {
           "name": "rate-limit"
+        },
+        {
+          "name": "react"
         },
         {
           "name": "relative-url"

@@ -21,7 +21,10 @@ export function paypalCheckout<S extends PaymentsDbSchema>(setup: PaypalCheckout
   const returnUrl = new URL(setup.returnUrl)
   const gateway: Gateway = {
     provider: 'paypal', name: 'PayPal', disputes: "PayPal's Resolution Center", paysHere: false,
-    payments: { refund: (request) => payments.refund(request), reconcileRefund: (request) => payments.reconcileRefund(request) },
+    payments: {
+      refund: (request) => payments.refund(request), reconcileRefund: (request) => payments.reconcileRefund(request),
+      checkAmount: (amount, currency) => payments.checkAmount?.(amount, currency),
+    },
     async charge(request, orderId) {
       const back = new URL(returnUrl)
       back.searchParams.set('order', orderId)

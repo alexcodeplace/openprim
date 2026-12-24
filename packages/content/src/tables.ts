@@ -1,5 +1,6 @@
 import type { Querier } from '@openprim/db'
 import { createInTurn, isD1Client } from '@openprim/db/locking'
+import { isD1BatchError } from '@openprim/db/sqlite/d1'
 import { sql } from 'drizzle-orm'
 import type { ContentDb } from './query.js'
 import { readRows } from './rows.js'
@@ -117,14 +118,24 @@ const INDEXES = [
 export async function pushSchema(db: ContentDb): Promise<void> {
   const adapter = isD1Client(db) ? 'd1' : 'postgres'
   const run = async (statement: string) => { await (db as Querier).execute(adapter === 'd1' ? sql.raw(statement) : createInTurn(statement)) }
+  /** The column together with what has to be in it, so that a stop in between leaves nothing half done. */
+  const add = async (column: string, fill: readonly string[]) => {
+    if (!isD1Client(db)) return run([column, ...fill].join('; '))
+    try {
+      await db.batch([db.prepare(sql.raw(column)), ...fill.map((statement) => db.prepare(sql.raw(statement)))])
+    } catch (error) {
+      // Another server was faster.
+      if (!isD1BatchError(error) || !/duplicate column name/i.test(error.detail)) throw error
+    }
+  }
   for (const [table, columns] of Object.entries(ADDED)) {
     const present = await readRows<{ name: string }>(db, sql.raw(adapter === 'd1' ? `PRAGMA table_info(${table})`
       : `SELECT attname AS name FROM pg_attribute WHERE attrelid = to_regclass('${table}') AND attnum > 0 AND NOT attisdropped`))
     if (present.length === 0) continue // a table that is not there yet gets all of them
     for (const [name, kind, rest = ''] of columns) {
       if (present.some((column) => column.name === name)) continue
-      await run(`ALTER TABLE ${table} ADD COLUMN ${adapter === 'postgres' ? 'IF NOT EXISTS ' : ''}${name} ${TYPES[adapter][kind]} ${rest}`.trimEnd())
-      if (name === 'last_edited_by') await run("UPDATE content_entries SET last_edited_by = author WHERE last_edited_by = ''")
+      await add(`ALTER TABLE ${table} ADD COLUMN ${adapter === 'postgres' ? 'IF NOT EXISTS ' : ''}${name} ${TYPES[adapter][kind]} ${rest}`.trimEnd(),
+        name === 'last_edited_by' ? ["UPDATE content_entries SET last_edited_by = author WHERE last_edited_by = ''"] : [])
     }
   }
   for (const statement of contentMigrationSql(adapter)) await run(statement)

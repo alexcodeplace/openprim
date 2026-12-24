@@ -7,7 +7,9 @@ Discount codes: a percentage, a fixed amount, or buy one and get one. They can h
 ## Check, use, give back
 
 ```ts
+import { createOrder, failOrder, order } from '@openprim/commerce-orders'
 import { checkPromo, redeemPromo, releasePromo } from '@openprim/commerce-promotions'
+import { eq } from 'drizzle-orm'
 
 const cart = {
   currency: 'USD',
@@ -19,15 +21,19 @@ const offer = await checkPromo(db, { code: 'SAVE10', userId, cart })
 if (offer.ok) show(offer.discount.total) // 300n
 else explain(offer.reason) // 'expired', for example
 
-// When you save the order, in the same transaction.
+// When you save the order, in the same transaction. The key of the order is a good `checkoutId`: a repeated request has the same one.
 await db.transaction(async (tx) => {
-  const used = await redeemPromo(tx, { code: 'SAVE10', userId, cart, checkoutId: orderId })
+  const used = await redeemPromo(tx, { code: 'SAVE10', userId, cart, checkoutId: idempotencyKey })
   if (!used.ok) throw new CodeNoLongerWorks(used.reason)
-  // … save the order with used.discount
+  await createOrder(tx, { ...newOrder, idempotencyKey, discount: used.discount.total })
 })
 
-// When the order fails or is canceled.
-await db.transaction((tx) => releasePromo(tx, orderId))
+// When nobody paid. `failOrder` returns false for an order that was paid, and that one keeps its code.
+await db.transaction(async (tx) => {
+  if (!(await failOrder(tx, orderId, 'abandoned'))) return
+  const [failed] = await tx.select({ checkoutId: order.idempotencyKey }).from(order).where(eq(order.id, orderId))
+  await releasePromo(tx, failed!.checkoutId)
+})
 ```
 
 - **The last use goes to one buyer.** `redeemPromo` counts, and two buyers at the same moment wait for each other. So call it also when `checkPromo` said yes before.
@@ -38,6 +44,9 @@ await db.transaction((tx) => releasePromo(tx, orderId))
 - **What the lines need:** `productId`, `categoryIds` and `tags` are for promotions that are not for everything. A line without them doesn't match.
 
 `discount` is `{ total, perLine: [{ lineId, amount }], funder }`. The lines add up to the total exactly.
+
+**Tax:** the discount is of the same kind as the `unitPrice` you pass. An order of `@openprim/commerce-orders` keeps its lines and its discount
+without tax. So pass prices without tax for it, and work out the tax after the discount.
 
 The reasons are `not_found`, `inactive`, `not_started`, `expired`, `currency_mismatch`, `min_order_not_met`, `max_order_exceeded`, `out_of_scope`, `authentication_required`, `not_first_purchase`, `not_member`, `not_on_allowlist`, `quota_exhausted`, `per_user_cap_reached` and `no_discount`.
 

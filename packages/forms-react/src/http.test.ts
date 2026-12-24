@@ -7,7 +7,7 @@ import { formsSchema, pushSchema, type FormsDb } from '@openprim/forms/store'
 import { limitVisitors } from '@openprim/util/rate-limit'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
-import { httpForms } from './index.js'
+import { httpForms } from './http.js'
 
 const SITE = 'https://app.example.com', secret = 'a secret for the tests'
 const contact: FormDef = { id: 'contact', fields: [{ name: 'email', type: 'email', label: 'Email', required: true }], antispam: { honeypot: 'website', minFillMs: 0 } }

@@ -1,4 +1,5 @@
-import { isD1Client } from '@openprim/db/locking'
+import { isD1Client, lock } from '@openprim/db/locking'
+import { batchOnce, changedMeanwhile, writeOnce } from '@openprim/db/one-write'
 import { isD1BatchError, type D1BatchItem, type D1Client } from '@openprim/db/sqlite/d1'
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import type { Actor } from '@openprim/util/actor'
@@ -11,10 +12,10 @@ import {
   type ContentAutosave, type ContentEntryTransitionInput, type ContentHooks, type ContentWriteDependencies,
 } from './lifecycle.js'
 import { UUID_RE, type ContentEntry, type ContentMediaRef, type ContentPasswordAdapter, type ContentRevision, type ContentTemplateRegistry, type ContentUpdatePatch, type ContentWriteInput, type Sanitize } from './model.js'
-import { changedMeanwhile, D1_ATTEMPTS, postgres, writeOnce, type Reader } from './one-write.js'
+import { inTransaction, type Reader } from './one-write.js'
 import { ContentQueryError, readEntries, type ContentDb, type ContentListQuery } from './query.js'
 import { resolveContentTypes } from './registry.js'
-import { finishedImport, readRows } from './rows.js'
+import { finishedImport, holdContentDefinitions, readRows } from './rows.js'
 import type { ContentSchema, ContentTransaction } from './schema.js'
 import { resolveContentStatuses, type ResolvedContentStatus } from './status.js'
 
@@ -60,7 +61,11 @@ export async function createEntry(db: ContentDb, actor: Actor, input: ContentWri
   const deps = writeDependencies(options, { isNew: true })
   const command = { ...input, operationId: options.operationId ?? crypto.randomUUID() }
   return write(db, actor, options, {
-    postgres: (tx, hooks) => createContentEntry(tx, command, actor, { ...deps, hooks }),
+    postgres: async (tx, hooks) => {
+      // Of two calls with the same id at the same moment, the second one waits here and then finds what the first one saved.
+      if (options.operationId) await lock(tx, `@openprim/content:operation ${options.operationId}`)
+      return createContentEntry(tx, command, actor, { ...deps, hooks })
+    },
     d1: async (client, batch) => {
       const { items, result } = await prepareCreateContentEntryD1(client, command, actor, { ...deps, ...batch, prepareAuthority: () => [checkedBefore(client)] })
       return { items, result: result.entry }
@@ -120,7 +125,7 @@ export async function remove(db: ContentDb, actor: Actor, id: string, options: E
   const removedBefore = async (reader: Reader) => options.operationId !== undefined
     && (await readRows(reader, sql`SELECT 1 AS found FROM content_tombstones WHERE operation_id = ${operationId} AND entry_id = ${id}`)).length > 0
   const selected = async (reader: Reader) => {
-    const [row] = await readRows<{ updatedAt: string | Date }>(reader, sql`SELECT updated_at AS "updatedAt" FROM content_entries WHERE id = ${id}`)
+    const [row] = await readRows<{ updatedAt: string | Date }>(reader, sql`SELECT updated_at AS "updatedAt" FROM content_entries WHERE id = ${id} AND ${finishedImport('content_entries')}`)
     if (!row) throw unavailable()
     const expectedUpdatedAt = new Date(row.updatedAt)
     if (options.version && options.version.getTime() !== expectedUpdatedAt.getTime()) throw changedSince()
@@ -152,7 +157,8 @@ export async function publishDue(db: ContentDb, { now = new Date(), onChange }: 
     if (rows.length === 0) return { rows, writes: [] }
     const status = (await resolveContentStatuses(reader)).find(({ key }) => key === 'published')
     if (!status?.active) throw new ContentLifecycleError('integrity', 'the status published is not registered')
-    const writes: SQLWrapper[] = [sql`UPDATE content_entries SET status = ${status.key}, status_definition_revision = ${status.revision}, updated_at = ${at}
+    const writes: SQLWrapper[] = [sql`UPDATE content_entries SET status = ${status.key}, updated_at = ${at},
+      status_definition_revision = (SELECT current_revision FROM content_status_definitions WHERE key = ${status.key})
       WHERE ${due} AND id IN (${sql.join(rows.map((row) => sql`${row.id}`), sql`, `)})`]
     if (onChange) {
       for (const before of await readEntriesById(reader, rows.map(({ id }) => id))) {
@@ -175,7 +181,8 @@ export async function publishDue(db: ContentDb, { now = new Date(), onChange }: 
       throw error
     }
   }
-  return postgres(db).transaction(async (tx) => {
+  return inTransaction(db, async (tx) => {
+    await holdContentDefinitions(tx)
     const { rows, writes } = await read(tx, sql`FOR UPDATE SKIP LOCKED`)
     for (const query of writes) await tx.execute(query)
     return rows.length
@@ -188,7 +195,7 @@ export async function publishDue(db: ContentDb, { now = new Date(), onChange }: 
  */
 export async function getEntry(db: ContentDb, actor: Actor | null, where: { id: string } | { type: string; slug: string }): Promise<ContentEntry | null> {
   const context = await readContext(db, actor)
-  if ('id' in where ? !UUID_RE.test(where.id) : !where.slug || !context.types.some(({ key }) => key === where.type)) return null
+  if ('id' in where ? !UUID_RE.test(where.id) : !where.slug?.trim() || where.slug.length > 256 || !context.types.some(({ key }) => key === where.type)) return null
   const query = 'id' in where ? { includeIds: [where.id] } : { types: [where.type], slugs: [where.slug] }
   return (await readEntries(db, query, { offset: 0, limit: 1 }, context)).items[0] ?? null
 }
@@ -231,6 +238,9 @@ export async function listEntries(db: ContentDb, actor: Actor | null, query: Ent
 
 export async function readContext(db: ContentDb, actor: Actor | null) {
   const [types, statuses] = [await resolveContentTypes(db), await resolveContentStatuses(db)]
+  if ((types.length === 0 || statuses.length === 0) && (await readRows(db, sql`SELECT 1 AS found FROM content_entries WHERE ${finishedImport('content_entries')} LIMIT 1`)).length > 0) {
+    throw new ContentLifecycleError('integrity', 'there are entries, but no content types yet. Call registerContentTypes(db, types) when the app starts, and moveOldContent(db, { types }) once for the entries of an earlier version')
+  }
   return { actor: actor ?? visitor, types, statuses }
 }
 
@@ -241,7 +251,7 @@ export interface EntryPasswordOptions extends Omit<EntryChangeOptions, 'operatio
 /** Visitors need this password for the text of the entry. `null` takes it away. */
 export async function setEntryPassword(db: ContentDb, actor: Actor, id: string, password: string | null, { passwords, version, onChange }: EntryPasswordOptions): Promise<ContentEntry> {
   const hashed = password === null ? null : await passwords.hash(nonEmptyString(password, 'password', 4096))
-  return withOneError(() => writeOnce(db, `entry ${id}`, async (reader) => {
+  return withOneError(() => writeOnce(db, { lock: `@openprim/content:entry ${id}` }, async (reader) => {
     if (!isD1Client(db)) await lockEntry(reader, id)
     const before = await readEntry(reader, id)
     if (!before) throw unavailable()
@@ -286,16 +296,20 @@ export async function openEntry(
 
 /** What an entry was before each change, the newest first. */
 export async function listRevisions(db: ContentDb, actor: Actor, id: string, { limit, cursor }: { limit?: number; cursor?: string | null } = {}): Promise<{ items: readonly ContentRevision[]; nextCursor: string | null }> {
-  const { items, nextCursor } = await reading(db, (reader) => listContentRevisions(reader, id, actor, { limit, ...(cursor == null ? {} : { before: Number(cursor) }) }))
+  const { items, nextCursor } = await reading(db, id, (reader) => listContentRevisions(reader, id, actor, { limit, ...(cursor == null ? {} : { before: Number(cursor) }) }))
   return { items, nextCursor: nextCursor === null ? null : String(nextCursor) }
 }
 
 export function getRevision(db: ContentDb, actor: Actor, id: string, revisionId: string): Promise<ContentRevision> {
-  return reading(db, (reader) => getContentRevision(reader, id, revisionId, actor))
+  return reading(db, id, (reader) => {
+    if (!UUID_RE.test(revisionId)) throw unavailable()
+    return getContentRevision(reader, id, revisionId, actor)
+  })
 }
 
 /** Makes the entry what it was in this revision. What it is now becomes a revision, so you can go back. */
 export async function restoreRevision(db: ContentDb, actor: Actor, id: string, revisionId: string, options: EntryContentOptions & EntryChangeOptions): Promise<ContentEntry> {
+  if (!UUID_RE.test(revisionId)) throw unavailable()
   const deps = writeDependencies(options)
   const command = { expectedUpdatedAt: options.version, operationId: options.operationId ?? crypto.randomUUID() }
   return write(db, actor, options, {
@@ -310,7 +324,10 @@ export async function restoreRevision(db: ContentDb, actor: Actor, id: string, r
   })
 }
 
-const reading = <T>(db: ContentDb, read: (reader: Reader) => Promise<T>): Promise<T> => withOneError(() => isD1Client(db) ? read(db) : postgres(db).transaction(read))
+const reading = <T>(db: ContentDb, id: string, read: (reader: Reader) => Promise<T>): Promise<T> => withOneError(async () => {
+  if (!UUID_RE.test(id)) throw unavailable()
+  return isD1Client(db) ? read(db) : inTransaction(db, read)
+})
 
 interface Step {
   readonly date?: Date
@@ -381,7 +398,7 @@ interface Write<T> {
 }
 
 /** One transaction on PostgreSQL. D1 has none: there it is one batch that checks what was read, and starts again when that changed. */
-function write<T>(db: ContentDb, actor: Actor, { onChange }: ChangeOptions, { postgres: inTransaction, d1 }: Write<T>): Promise<T> {
+function write<T>(db: ContentDb, actor: Actor, { onChange }: ChangeOptions, { postgres, d1 }: Write<T>): Promise<T> {
   const listen = () => {
     const queries: SQLWrapper[] = []
     const hooks: ContentHooks = onChange
@@ -391,25 +408,22 @@ function write<T>(db: ContentDb, actor: Actor, { onChange }: ChangeOptions, { po
   }
   return withOneError(async () => {
     if (!isD1Client(db)) {
-      return postgres(db).transaction(async (tx) => {
+      return inTransaction(db, async (tx) => {
+        await holdContentDefinitions(tx)
         const { hooks, queries } = listen()
-        const result = await inTransaction(tx, hooks)
+        const result = await postgres(tx, hooks)
         for (const query of queries) await tx.execute(query)
         return result
       })
     }
-    for (let attempt = 1; ; attempt++) {
-      const { hooks, queries } = listen()
-      const { items: [first, ...rest], result } = await d1(db, { hooks, prepareEffects: () => queries.map((query) => db.prepare(query)) })
-      if (!first) return result
-      try {
-        await db.batch([first, ...rest])
-        return result
-      } catch (error) {
-        if (isD1BatchError(error) && error.detail.includes('content_entries.slug')) throw new ContentLifecycleError('conflict', 'slug already exists for this content type', 'slug')
-        if (!changedMeanwhile(error)) throw error
-        if (attempt === D1_ATTEMPTS) throw changedSince()
-      }
+    try {
+      return await batchOnce(db, () => {
+        const { hooks, queries } = listen()
+        return d1(db, { hooks, prepareEffects: () => queries.map((query) => db.prepare(query)) })
+      })
+    } catch (error) {
+      if (isD1BatchError(error) && error.detail.includes('content_entries.slug')) throw new ContentLifecycleError('conflict', 'slug already exists for this content type', 'slug')
+      throw error
     }
   })
 }
@@ -422,12 +436,15 @@ export interface AutosaveOptions extends EntryContentOptions, Pick<EntryChangeOp
 /** Keeps what somebody is writing, without changing the entry. To use it, give its `snapshot` to `updateEntry`. */
 export async function createAutosave(db: ContentDb, actor: Actor, id: string, patch: ContentUpdatePatch, options: AutosaveOptions): Promise<ContentAutosave> {
   const input = { snapshot: patch, parentRevisionId: options.parentRevisionId, operationId: options.operationId ?? crypto.randomUUID() }
-  return withOneError(() => writeOnce(db, `entry ${id}`, (reader) => planContentAutosave(reader, id, input, actor, writeDependencies(options))))
+  return withOneError(async () => {
+    if (!UUID_RE.test(id)) throw unavailable()
+    return writeOnce(db, { lock: `@openprim/content:entry ${id}` }, (reader) => planContentAutosave(reader, id, input, actor, writeDependencies(options)))
+  })
 }
 
 /** The newest one of the entry, or the one with this id, or `null`. */
 export function getAutosave(db: ContentDb, actor: Actor, id: string, autosaveId?: string): Promise<ContentAutosave | null> {
-  return reading(db, (reader) => readContentAutosave(reader, id, autosaveId, actor))
+  return reading(db, id, async (reader) => autosaveId === undefined || UUID_RE.test(autosaveId) ? readContentAutosave(reader, id, autosaveId, actor) : null)
 }
 
 /** Whatever is wrong, a call throws a ContentLifecycleError. */
@@ -436,6 +453,7 @@ async function withOneError<T>(run: () => Promise<T>): Promise<T> {
     return await run()
   } catch (error) {
     if (error instanceof ContentAuthorizationError) throw unavailable()
+    if (changedMeanwhile(error)) throw changedSince() // D1, after every attempt
     if (!(error instanceof ContentHierarchyError)) throw error
     if (error.code === 'access-denied') throw unavailable()
     if (error.code === 'stale-plan') throw changedSince()

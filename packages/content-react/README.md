@@ -9,9 +9,11 @@ npm install @openprim/content-react react react-dom
 ```
 
 ```tsx
-import { ContentEditorForm, useContentList, type ContentClient } from '@openprim/content-react'
+import { ContentEditorForm, httpContent, useContentList } from '@openprim/content-react'
 
-export function Posts({ client }: { client: ContentClient }) {
+const client = httpContent('/api/admin/content')
+
+export function Posts() {
   const { items, loading, error, reload } = useContentList(client, { types: ['post'] })
   if (error) return <p role="alert">{error.message}</p>
   return (
@@ -23,7 +25,7 @@ export function Posts({ client }: { client: ContentClient }) {
 }
 ```
 
-You write the `ContentClient`: one route for each method, which finds out who is asking and calls the function of [`@openprim/content`](https://www.npmjs.com/package/@openprim/content) that is named next to it.
+The route behind `/api/admin/content` is `handleContent` of [`@openprim/content`](https://www.npmjs.com/package/@openprim/content). For routes of your own, write a `ContentClient` instead of `httpContent`. Each of its methods has the name of the function that it calls next to it.
 
 `useContentEntry` has the buttons of an editor: save, publish, schedule, trash. `useAutosave` saves while someone types.
 

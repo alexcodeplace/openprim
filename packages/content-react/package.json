@@ -47,13 +47,15 @@
   },
   "dependencies": {
     "@openprim/content": "workspace:^",
-    "@openprim/ui-editor": "workspace:^"
+    "@openprim/ui-editor": "workspace:^",
+    "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
     "react": ">=18",
     "react-dom": ">=18"
   },
   "devDependencies": {
+    "@openprim/db": "workspace:*",
     "@testing-library/react": "catalog:",
     "@tooling/tsdown-config": "workspace:*",
     "@tooling/vitest-config": "workspace:^",

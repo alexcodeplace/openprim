@@ -39,11 +39,16 @@ const quoted = (text: string) => `'${text.replaceAll("'", "''")}'`
 
 /** Creates the index for `createContentSearchProvider` if it doesn't exist, after `pushSchema`. Entries that are there already are in it too. */
 export async function pushSearch(db: ContentDb, options?: ContentSearchOptions): Promise<void> {
-  const d1 = isD1Client(db)
-  const found = await readRows(db, d1 ? sql`SELECT 1 AS found FROM sqlite_schema WHERE name = 'content_entries_fts_au'`
+  const found = await readRows(db, isD1Client(db) ? sql`SELECT 1 AS found FROM sqlite_schema WHERE name = 'content_entries_fts_au'`
     : sql`SELECT 1 AS found FROM pg_class WHERE oid = to_regclass('content_entries_search_idx')`)
   if (found.length > 0) return
-  for (const statement of contentSearchSql(d1 ? 'd1' : 'postgres', options)) await (db as Querier).execute(d1 ? sql.raw(statement) : createInTurn(statement))
+  if (isD1Client(db)) {
+    // All or nothing: with only the triggers, the entries that are there already would stay out of the index.
+    const [first, ...rest] = contentSearchSql('d1', options).map((statement) => db.prepare(sql.raw(statement)))
+    await db.batch([first!, ...rest])
+    return
+  }
+  for (const statement of contentSearchSql('postgres', options)) await (db as Querier).execute(createInTurn(statement))
 }
 
 export interface ContentSearchCtx {

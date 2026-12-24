@@ -4,13 +4,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { system, type Actor } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
 import { createEntry, getEntry, getRevision, listEntries, listRevisions, openEntry, publish, publishDue, remove, restore, restoreRevision, schedule, setEntryPassword, setStatus, trash, unpublish, updateEntry, type ContentChange, createAutosave, getAutosave } from './entries.js'
+import { exportContent } from './migrate.js'
 import { moveOldContent } from './move-old-content.js'
 import type { ContentPasswordAdapter } from './model.js'
-import { registerContentTypes } from './register.js'
-import { defineContentType, resolveContentType } from './registry.js'
+import { registerContentTypes, saveDefinitions } from './register.js'
+import { defineContentType, normalizeContentTypeDefinition, resolveContentType } from './registry.js'
 import { readRows } from './rows.js'
 import { contentSchema } from './schema.js'
-import { defaultContentStatuses } from './status.js'
+import { defaultContentStatuses, normalizeContentStatusDefinition } from './status.js'
 import { pushSchema } from './tables.js'
 
 const article = { key: 'article', name: 'Article', plural: 'Articles', public: true, taxonomies: ['tag'] }
@@ -32,7 +33,7 @@ const later = () => new Date(Date.now() + 86_400_000)
 let count = 0
 const slug = () => `entry-${++count}`
 
-describe.each(await bothDatabases())('entries on %s', (_name, { db, stop }) => {
+describe.each(await bothDatabases())('entries on %s', (_name, { db, other, stop }) => {
   beforeAll(async () => {
     await pushSchema(db)
     await pushSchema(db) // can run again
@@ -103,6 +104,12 @@ describe.each(await bothDatabases())('entries on %s', (_name, { db, stop }) => {
 
     await remove(db, editor, first.id, { operationId: `remove ${input.slug}` })
     await remove(db, editor, first.id, { operationId: `remove ${input.slug}` })
+  })
+
+  it('gives two calls with one id at the same moment the same entry', async () => {
+    const input = { type: 'article', slug: slug(), title: 'Double click', body: '' }, twice = { ...options, operationId: `double ${count}` }
+    const [first, second] = await Promise.all([createEntry(db, editor, input, twice), createEntry(other, editor, input, twice)])
+    expect(second!.id).toBe(first!.id)
   })
 
   it('says when an address is taken', async () => {
@@ -195,6 +202,14 @@ describe.each(await bothDatabases())('entries on %s', (_name, { db, stop }) => {
     await expect(listEntries(db, null, { cursor: 'x' })).rejects.toMatchObject({ field: 'cursor' })
     await expect(listEntries(db, null, { types: ['nothing'] })).rejects.toMatchObject({ field: 'types' })
     expect(await getEntry(db, null, { type: 'nothing', slug: 'x' })).toBeNull()
+    for (const odd of [' ', 'x'.repeat(300)]) expect(await getEntry(db, null, { type: 'article', slug: odd })).toBeNull()
+  })
+
+  it('finds words of other scripts, however they are written', async () => {
+    const entry = await draft(editor, { title: 'Привет Élodie' })
+    for (const search of ['привет', 'ПРИВЕТ', 'élodie', 'Élodie привет']) {
+      expect((await listEntries(db, editor, { search })).items.map(({ id }) => id), search).toEqual([entry.id])
+    }
   })
 
   it('shows members-only entries to members', async () => {
@@ -239,14 +254,18 @@ describe.each(await bothDatabases())('entries on %s', (_name, { db, stop }) => {
     expect((await restoreRevision(db, editor, entry.id, older.items[0]!.id, options)).title).toBe('Hello')
     expect((await listRevisions(db, editor, entry.id)).items.map(({ title }) => title)).toEqual(['Three', 'Two', 'Hello'])
     await expect(listRevisions(db, customer, entry.id)).rejects.toMatchObject(denied)
+    for (const odd of [listRevisions(db, editor, 'not-an-id'), getRevision(db, editor, entry.id, 'not-an-id')]) await expect(odd).rejects.toMatchObject(denied)
   })
 
   it('moves what is below a deleted page up', async () => {
     const [top, middle, bottom] = [slug(), slug(), slug()]
     const make = (name: string, parentId: string | null) => createEntry(db, editor, { type: 'page', slug: name, title: name, body: '', parentId }, options)
     const a = await make(top, null), b = await make(middle, a.id), c = await make(bottom, b.id)
-    await remove(db, editor, b.id)
-    expect((await getEntry(db, editor, { id: c.id }))?.parentId).toBe(a.id)
+    const changes: ContentChange[] = []
+    await remove(db, editor, b.id, { onChange: (change) => { changes.push(change); return [] } })
+    const moved = await getEntry(db, editor, { id: c.id })
+    expect(moved?.parentId).toBe(a.id)
+    expect(changes.find(({ id }) => id === c.id)).toMatchObject({ action: 'entry.updated', at: moved!.updatedAt, after: { parentId: a.id, updatedAt: moved!.updatedAt } })
   })
 
   it('keeps an import to itself until it is published', async () => {
@@ -256,6 +275,15 @@ describe.each(await bothDatabases())('entries on %s', (_name, { db, stop }) => {
     await db.execute(sql`UPDATE content_entries SET host_session_id = ${session} WHERE id = ${entry.id}`)
     expect(await getEntry(db, null, { id: entry.id })).toBeNull()
     expect(await getEntry(db, editor, { id: entry.id })).toBeNull()
+    await expect(updateEntry(db, editor, entry.id, { title: 'x' }, options)).rejects.toMatchObject(denied)
+    await expect(unpublish(db, editor, entry.id)).rejects.toMatchObject(denied)
+    await expect(remove(db, editor, entry.id)).rejects.toMatchObject(denied)
+    await expect(listRevisions(db, editor, entry.id)).rejects.toMatchObject(denied)
+    expect((await exportContent(db, system)).entries.map(({ id }) => id)).not.toContain(entry.id)
+    // Its statuses do not stand in the way of new entries.
+    await saveDefinitions(db, [{ kind: 'status', origin: 'code', definition: normalizeContentStatusDefinition({ ...review, key: 'imported' }) }])
+    await db.execute(sql`UPDATE content_status_definitions SET host_session_id = ${session} WHERE key = 'imported'`)
+    expect((await draft()).status).toBe('draft')
     await db.execute(sql`UPDATE content_import_journal SET state = 'published' WHERE host_session_id = ${session}`)
     expect((await getEntry(db, null, { id: entry.id }))?.id).toBe(entry.id)
   })
@@ -281,13 +309,18 @@ describe.each(await bothDatabases())('entries on %s', (_name, { db, stop }) => {
     await insert('news', 'waiting', 'old-waiting')
     await insert('Big News', 'published', 'old-big')
     await expect(listEntries(db, null, { types: ['news'] })).rejects.toMatchObject({ field: 'types' })
-    const moved = await moveOldContent(db, { types: [{ ...article, name: 'Post' }] })
+    const types = [{ ...article, name: 'Post' }, { key: 'report', name: 'Report', public: true, rewrite: { slug: 'news' } }]
+    const moved = await moveOldContent(db, { types })
     expect(moved).toEqual({ types: ['news'], statuses: ['waiting'], skipped: ['Big News'] })
     expect((await listEntries(db, null, { types: ['news'] })).items.map((entry) => entry.slug)).toEqual(['old-news'])
     const newsEditor: Actor = { userId: 'e', capabilities: Object.values((await resolveContentType(db, 'news')).capabilities) }
     const waiting = (await getEntry(db, newsEditor, { type: 'news', slug: 'old-waiting' }))!
     expect((await publish(db, newsEditor, waiting.id)).status).toBe('published')
-    expect(await moveOldContent(db, { types: [{ ...article, name: 'Post' }] })).toEqual({ types: [], statuses: [], skipped: ['Big News'] })
+    expect(await moveOldContent(db, { types })).toEqual({ types: [], statuses: [], skipped: ['Big News'] })
+
+    const { origin: _origin, ...invented } = defineContentType({ key: 'article', name: 'Invented', public: true })
+    await saveDefinitions(db, [{ kind: 'type', origin: 'db', definition: normalizeContentTypeDefinition(invented) }])
+    expect(await resolveContentType(db, 'article')).toMatchObject({ origin: 'code', labels: { singularName: 'Post' } })
   })
 
   it('keeps what somebody is writing, next to the entry', async () => {
@@ -307,6 +340,11 @@ describe.each(await bothDatabases())('entries on %s', (_name, { db, stop }) => {
     await expect(createAutosave(db, writer, entry.id, { title: 'x' }, { ...options, parentRevisionId: crypto.randomUUID() })).rejects.toMatchObject({ field: 'parentRevisionId' })
     for (const attempt of [() => getAutosave(db, customer, entry.id), () => createAutosave(db, customer, entry.id, { title: 'x' }, options)]) await expect(attempt()).rejects.toMatchObject({ code: 'access-denied' })
     expect((await updateEntry(db, writer, entry.id, second.snapshot, { ...options, version: saved.updatedAt })).title).toBe('Two')
+
+    const [top, below] = [await createEntry(db, editor, { type: 'page', slug: slug(), title: 'Top', body: '' }, options), await createEntry(db, editor, { type: 'page', slug: slug(), title: 'Below', body: '' }, options)]
+    for (const parentId of [null, top.id]) expect((await createAutosave(db, editor, below.id, { parentId }, options)).snapshot).toEqual({ parentId })
+    await expect(createAutosave(db, editor, below.id, { parentId: below.id }, options)).rejects.toMatchObject({ field: 'parentId' })
+    await expect(createAutosave(db, editor, 'not-an-id', { title: 'x' }, options)).rejects.toMatchObject({ code: 'access-denied' })
   })
 
   it('takes a complete definition as well', async () => {
