@@ -89,7 +89,12 @@ it('knows behind a proxy that the visitor uses https', () => {
   }
   expect(send({ 'x-forwarded-proto': 'https' })).toEqual(['/contact', true])
   expect(send({ origin: 'https://example.com' })).toEqual(['/contact', true])
+  expect(send({ 'x-forwarded-proto': 'https, http' })).toEqual(['/contact', true])
   expect(send({ origin: 'http://example.com', referer: 'http://example.com/contact' })).toEqual(['/contact', false])
+  expect(send({ 'x-forwarded-proto': 'http, https', referer: 'http://example.com/contact' })).toEqual(['/contact', false])
+  // What another site says about itself counts for nothing here.
+  expect(send({ origin: 'https://evil.example', referer: 'https://evil.example/contact' })).toEqual(['/', false])
+  expect(send({ 'x-forwarded-proto': 'https', referer: 'https://evil.example/contact' })).toEqual(['/', true])
 })
 
 it('goes back only to a page of this site', () => {

@@ -1,6 +1,5 @@
-import type { FieldDef, FieldType, FormDef, FormError, Result } from './types.js'
+import type { FieldDef, FormDef, FormError, Result } from './types.js'
 
-const TYPES: ReadonlySet<unknown> = new Set<FieldType>(['text', 'email', 'url', 'tel', 'number', 'textarea', 'select', 'multiselect', 'checkbox', 'radio', 'date', 'hidden'])
 const OPTION_TYPES = new Set(['select', 'multiselect', 'radio'])
 
 const hasText = (value: unknown): boolean => typeof value === 'string' && value.trim() !== ''
@@ -18,7 +17,7 @@ export function defineForm(def: FormDef): FormDef {
   return result.value
 }
 
-/** A form that comes from somewhere else, such as your database: the form, or what is wrong with it. */
+/** A form that comes from somewhere else, such as your database: the form, or what is wrong with it. A field with a type that it does not know counts as text. */
 export function parseForm(def: FormDef): Result<FormDef, FormError[]> {
   const errors: FormError[] = []
   // What a database gives can have any shape.
@@ -44,10 +43,6 @@ export function parseForm(def: FormDef): Result<FormDef, FormError[]> {
 
     if (!hasText(f.label)) {
       errors.push({ code: 'missing-label', field: f.name, message: `field ${f.name} must have a label` })
-    }
-
-    if (!TYPES.has(f.type)) {
-      errors.push({ code: 'bad-type', field: f.name, message: `field ${f.name} has an unknown type: ${JSON.stringify(f.type)}` })
     }
 
     if (OPTION_TYPES.has(f.type) && (!Array.isArray(f.options) || f.options.length === 0)) {

@@ -67,7 +67,6 @@ export type FormErrorCode =
   | 'duplicate-field'
   | 'missing-name'
   | 'missing-label'
-  | 'bad-type'
   | 'no-options'
   | 'bad-pattern'
 

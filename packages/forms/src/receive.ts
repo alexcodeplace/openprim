@@ -117,9 +117,14 @@ export function readBack(request: Request): (FormBack & { clearCookie: string })
 
 const encodeBack = (back: FormBack) => encodeURIComponent(JSON.stringify(back))
 
-/** Behind a proxy the request can come by http although the visitor uses https. Then the proxy says so, or the page that the form is on. */
-const isHttps = (request: Request): boolean =>
-  [request.url, request.headers.get('x-forwarded-proto'), request.headers.get('origin')].some((each) => each?.toLowerCase().startsWith('https'))
+/**
+ * Behind a proxy the request can come by http although the visitor uses https. Then the proxy says so, or the browser, for a form on a page of
+ * this site. It decides about `Secure` and which pages of this host the visitor can come from, and nothing else.
+ */
+function isHttps(request: Request): boolean {
+  const { protocol, host } = new URL(request.url), [forwarded] = request.headers.get('x-forwarded-proto')?.split(',') ?? []
+  return protocol === 'https:' || forwarded?.trim().toLowerCase() === 'https' || request.headers.get('origin') === `https://${host}`
+}
 
 function ownOrigins(request: Request): string[] {
   const { origin, host } = new URL(request.url)
