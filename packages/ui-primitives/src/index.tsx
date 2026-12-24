@@ -1,4 +1,6 @@
 export { Button, type ButtonProps } from './Button'
+export { ConfirmButton, type ConfirmButtonProps } from './ConfirmButton'
+export { Form, type FormProps } from './Form'
 export {
   Dialog,
   DialogTrigger,

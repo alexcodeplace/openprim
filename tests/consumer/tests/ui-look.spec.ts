@@ -213,3 +213,36 @@ test('something that failed can be tried again, and a list has a next page', asy
   await expect(page.getByRole('listitem').filter({ hasText: 'Good morning' })).toBeVisible()
   await expect(button(page, 'Show more')).toHaveCount(0)
 })
+
+for (const [scheme] of MODES) {
+  test.describe(`a form in ${scheme} mode`, () => {
+    test.use({ colorScheme: scheme })
+
+    test('shows the error at the field, waits, and says that it has worked', async ({ page }) => {
+      await open(page)
+      const send = button(page, 'Send newsletter')
+      await send.click()
+      await expect(send).toHaveAttribute('aria-busy', 'true')
+      const subject = page.getByRole('textbox', { name: 'Subject' })
+      await expect(subject).toHaveAccessibleDescription('Please enter a subject.')
+      await expect(subject).toBeFocused()
+      expect((await new AxeBuilder({ page }).include('form[aria-label="Newsletter"]').analyze()).violations).toEqual([])
+      await subject.fill('Autumn')
+      await page.keyboard.press('Enter')
+      await expect(page.getByText('Newsletter sent')).toBeVisible()
+      await expect(subject).toHaveAccessibleDescription('')
+    })
+  })
+}
+
+test('a button that asks first', async ({ page }) => {
+  await open(page)
+  await button(page, 'Delete').click()
+  const question = page.getByRole('alertdialog', { name: 'Delete the newsletter?' })
+  await expect(question.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  expect((await new AxeBuilder({ page }).include('[role="alertdialog"]').analyze()).violations).toEqual([])
+  await question.getByRole('button', { name: 'Delete' }).click()
+  await expect(question).toHaveCount(0)
+  await expect(page.getByText('Newsletter deleted')).toBeVisible()
+  await expect(button(page, 'Delete')).toBeFocused()
+})

@@ -1,7 +1,7 @@
 import {
-  Button, Calendar, Checkbox, CheckboxGroup, Cluster, Container, DataTable, Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger,
-  Divider, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field, Grid, Input, RadioGroup, Select, Stack, Switch, Tabs,
-  TabsList, TabsTrigger,
+  Button, Calendar, Checkbox, CheckboxGroup, Cluster, ConfirmButton, Container, DataTable, Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger,
+  Divider, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field, Form, Grid, Input, RadioGroup, Select, Stack, Switch, Tabs,
+  TabsList, TabsTrigger, ToastProvider,
   QueryBoundary, type DateRange,
 } from '@openprim/ui-primitives'
 import { useState } from 'react'
@@ -22,6 +22,21 @@ function Trip() {
       <Calendar mode="range" month={new Date(2026, 2, 1)} value={trip} onValueChange={setTrip} />
       <p>Trip: {trip ? `${day(trip.from)} to ${day(trip.to)}` : 'none'}</p>
     </div>
+  )
+}
+
+const soon = () => new Promise((resolve) => setTimeout(resolve, 300))
+
+function Newsletter() {
+  async function send(data: FormData) {
+    await soon()
+    if (!String(data.get('subject'))) throw Object.assign(new Error('Please check the form.'), { fields: [{ field: 'subject', message: 'Please enter a subject.' }] })
+  }
+  return (
+    <Form aria-label="Newsletter" done="Newsletter sent" onSubmit={send}>
+      <Field label="Subject" name="subject"><Input /></Field>
+      <Button type="submit" tone="accent">Send newsletter</Button>
+    </Form>
   )
 }
 
@@ -103,6 +118,10 @@ export default function UiLookHarness() {
           selection={{}}
         />
         <Messages />
+        <ToastProvider>
+          <Newsletter />
+          <ConfirmButton question="Delete the newsletter?" description="You can't get it back." done="Newsletter deleted" onConfirm={soon}>Delete</ConfirmButton>
+        </ToastProvider>
       </Stack>
     </Container>
   )
