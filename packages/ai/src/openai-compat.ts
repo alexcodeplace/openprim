@@ -9,6 +9,7 @@ import {
   type AIRequest,
   type AIMessage,
 } from './index.js'
+import { readAnswer } from './answer.js'
 
 export type OpenAiCompatCreds = {
   apiKey: string
@@ -109,7 +110,7 @@ export function makeOpenAiCompatAdapter(creds: OpenAiCompatCreds) {
         ...(req.stop !== undefined ? { stop: req.stop } : {}),
       }
 
-      const response = await fetchImpl(`${baseUrl}/chat/completions`, {
+      const { response, text } = await readAnswer('openai-compat', fetchImpl, `${baseUrl}/chat/completions`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${creds.apiKey}`,
@@ -118,7 +119,6 @@ export function makeOpenAiCompatAdapter(creds: OpenAiCompatCreds) {
         body: JSON.stringify(payload),
       })
 
-      const text = await response.text()
       let body: unknown
       try {
         body = JSON.parse(text)

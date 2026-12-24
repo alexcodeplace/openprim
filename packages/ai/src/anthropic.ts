@@ -9,6 +9,7 @@ import {
   type AIRequest,
   type AIMessage,
 } from './index.js'
+import { readAnswer } from './answer.js'
 
 export type AnthropicCreds = {
   apiKey: string
@@ -136,7 +137,7 @@ export function makeAnthropicAdapter(creds: AnthropicCreds) {
           : {}),
       }
 
-      const response = await fetchImpl(`${baseUrl}/messages`, {
+      const { response, text } = await readAnswer('anthropic', fetchImpl, `${baseUrl}/messages`, {
         method: 'POST',
         headers: {
           'x-api-key': creds.apiKey,
@@ -146,7 +147,6 @@ export function makeAnthropicAdapter(creds: AnthropicCreds) {
         body: JSON.stringify(payload),
       })
 
-      const text = await response.text()
       let body: unknown
       try {
         body = JSON.parse(text)
