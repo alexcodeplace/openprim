@@ -10,6 +10,7 @@ npm install @openprim/forms-react @openprim/forms react react-dom
 
 ```tsx
 import type { FormDef } from '@openprim/forms'
+import type { readBack } from '@openprim/forms/receive'
 import { FormRenderer, httpForms } from '@openprim/forms-react'
 
 const contact: FormDef = {
@@ -22,9 +23,18 @@ const contact: FormDef = {
 
 const forms = httpForms('/api/forms')
 
-export function Contact({ renderToken }: { renderToken: string }) {
-  return <FormRenderer form={contact} submit={forms.submit} renderToken={renderToken} onSuccess={(id) => console.log('stored', id)} />
+export function Contact(props: { token: Record<string, string>; back?: ReturnType<typeof readBack> }) {
+  return <FormRenderer form={contact} submit={forms.submit} action="/api/forms" {...props} onSuccess={(id) => console.log('stored', id)} />
 }
 ```
 
+- `token` is what `formToken(contact, secret)` gave on your server. With it, a message that is sent twice is saved once.
+- `action` is the same address again. Without JavaScript, the browser sends the form there itself.
+- `back` is what `readBack(request)` gave on your server: what a visitor without JavaScript typed, and what was wrong.
+- A captcha goes between the tags of `FormRenderer`. Name its input in `antispam.challengeField` of the form, and check it on the server with `antispam.challenge`.
+
+An error of the server shows at its field. For a form of your own design, `useFormSubmit(forms.submit)` gives you `submit`, `pending`, `fieldErrors` and `error`.
+
 `SubmissionsTable` lists what came in, for your admin page. Give it `forms` as its `client`. The route behind `/api/forms` is `handleForms` of [`@openprim/forms`](https://www.npmjs.com/package/@openprim/forms), which validates the form and checks for spam. For routes of your own, write a `SubmitFn` and a `SubmissionClient` instead of `httpForms`.
+
+For a list of your own design, `useSubmissions(forms, 'contact', { includeSpam })` gives you `items`, `loading`, `error`, `hasMore`, `loadMore`, `reload` and `remove`.

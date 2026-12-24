@@ -38,6 +38,8 @@ export interface AntiSpamConfig {
   honeypot?: string // a field name that MUST stay empty (bots fill it)
   minFillMs?: number // submit faster than this since render = bot (time-trap)
   challenge?: ChallengeAdapter // pluggable captcha/turnstile — behind a seam, never bundled
+  /** The input in which the captcha on your page puts its answer, such as `cf-turnstile-response`. Without `challenge`, nobody checks it. */
+  challengeField?: string
 }
 
 export interface FormDef {

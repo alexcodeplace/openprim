@@ -47,7 +47,7 @@ Only `/store` and `/receive` need a database: `npm install drizzle-orm`. The for
 
 `pushSchema(db)` creates the table, on Postgres and on Cloudflare D1. With Drizzle Kit, export `formsSchema` from your schema file instead. For migration files, `formsTableSql()` and `formsD1Sql()` give the SQL. The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`.
 
-Suspicious submissions, like one sent sooner than `minFillMs` after you rendered the form, are saved with `spam: true`. Lists leave them out unless you ask for them. To add a captcha, pass a `ChallengeAdapter` in `antispam.challenge`, and its answer to `receiveForm` as `challengeToken`. `receiveForm` reads the body of the request, so take the answer from `request.clone()` first. Pass the visitor's address as `ip` if you want it saved, and run `forgetSenders(db, { olderThanDays: 30 })` from `/store` once a day to remove addresses and browsers of older messages.
+Suspicious submissions, like one sent sooner than `minFillMs` after you rendered the form, are saved with `spam: true`. Lists leave them out unless you ask for them. To add a captcha, put a `ChallengeAdapter` in `antispam.challenge` on your server, and in `antispam.challengeField` the name of the input that the captcha adds to your form, such as `cf-turnstile-response`. Pass the visitor's address as `ip` if you want it saved, and run `forgetSenders(db, { olderThanDays: 30 })` from `/store` once a day to remove addresses and browsers of older messages.
 
 ## Reading what came in
 
@@ -76,9 +76,12 @@ export const ALL = ({ request }: { request: Request }) =>
     actor: (answer) => auth.getSession(request, answer), // null for a visitor
     forms: [form],
     secret, // the one you gave formToken
+    thanks: '/thanks', // where a visitor without JavaScript goes
     visitorLimit: limitVisitors(env.VISITOR_LIMITER, (request) => request.headers.get('cf-connecting-ip')),
     onMessage: async (message) => { if (!message.spam) await sendEmail(message) },
   })
 ```
 
-`httpForms('/api/forms')` from `@openprim/forms-react` speaks to it from the browser. Visitors can only send a form that is in `forms`. Reading needs the right `forms.read`, and deleting `forms.delete`. `onMessage` hears of every message that is saved. To save one once that was sent twice, put the `_key` of `formToken` into its `data`. The last argument of `submit` is the answer of a captcha. `getIp` saves the visitor's address with it. Without `forms`, nobody can send anything there.
+`httpForms('/api/forms')` from `@openprim/forms-react` speaks to it from the browser. Visitors can only send a form that is in `forms`. Reading needs the right `forms.read`, and deleting `forms.delete`. `onMessage` hears of every message that is saved. One that was sent twice from the same page is saved once, when the form has what `formToken` gave. `getIp` saves the visitor's address with it. Without `forms`, nobody can send anything there.
+
+Without JavaScript the browser sends the form to the same address itself: a normal post with the id of the form as `_form`, which `FormRenderer` writes for you. The visitor then goes to `thanks`, or back to the form, where `readBack(request)` has what they typed and what was wrong.

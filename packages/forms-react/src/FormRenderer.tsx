@@ -1,258 +1,85 @@
-import { useCallback, useId, useRef, useState, type CSSProperties, type FormEvent } from 'react'
-import type { FieldDef, FieldError, FormDef } from '@openprim/forms'
-import {
-  Field,
-  Input,
-  Textarea,
-  Checkbox,
-  CheckboxGroup,
-  RadioGroup,
-  Select,
-} from '@openprim/ui-primitives'
-import { useFormSubmit } from './useFormSubmit.js'
+import type { FieldError, FormDef } from '@openprim/forms'
+import { useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import { Control } from './controls.js'
 import type { SubmitFn } from './seams.js'
+import { useFormSubmit } from './useFormSubmit.js'
 
 export interface FormRendererProps {
   form: FormDef
+  /** `httpForms('/api/forms').submit`, or a function of your own. */
   submit: SubmitFn
-  renderToken?: string
-  onSuccess?: (id: string) => void
+  /** What `formToken` gave on your server. With it, a message that is sent twice is saved once, and `minFillMs` can be checked. */
+  token?: Readonly<Record<string, string>>
+  /** The address of `handleForms`. The browser sends the form there itself when there is no JavaScript. */
+  action?: string
+  /** What `readBack` gave on your server: what a visitor without JavaScript typed, and what was wrong with it. */
+  back?: { errors: readonly FieldError[]; values: Readonly<Record<string, string | string[]>> } | null
+  /** Comes above the button and is sent with the form, such as a captcha. Its input is `challengeField` in the `antispam` of the form. */
+  children?: ReactNode
+  onSuccess?(id: string): void
 }
 
-function initialValue(field: FieldDef): unknown {
-  if (field.default !== undefined) return field.default
-  switch (field.type) {
-    case 'checkbox':
-      return false
-    case 'multiselect':
-      return [] as string[]
-    case 'number':
-      return ''
-    case 'hidden':
-      return field.default ?? ''
-    default:
-      return ''
+const outOfSight: CSSProperties = { position: 'absolute', left: '-9999px', width: 1, height: 1, overflow: 'hidden' }
+
+/** What is in the form now. Fields come as what they are, and everything else as text. */
+function read(form: FormDef, sent: FormData): Record<string, unknown> {
+  const { _form: _, ...data } = Object.fromEntries(sent) as Record<string, unknown>
+  for (const { name, type } of form.fields) {
+    const value = sent.get(name) ?? ''
+    data[name] = type === 'checkbox' ? sent.has(name) : type === 'multiselect' ? sent.getAll(name) : type === 'number' && value !== '' ? Number(value) : value
   }
+  return data
 }
 
-function errorsByField(errors: FieldError[]): Record<string, FieldError> {
-  const map: Record<string, FieldError> = {}
-  for (const err of errors) {
-    map[err.field] = err
+/** A form with its labels and errors. It also works before JavaScript is there, and without it when you give it `action`. */
+export function FormRenderer({ form, submit, token = {}, action, back, children, onSuccess }: FormRendererProps) {
+  const { submit: send, pending, error, fieldErrors } = useFormSubmit(submit)
+  const [sent, setSent] = useState(false)
+  /** Fields that somebody changed since then, so what was said about them is over. */
+  const [changed, setChanged] = useState<readonly string[]>([])
+  const summary = useRef<HTMLDivElement>(null)
+
+  const errors = sent ? fieldErrors : (back?.errors ?? [])
+  const visible = form.fields.filter(({ type }) => type !== 'hidden').map(({ name }) => name)
+  const wrong = errors.filter(({ field }) => visible.includes(field) && !changed.includes(field))
+  const message = (sent ? error?.message : undefined)
+    ?? errors.find(({ field }) => !visible.includes(field))?.message
+    ?? (wrong.length > 0 ? `Please check ${wrong.length === 1 ? 'one field' : `${wrong.length} fields`}.` : undefined)
+
+  const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (pending) return
+    const data = read(form, new FormData(event.currentTarget))
+    setSent(true)
+    setChanged([])
+    const result = await send(form.id, data).catch(() => null) // it is in `error`
+    if (result?.ok) onSuccess?.(result.id)
+    else requestAnimationFrame(() => summary.current?.focus())
   }
-  return map
-}
-
-const honeypotStyle: CSSProperties = {
-  position: 'absolute',
-  left: '-9999px',
-  width: 1,
-  height: 1,
-  overflow: 'hidden',
-}
-
-export function FormRenderer({ form, submit, renderToken, onSuccess }: FormRendererProps) {
-  const { submit: doSubmit, pending, fieldErrors } = useFormSubmit(submit)
-  const [values, setValues] = useState<Record<string, unknown>>(() => {
-    const init: Record<string, unknown> = {}
-    for (const field of form.fields) {
-      init[field.name] = initialValue(field)
-    }
-    return init
-  })
-  const [localErrors, setLocalErrors] = useState<Record<string, FieldError>>({})
-  const [submitError, setSubmitError] = useState<string | null>(null)
-  const [summaryCount, setSummaryCount] = useState(0)
-  const alertRef = useRef<HTMLDivElement>(null)
-
-  const honeypotName = form.antispam?.honeypot
-  const [honeypot, setHoneypot] = useState('')
-
-  const fieldErrorMap = { ...errorsByField(fieldErrors), ...localErrors }
-
-  const setValue = useCallback((name: string, value: unknown) => {
-    setValues((prev) => ({ ...prev, [name]: value }))
-    setLocalErrors((prev) => {
-      if (!prev[name]) return prev
-      const next = { ...prev }
-      delete next[name]
-      return next
-    })
-  }, [])
-
-  const renderField = (field: FieldDef) => {
-    const error = fieldErrorMap[field.name]?.message
-    const value = values[field.name]
-
-    if (field.type === 'hidden') {
-      return (
-        <input
-          key={field.name}
-          type="hidden"
-          name={field.name}
-          value={String(value ?? '')}
-        />
-      )
-    }
-
-    switch (field.type) {
-      case 'text':
-      case 'email':
-      case 'url':
-      case 'tel':
-      case 'number':
-      case 'date':
-        return (
-          <Field key={field.name} label={field.label} required={field.required} error={error}>
-            <Input
-              name={field.name}
-              type={field.type}
-              required={field.required}
-              value={value === '' || value === undefined ? '' : String(value)}
-              onChange={(e) =>
-                setValue(
-                  field.name,
-                  field.type === 'number' ? (e.target.value === '' ? '' : Number(e.target.value)) : e.target.value,
-                )
-              }
-            />
-          </Field>
-        )
-
-      case 'textarea':
-        return (
-          <Field key={field.name} label={field.label} required={field.required} error={error}>
-            <Textarea
-              name={field.name}
-              required={field.required}
-              value={String(value ?? '')}
-              onChange={(e) => setValue(field.name, e.target.value)}
-            />
-          </Field>
-        )
-
-      case 'select':
-        return (
-          <Select
-            key={field.name}
-            name={field.name}
-            label={field.label}
-            required={field.required}
-            error={error}
-            options={[{ value: '', label: 'Select…' }, ...(field.options ?? [])]}
-            value={String(value ?? '')}
-            onValueChange={(next) => setValue(field.name, next)}
-          />
-        )
-
-      case 'multiselect':
-        return (
-          <CheckboxGroup
-            key={field.name}
-            name={field.name}
-            label={field.label}
-            required={field.required}
-            error={error}
-            options={field.options ?? []}
-            value={Array.isArray(value) ? (value as string[]) : []}
-            onValueChange={(next) => setValue(field.name, next)}
-          />
-        )
-
-      case 'checkbox':
-        return (
-          <Checkbox
-            key={field.name}
-            name={field.name}
-            label={field.label}
-            required={field.required}
-            error={error}
-            checked={Boolean(value)}
-            onCheckedChange={(next) => setValue(field.name, next)}
-          />
-        )
-
-      case 'radio':
-        return (
-          <RadioGroup
-            key={field.name}
-            name={field.name}
-            label={field.label}
-            required={field.required}
-            error={error}
-            options={field.options ?? []}
-            value={String(value ?? '')}
-            onValueChange={(next) => setValue(field.name, next)}
-          />
-        )
-
-      default: {
-        const _exhaustive: never = field.type
-        return _exhaustive
-      }
-    }
-  }
-
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault()
-    setSubmitError(null)
-    setLocalErrors({})
-    setSummaryCount(0)
-
-    const data: Record<string, unknown> = { ...values }
-    if (honeypotName) {
-      data[honeypotName] = honeypot
-    }
-
-    try {
-      const result = await doSubmit(form.id, data, renderToken)
-      if (result.ok) {
-        onSuccess?.(result.id)
-      } else {
-        setLocalErrors(errorsByField(result.errors))
-        setSummaryCount(result.errors.length)
-        // defer focus until the summary region has rendered
-        requestAnimationFrame(() => alertRef.current?.focus())
-      }
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Submission failed'
-      setSubmitError(message)
-      requestAnimationFrame(() => alertRef.current?.focus())
-    }
-  }
-
-  const tokenInputId = useId()
 
   return (
-    <form onSubmit={(e) => void handleSubmit(e)} noValidate>
-      {renderToken ? (
-        <input type="hidden" name="_renderToken" id={tokenInputId} value={renderToken} readOnly />
-      ) : null}
+    <form
+      action={action}
+      method="post"
+      noValidate
+      onSubmit={(event) => void onSubmit(event)}
+      onChange={(event) => {
+        const { name } = event.target as unknown as HTMLInputElement
+        setChanged((before) => (before.includes(name) ? before : [...before, name]))
+      }}
+      className="flex flex-col gap-4"
+    >
+      <input type="hidden" name="_form" value={form.id} />
+      {Object.entries(token).map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
+      {form.antispam?.honeypot ? <input type="text" name={form.antispam.honeypot} aria-hidden="true" tabIndex={-1} autoComplete="off" style={outOfSight} /> : null}
 
-      {honeypotName ? (
-        <input
-          type="text"
-          name={honeypotName}
-          value={honeypot}
-          onChange={(e) => setHoneypot(e.target.value)}
-          aria-hidden="true"
-          tabIndex={-1}
-          autoComplete="off"
-          style={honeypotStyle}
-        />
-      ) : null}
+      {form.fields.map((field) => (
+        <Control key={field.name} field={field} value={back ? back.values[field.name] : field.default} error={wrong.find((each) => each.field === field.name)?.message} />
+      ))}
+      {children}
 
-      {form.fields.map(renderField)}
-
-      {submitError || summaryCount > 0 ? (
-        <div ref={alertRef} role="alert" tabIndex={-1} className="text-sm text-danger mt-2">
-          {submitError ?? `Please fix ${summaryCount} field${summaryCount === 1 ? '' : 's'} below.`}
-        </div>
-      ) : null}
-
-      <button type="submit" disabled={pending} className="mt-4 px-4 py-2 border rounded">
-        {pending ? 'Submitting…' : 'Submit'}
-      </button>
+      {message ? <div ref={summary} role="alert" tabIndex={-1} className="text-sm text-danger">{message}</div> : null}
+      <button type="submit" disabled={pending} className="self-start rounded border px-4 py-2">{pending ? 'Submitting…' : 'Submit'}</button>
     </form>
   )
 }

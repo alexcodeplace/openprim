@@ -207,3 +207,14 @@ export function validateSubmission(
   if (errors.length > 0) return { ok: false, error: errors }
   return { ok: true, value: clean }
 }
+
+/** What somebody typed into the fields of the form, to show it again. */
+export function typedValues(form: FormDef, record: Record<string, unknown>): Record<string, string | string[]> {
+  const values: Record<string, string | string[]> = {}
+  for (const { name } of form.fields) {
+    const value = Object.hasOwn(record, name) ? record[name] : undefined
+    if (typeof value === 'string') values[name] = value
+    else if (Array.isArray(value)) values[name] = value.filter((each) => typeof each === 'string')
+  }
+  return values
+}
