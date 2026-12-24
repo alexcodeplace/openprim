@@ -115,7 +115,6 @@
       "directory": "packages/auth",
       "description": "Authentication for TypeScript apps in your own database: sign-in, sessions, password reset and API keys. Drizzle on Postgres or Cloudflare D1.",
       "deps": [
-        "@openprim/mail",
         "@openprim/util"
       ],
       "peer": [
@@ -604,10 +603,8 @@
       "directory": "packages/commerce-marketplace-react",
       "description": "React hooks for a multi-vendor marketplace: a seller dashboard with products, orders and earnings.",
       "deps": [
-        "@openprim/commerce-catalog",
         "@openprim/commerce-catalog-react",
         "@openprim/commerce-marketplace",
-        "@openprim/commerce-orders",
         "@openprim/commerce-orders-react",
         "@openprim/util"
       ],

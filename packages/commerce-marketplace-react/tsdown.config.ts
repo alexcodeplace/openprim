@@ -12,8 +12,6 @@ export default defineConfig(
       'react',
       'react-dom',
       '@openprim/commerce-marketplace',
-      '@openprim/commerce-catalog',
-      '@openprim/commerce-orders',
       '@openprim/commerce-orders-react',
       '@openprim/commerce-catalog-react',
       '@openprim/util',

@@ -1,8 +1,9 @@
-import type { MailAdapter } from '@openprim/mail'
-import { createMail } from '@openprim/mail'
 import { sha256, timingSafeEqual } from '@openprim/util/crypto'
 import { normalizeEmail } from './email-address.js'
+import { checkMessage, isAddress, type MailSender } from './mail.js'
 import type { RateLimit } from './types.js'
+
+export type { MailSender } from './mail.js'
 
 export type OtpRecord = {
   codeHash: string
@@ -34,7 +35,7 @@ export type OtpStore = {
 }
 
 export type OtpEmailConfig = {
-  mail: MailAdapter
+  mail: MailSender
   store: OtpStore
   from: string
   ttlMs?: number
@@ -82,7 +83,6 @@ function randomCode(): string {
 }
 
 export function createOtpEmail(config: OtpEmailConfig) {
-  const mail = createMail(config.mail)
   const ttlMs = config.ttlMs ?? 10 * 60 * 1000
   const maxAttempts = config.maxAttempts ?? 5
   const hashOf = (email: string, code: string) => (config.store.hashOtp ? config.store.hashOtp(email, code) : sha256(code))
@@ -93,20 +93,18 @@ export function createOtpEmail(config: OtpEmailConfig) {
       message: { subject: string; text: string },
     ): Promise<{ expiresAt: number }> {
       const email = normalizeEmail(rawEmail)
-      if (!email) throw new OtpAddressError('invalid email address')
+      if (!email || !isAddress(email)) throw new OtpAddressError('invalid email address')
       if (config.rateLimit && !(await config.rateLimit.limit({ key: `auth:code:${email}` })).success) {
         throw new OtpRateLimitedError('rate limited')
       }
       const code = randomCode()
+      const mail = { from: config.from, to: email, subject: message.subject, text: message.text.replace(/\{\{code\}\}/g, code) }
+      // Before the code is stored: it would replace the last one, and nobody would get it.
+      checkMessage(mail)
       const codeHash = await hashOf(email, code)
       const expiresAt = Date.now() + ttlMs
       await config.store.set(email, { codeHash, expiresAt, attempts: 0 })
-      await mail.send({
-        from: config.from,
-        to: email,
-        subject: message.subject,
-        text: message.text.replace(/\{\{code\}\}/g, code),
-      })
+      await config.mail.send(mail)
       return { expiresAt }
     },
 
