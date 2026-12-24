@@ -1138,7 +1138,7 @@ console.log('TREE-SHAKE PASS: util root (errorCopy) stays import-light — no cr
 const cacheHealthEntry = 'tmp-cache-health-entry.mjs'
 writeFileSync(
   cacheHealthEntry,
-  "import { healthCheck } from '@openprim/cache/health'; globalThis.x = healthCheck;",
+  "import { cacheHealth } from '@openprim/cache/health'; globalThis.x = cacheHealth;",
 )
 const cacheHealthResult = await build({
   entryPoints: [cacheHealthEntry],
@@ -1205,7 +1205,7 @@ console.log(`TREE-SHAKE PASS: cache/snapshot ${Buffer.byteLength(cacheSnapshotOu
 const dbHealthEntry = 'tmp-db-health-entry.mjs'
 writeFileSync(
   dbHealthEntry,
-  "import { healthCheck } from '@openprim/db/health'; globalThis.x = healthCheck;",
+  "import { dbHealth } from '@openprim/db/health'; globalThis.x = dbHealth;",
 )
 const dbHealthResult = await build({
   entryPoints: [dbHealthEntry],

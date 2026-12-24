@@ -61,6 +61,25 @@ await publish(db, system, id)     // your own webhook or timer: it may do everyt
 
 `system` is recognised by a mark that no text can hold. So an actor that you build from JSON is never the system, whatever it says.
 
+## A health page
+
+```ts
+import { handleHealth } from '@openprim/util/health'
+import { dbHealth } from '@openprim/db/health'
+import { cacheHealth } from '@openprim/cache/health'
+
+app.get('/health', () => handleHealth([
+  dbHealth(db),
+  cacheHealth(cache),
+  { name: 'search', check: async () => { await search.ping() } }, // your own: it throws when something is wrong
+]))
+// 503 { "status": "down", "checks": [{ "name": "db", "status": "down", "detail": "check failed", "latencyMs": 12 }, …] }
+```
+
+The answer is 200, or 503 when something is down. A check that takes longer than 5 seconds is down too, or longer than your `{ timeoutMs }`. When
+something is only slow or not needed for everything, return `{ status: 'degraded', detail: 'search is slow' }`: the answer stays 200. The text of an
+error is never shown. For a page of your own, `aggregateHealth(checks)` gives you the same as an object.
+
 ## Secrets in your database
 
 `createSecretBox` keeps something that you need again, such as the API key of a customer, so that somebody who reads the table can't use it:
