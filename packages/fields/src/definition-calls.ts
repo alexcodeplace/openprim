@@ -1,9 +1,7 @@
-import { fromDrizzle } from '@openprim/db'
 import { isD1Client } from '@openprim/db/locking'
 import { isD1BatchError, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/sqlite/d1'
 import type { Actor } from '@openprim/util/actor'
 import { sql, type SQLWrapper } from 'drizzle-orm'
-import type { PgDatabase } from 'drizzle-orm/pg-core'
 import * as blocks from './blocks.js'
 import type {
   CodeFieldBlock, FieldBlockChangeStrategy, FieldBlockDefinition, FieldBlockDefinitionImpact, FieldBlockDefinitionPatch, ResolvedFieldBlock,
@@ -16,7 +14,7 @@ import {
   type FieldsDestructiveEvent, type FieldsGroupMigrationEvent, type ResolvedFieldGroup,
 } from './definition-lifecycle.js'
 import { exportOptionsPageBackup } from './export.js'
-import { D1_ATTEMPTS, type FieldsDb } from './one-write.js'
+import { D1_ATTEMPTS, inTransaction, type FieldsDb } from './one-write.js'
 import * as pages from './options.js'
 import type {
   CodeOptionsPage, OptionsPageDeactivateStrategy, OptionsPageDefinition, OptionsPageImpact, OptionsPagePatch, ResolvedOptionsPage,
@@ -62,8 +60,6 @@ export interface FieldsBackupTarget {
 type Client = D1Client<FieldsSchema>
 interface Told { event?: FieldsDefinitionEvent }
 
-const inTransaction = <T>(db: FieldsDb, run: (tx: FieldsTransaction) => Promise<T>): Promise<T> =>
-  fromDrizzle(db as unknown as PgDatabase<any, FieldsSchema>).transaction((tx) => run(tx as unknown as FieldsTransaction))
 const read = <T>(db: FieldsDb, d1: (db: Client) => Promise<T>, pg: (tx: FieldsTransaction) => Promise<T>): Promise<T> =>
   isD1Client(db) ? d1(db) : inTransaction(db, pg)
 const contextOf = (actor: Actor, options: FieldsDefinitionOptions): FieldsContext => ({ ...options, actor })

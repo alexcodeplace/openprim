@@ -198,3 +198,7 @@ describe.each(await bothDatabases())('values of a record on %s', (_name, { db, t
     })
   })
 })
+
+it('refuses a client without transactions', async () => {
+  await expect(setValues({} as never, editor, { type: 'product', id: 'p1' }, { attrs: { price: 1 } })).rejects.toThrow('neon(url, schema)')
+})

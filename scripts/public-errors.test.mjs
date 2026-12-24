@@ -21,7 +21,7 @@ const INSIDE = [
   ['content', ['ContentRouteError', 'ContentHeadlessError']],
   ['i18n', ['I18nConfigError']],
   ['inventory', ['InventoryTransactionRequiredError']],
-  ['ledger', ['LedgerIsolationError']],
+  ['ledger', ['LedgerIsolationError', 'LedgerTransactionError']],
   ['mail', ['MailValidationError']],
   ['marketing', ['ComplianceError', 'UnsupportedOperation']],
   ['metering', ['MeteringValidationError']],

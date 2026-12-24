@@ -1,21 +1,21 @@
 import type { Querier, Schema } from '@openprim/db'
 import { supportsPostgresTransactions } from '@openprim/db/locking'
 import { and, eq, gte, inArray, or, sql } from 'drizzle-orm'
-import { LedgerIsolationError } from './errors.js'
+import { LedgerIsolationError, LedgerTransactionError } from './errors.js'
 import { ledgerEntries } from './schema.js'
 import type { LedgerSchema } from './schema.js'
 import type { AppendEntryInput, AppendEntryResult, Ledger, SameEntry } from './types.js'
 
-/** Saves an entry, once per key. */
+/** Saves an entry, once per key. A client that can't do transactions throws `LedgerTransactionError`. */
 export async function appendEntry<S extends LedgerSchema>(
   tx: Querier<S>,
   input: AppendEntryInput,
 ): Promise<AppendEntryResult> {
+  if (!supportsPostgresTransactions(tx)) throw new LedgerTransactionError()
   const { sameAs } = input
   if (!sameAs) return insertEntry(tx, input)
 
   const saved = { inserted: false, id: null }
-  if (!supportsPostgresTransactions(tx)) return (await isSaved(tx, sameAs, input.delta)) ? saved : insertEntry(tx, input)
 
   // On its own, this reads what others have saved, whatever level the database is set to. Inside a transaction its level stays.
   return tx.transaction(async (scoped) => {
@@ -32,6 +32,8 @@ export async function appendEntry<S extends LedgerSchema>(
  * books is saved together with your own changes, or not at all.
  */
 export function dbLedger<S extends Schema>(db: Querier<S>): Ledger {
+  // Now, and not at the first entry: then a buyer would have paid already.
+  if (!supportsPostgresTransactions(db)) throw new LedgerTransactionError()
   // Your client can know other tables than the ledger's, and each package names only its own.
   return { append: (entry) => appendEntry(db as unknown as Querier<LedgerSchema>, entry) }
 }

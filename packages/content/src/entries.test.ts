@@ -315,3 +315,7 @@ describe.each(await bothDatabases())('entries on %s', (_name, { db, stop }) => {
     expect(await resolveContentType(db, 'event')).toMatchObject({ origin: 'code', public: false, active: true })
   })
 })
+
+it('refuses a client without transactions', async () => {
+  await expect(createEntry({} as never, editor, { type: 'article', slug: 'x', title: 'x', body: '' }, options)).rejects.toThrow('neon(url, schema)')
+})

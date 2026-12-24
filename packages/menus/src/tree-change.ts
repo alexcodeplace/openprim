@@ -1,6 +1,6 @@
 import { asc, eq, sql, type SQLWrapper } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
-import { isD1Client, supportsPostgresTransactions } from '@openprim/db/locking'
+import { isD1Client } from '@openprim/db/locking'
 import { isD1BatchError } from '@openprim/db/sqlite/d1'
 import type { Actor } from '@openprim/util/actor'
 import { on, type MenusDb } from './db.js'
@@ -59,7 +59,6 @@ export async function changeMenu<T>(
   }
 
   if (!isD1Client(db)) {
-    if (onChange && !supportsPostgresTransactions(on(db))) throw new TypeError('onChange needs a database client with transactions')
     return withMenuLock(db, lock, async (q) => {
       const { writes, result } = await read(q)
       for (const write of writes) await ('then' in write ? write : q.execute(write))

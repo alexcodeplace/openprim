@@ -170,7 +170,7 @@ export async function deleteSubmission(client: FormsDb, actor: Actor, formId: st
     await client.batch([client.prepare(remove(db)), ...queries.map((query) => client.prepare(query))])
     return
   }
-  if (!supportsPostgresTransactions(db)) throw new TypeError('onChange needs a database client with transactions')
+  if (!supportsPostgresTransactions(db)) throw new TypeError('this database client has no transactions. For Neon, use neon(url, schema) from @openprim/db/neon. For another Drizzle client that has them, use fromDrizzle(client) from @openprim/db')
   await db.transaction(async (tx) => {
     await remove(tx)
     for (const query of queries) await tx.execute(query)

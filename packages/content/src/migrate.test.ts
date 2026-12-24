@@ -167,7 +167,7 @@ describe('importContent', () => {
     } as Querier<ContentSchema>
     await expect(
       importContent(querierWithoutTransaction, editor, archive, { mode: 'replace', sanitize: (s) => s }),
-    ).rejects.toThrow(/TransactionalDatabase/)
+    ).rejects.toThrow('neon(url, schema)')
   })
 
   it('replace mode atomically replaces all entries', async () => {
