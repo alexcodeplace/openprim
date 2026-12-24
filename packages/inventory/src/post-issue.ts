@@ -14,6 +14,10 @@ export interface PostIssueInput {
   readonly holderRef?: string
   readonly occurredAt: Date
   readonly method: 'fifo' | 'weighted_average'
+  /**
+   * `false` throws `OversoldError` when there is less in stock than `qty`. Without it, more is sold than there is: the stock goes below
+   * zero, and the cost of those goods is a guess until the next ones arrive.
+   */
   readonly allowNegative?: boolean
 }
 

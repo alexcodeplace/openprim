@@ -329,4 +329,25 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
     await undoFieldsImport(to.db, admin, { id }, options)
     expect(await title()).toBe('Before')
   }, 90_000)
+
+  it('brings a long repeater in the order of its rows, up to the 1,000 parts that a group can have', async () => {
+    const [headline] = about.fields, name = (n: number) => `text_${n}`
+    const wide: FieldGroup = { ...about, key: 'wide', fields: [{ key: 'rows', name: 'rows', label: 'Rows', type: 'repeater', settings: { fields: Array.from({ length: 30 }, (_, n) => ({ ...headline!, key: name(n), name: name(n) })) } }] }
+    await registerFieldGroups(from.db, [wide])
+    const file = await exportFields(from.db, admin, { groups: ['wide'] }, options), ref = { type: 'content', id: 'wide' }
+    const given = (rows: number): FieldsExportManifest => ({ ...file, entities: [{
+      sourceRef: { entityType: 'content', entityId: ref.id }, definitionVersions: { wide: 1 },
+      values: { wide: { rows: Array.from({ length: rows }, (_, row) => ({ rowId: `r${row}`, values: Object.fromEntries(Array.from({ length: 30 }, (_each, n) => [name(n), `${row}.${n}`])) })) } },
+    }] })
+    // The repeater, 32 rows and 960 fields. That is more than one statement writes on PostgreSQL.
+    const long = given(32), { id } = await stage(long)
+    await publishFieldsImport(to.db, admin, { id }, options)
+    expect((await getValues(to.db, ref)).values).toEqual(long.entities![0]!.values)
+    await undoFieldsImport(to.db, admin, { id }, options)
+    expect((await getValues(to.db, ref)).values).toEqual({})
+
+    const tooLong = async () => publishFieldsImport(to.db, admin, { id: (await stage(given(100))).id }, options)
+    await expect(tooLong()).rejects.toThrow('maximum materialized node count 1000')
+    expect((await getValues(to.db, ref)).values).toEqual({})
+  }, 90_000)
 })
