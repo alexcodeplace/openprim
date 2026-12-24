@@ -39,7 +39,9 @@ Entries:
 | `changeContentPassword(tx, id, { operation: 'set', password }, principal, { passwords })` | `setEntryPassword(db, actor, id, password, { passwords })`, with `null` to take it away |
 | `verifyContentPassword`, then `readProtectedContent` | `openEntry` |
 | `listContentRevisions`, `getContentRevision`, `restoreContentRevision`, and `listRevisions`, `getRevision`, `restoreRevision` from `@openprim/content/revisions` | `listRevisions`, `getRevision`, `restoreRevision` from `@openprim/content`, with the actor second |
-| `restoreContentAutosave` | `getContentAutosave`, then `updateEntry` with what is in it |
+| `createContentAutosave(tx, id, { snapshot, parentRevisionId, operationId }, principal, deps)` | `createAutosave(db, actor, id, snapshot, { sanitize, parentRevisionId, operationId })`, also on D1. `parentRevisionId` can be left out |
+| `getContentAutosave(tx, id, autosaveId, principal)` | `getAutosave(db, actor, id, autosaveId)`. Without `autosaveId` it gives the newest one, and `null` when there is none |
+| `restoreContentAutosave` | `updateEntry(db, actor, id, autosave.snapshot, { sanitize, version })` |
 | `createContentHeadlessRuntime({ principal, handlers })` | your routes call the functions above. `generateContentSchema` stays |
 
 Who does it:

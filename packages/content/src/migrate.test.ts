@@ -4,7 +4,6 @@ import type { Querier, TransactionalDatabase } from '@openprim/db'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
 import { contentEntries, contentSchema, type ContentSchema } from './schema.js'
 import type { Actor } from '@openprim/util/actor'
-import { ContentAuthorizationError } from './authz.js'
 import { exportContent, importContent, ContentMigrateError } from './migrate.js'
 import { pushSchema } from './tables.js'
 

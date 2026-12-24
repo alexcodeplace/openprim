@@ -3,10 +3,7 @@ import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { system, type Actor } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
-import {
-  createEntry, getEntry, getRevision, listEntries, listRevisions, openEntry, publish, publishDue, remove, restore, restoreRevision, schedule, setEntryPassword,
-  setStatus, trash, unpublish, updateEntry, type ContentChange,
-} from './entries.js'
+import { createEntry, getEntry, getRevision, listEntries, listRevisions, openEntry, publish, publishDue, remove, restore, restoreRevision, schedule, setEntryPassword, setStatus, trash, unpublish, updateEntry, type ContentChange, createAutosave, getAutosave } from './entries.js'
 import { moveOldContent } from './move-old-content.js'
 import type { ContentPasswordAdapter } from './model.js'
 import { registerContentTypes } from './register.js'
@@ -23,7 +20,7 @@ const review = { key: 'review', label: 'In review', published: false, internal: 
 const rights = (...names: string[]) => ['article', 'page'].flatMap((type) => names.map((name) => `${type}.${name}`))
 const editor: Actor = { userId: 'editor', capabilities: rights('create', 'read', 'readPrivate', 'readProtected', 'editOwn', 'editOthers', 'editPrivate', 'editPublished', 'publish', 'manageTerms', 'deleteOwn', 'deleteOthers', 'deletePublished') }
 const writer: Actor = { userId: 'writer', capabilities: rights('create', 'read', 'editOwn', 'deleteOwn') }
-const customer: Actor = { userId: 'customer' }
+const customer: Actor = { userId: 'customer', capabilities: [] }
 const options = { sanitize: (html: string) => html.replace(/<script>.*?<\/script>/g, '') }
 const passwords: ContentPasswordAdapter = {
   hash: async (password) => ({ credential: `hashed ${password}`, version: crypto.randomUUID() }),
@@ -291,6 +288,25 @@ describe.each(await bothDatabases())('entries on %s', (_name, { db, stop }) => {
     const waiting = (await getEntry(db, newsEditor, { type: 'news', slug: 'old-waiting' }))!
     expect((await publish(db, newsEditor, waiting.id)).status).toBe('published')
     expect(await moveOldContent(db, { types: [{ ...article, name: 'Post' }] })).toEqual({ types: [], statuses: [], skipped: ['Big News'] })
+  })
+
+  it('keeps what somebody is writing, next to the entry', async () => {
+    const entry = await createEntry(db, writer, { type: 'article', slug: 'autosaved', title: 'Before', body: '' }, options)
+    expect(await getAutosave(db, writer, entry.id)).toBeNull()
+    const first = await createAutosave(db, writer, entry.id, { title: 'One' }, { ...options, operationId: 'autosave-1' })
+    expect(first).toMatchObject({ entryId: entry.id, snapshot: { title: 'One' }, createdBy: 'writer', parentRevisionId: null })
+    expect((await createAutosave(db, writer, entry.id, { title: 'One' }, { ...options, operationId: 'autosave-1' })).id).toBe(first.id)
+    await expect(createAutosave(db, writer, entry.id, { title: 'Other' }, { ...options, operationId: 'autosave-1' })).rejects.toMatchObject({ code: 'operation-conflict' })
+
+    const saved = await updateEntry(db, writer, entry.id, { title: 'Saved' }, options)
+    const [revision] = (await listRevisions(db, writer, entry.id)).items
+    const second = await createAutosave(db, writer, entry.id, { title: 'Two' }, { ...options, parentRevisionId: revision!.id })
+    expect(await getAutosave(db, writer, entry.id)).toEqual(second)
+    expect(await getAutosave(db, writer, entry.id, first.id)).toEqual(first)
+    expect((await getEntry(db, writer, { id: entry.id }))?.title).toBe('Saved')
+    await expect(createAutosave(db, writer, entry.id, { title: 'x' }, { ...options, parentRevisionId: crypto.randomUUID() })).rejects.toMatchObject({ field: 'parentRevisionId' })
+    for (const attempt of [() => getAutosave(db, customer, entry.id), () => createAutosave(db, customer, entry.id, { title: 'x' }, options)]) await expect(attempt()).rejects.toMatchObject({ code: 'access-denied' })
+    expect((await updateEntry(db, writer, entry.id, second.snapshot, { ...options, version: saved.updatedAt })).title).toBe('Two')
   })
 
   it('takes a complete definition as well', async () => {

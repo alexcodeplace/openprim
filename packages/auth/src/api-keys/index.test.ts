@@ -19,7 +19,7 @@ async function d1(): Promise<Opened> {
   return { db: createD1Client(binding, { schema: apiKeysSchema }) as unknown as Db, stop }
 }
 
-describe.each([['Postgres', postgres], ['D1', d1]])('API keys on %s', (_name, open) => {
+describe.each([['Postgres', postgres], ['D1', d1]])('API keys on %s', (name, open) => {
   let opened: Opened
   let keys: ApiKeys
   const issue = (owner: string, expiresAt?: Date) => keys.issue({ owner, capabilities: ['orders.read'], expiresAt })
@@ -54,6 +54,13 @@ describe.each([['Postgres', postgres], ['D1', d1]])('API keys on %s', (_name, op
     const old = await issue('acme', new Date(Date.now() - 1000))
     for (const wrong of ['', '.', 'x', prefix!, `${prefix}.`, `${prefix}.wrong`, `other.${secret}`, `${key}.x`, `${key}x`, old.key]) expect(await keys.verify(wrong)).toBeNull()
     expect(await keys.revoke({ id, owner: 'acme' })).toBe(true)
+    expect(await keys.verify(key)).toBeNull()
+  })
+
+  it.runIf(name === 'D1')('takes a date that can not be read for one that is over', async () => {
+    const { key } = await issue('acme', new Date(Date.now() + 60_000))
+    expect(await keys.verify(key)).not.toBeNull()
+    await opened.db.execute(sql`UPDATE api_keys SET expires_at = 'tomorrow'`)
     expect(await keys.verify(key)).toBeNull()
   })
 

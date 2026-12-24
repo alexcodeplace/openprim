@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, or } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import type { PortableQuerier } from '@openprim/db/sqlite/d1'
 import { sha256 } from '@openprim/util/crypto'
@@ -74,8 +74,10 @@ export function dbApiKeys<S extends Record<string, unknown>>(client: PortableQue
       if (!prefix || !secret || more !== undefined) return null
       const now = new Date()
       const [row] = await db.select().from(apiKeys)
-        .where(and(eq(apiKeys.prefix, prefix), isNull(apiKeys.revokedAt), or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, now)))).limit(1)
+        .where(and(eq(apiKeys.prefix, prefix), isNull(apiKeys.revokedAt))).limit(1)
       if (!row || !(await verifyToken(secret, row.secretHash))) return null
+      // Written so that a date that can't be read counts as over. D1 keeps dates as text.
+      if (row.expiresAt && !(row.expiresAt > now)) return null
       const capabilities = parseCapabilities(row.scopes)
       if (!capabilities || (isOwnerActive && (await isOwnerActive(row.owner)) !== true)) return null
 
