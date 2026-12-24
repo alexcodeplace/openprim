@@ -104,6 +104,8 @@ const needsMore = (error: unknown) => isPlanRequiredError(error) || isPlanLimitE
 
 The first two have the status 402, and the third has 429.
 
+[Usage limits per plan with Postgres and Drizzle](https://openprim.net/guides/usage-limits-per-plan-postgres-drizzle) stops a campaign when the emails of the month are used up, and sends it after the upgrade.
+
 ## More for one customer
 
 ```ts
@@ -187,5 +189,3 @@ The meter `emails` reads the quota `emails:month`. `metering` refuses an account
 one that has used everything with `QuotaExhaustedError`. The month is the calendar month in UTC, not the month since somebody
 subscribed. A new plan counts at once, together with what was used this month. The plan belongs to the `account`, and `metering` counts
 each `tenantId` by itself, so always use the same `tenantId` for an account. For other periods, write the `policies` yourself.
-
-[Usage limits per plan with Postgres and Drizzle](https://openprim.net/guides/usage-limits-per-plan-postgres-drizzle) sends a campaign with these limits, up to the upgrade.
