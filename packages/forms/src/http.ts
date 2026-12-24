@@ -1,6 +1,7 @@
 import { flag, handleCalls, maybe, number, object, openWrite, orNull, read, refusal, text, write, type CallOptions, type Reads } from '@openprim/util/calls'
 import { readBoundedBytes } from '@openprim/util/outbound-fetch'
 import type { VisitorLimit } from '@openprim/util/rate-limit'
+import { pageBefore } from './page-before.js'
 import { backWithErrors, receiveForm } from './receive.js'
 import { createDbSubmissionStore, deleteSubmission, getSubmission, listSubmissions, type DeleteSubmissionOptions, type FormsDb } from './store.js'
 import type { FieldError, FormDef, StoredSubmission } from './types.js'
@@ -78,11 +79,12 @@ export async function handleForms(request: Request, options: HandleFormsOptions)
       }
       return { ok: true, id: result.value.id }
     }),
-  }, { maxBytes: MAX_BYTES })
+    // Nothing is left of a page's form that was too long, so that it is refused for that.
+  }, { maxBytes: page?.tooBig ? 0 : MAX_BYTES })
   return page ? toPage(request, page, response, options) : response
 }
 
-interface SentByPage { formId: unknown; data: Record<string, unknown> }
+interface SentByPage { formId: unknown; data: Record<string, unknown>; tooBig?: boolean }
 
 /** What a browser sends itself, without JavaScript. Null for a call of `httpForms`. */
 async function sentByPage(request: Request): Promise<SentByPage | null> {
@@ -92,9 +94,9 @@ async function sentByPage(request: Request): Promise<SentByPage | null> {
     const body = await readBoundedBytes(new Response(request.body), { maxBytes: MAX_BYTES })
     const { _form: formId, ...data } = toRecord(await new Response(body, { headers: { 'content-type': type } }).formData())
     return { formId, data }
-  } catch {
+  } catch (error) {
     // Too long, cut off or broken. Without a form it is refused below.
-    return { formId: undefined, data: {} }
+    return { formId: undefined, data: {}, tooBig: (error as { code?: unknown } | null)?.code === 'too_large' }
   }
 }
 
@@ -108,17 +110,19 @@ function asCall(request: Request, { formId, data }: SentByPage): Request {
 }
 
 /** Without JavaScript nobody reads an answer, so the browser goes to a page: to the thanks, or back to the form with what was wrong. */
-async function toPage(request: Request, { formId, data }: SentByPage, response: Response, { forms = [], thanks }: HandleFormsOptions): Promise<Response> {
+async function toPage(request: Request, { formId, data }: SentByPage, response: Response, { forms = [], thanks, origin }: HandleFormsOptions): Promise<Response> {
   // It came from another website, and that one gets nothing.
   if (response.status === 403) return response
   const { submit, error } = await response.json() as { submit?: { ok: boolean; errors?: FieldError[] }; error?: { message: string } }
   const form = forms.find(({ id }) => id === formId)
   const page = submit?.ok && thanks
     ? new Response(null, { status: 303, headers: { location: thanks } })
+    // Behind a proxy, the address of the request is not the one that the browser knows.
     : backWithErrors(request, {
+      form: form?.id,
       errors: submit?.errors ?? [{ field: '', code: 'type', message: error?.message ?? '' }],
       values: form ? typedValues(form, data) : {},
-    })
+    }, pageBefore(request, [origin].flat().map((each) => new URL(each).origin)))
   for (const cookie of response.headers.getSetCookie()) page.headers.append('set-cookie', cookie)
   return page
 }

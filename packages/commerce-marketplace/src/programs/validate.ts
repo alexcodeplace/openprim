@@ -2,7 +2,7 @@ import { normalizeRelativeUrl } from '@openprim/util/relative-url'
 import type { ConfiguredSecurityPipelineInput } from '@openprim/affiliate/security'
 import type { Actor } from '@openprim/util/actor'
 import { type Caller, callerOf } from '../caller.js'
-import { readCursor } from '../cursor.js'
+import { type CursorRow, readCursor } from '../cursor.js'
 import type { ProgramKind } from './types.js'
 import { ProgramError } from './errors.js'
 
@@ -11,7 +11,7 @@ export function object(value: unknown, field: string): asserts value is Record<s
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ProgramError('PROGRAM_INVALID_INPUT', field)
 }
 /** Null and nothing are the first page. */
-export function cursor(value: string | null | undefined): { createdAt: Date; id: string } | undefined {
+export function cursor(value: string | null | undefined): CursorRow | undefined {
   if (value === undefined || value === null) return undefined
   const found = readCursor(value)
   if (!found) throw new ProgramError('PROGRAM_INVALID_INPUT', 'cursor')

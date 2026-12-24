@@ -30,7 +30,7 @@ export function Contact(props: { token: Record<string, string>; back?: ReturnTyp
 
 - `token` is what `formToken(contact, secret)` gave on your server. With it, a message that is sent twice is saved once.
 - `action` is the same address again. Without JavaScript, the browser sends the form there itself.
-- `back` is what `readBack(request)` gave on your server: what a visitor without JavaScript typed, and what was wrong.
+- `back` is what `readBack(request)` gave on your server: what a visitor without JavaScript typed, and what was wrong. With several forms on a page, give it to each of them. Send its `clearCookie` as a `Set-Cookie` header, so that it shows once.
 - A captcha goes between the tags of `FormRenderer`. Name its input in `antispam.challengeField` of the form, and check it on the server with `antispam.challenge`.
 
 An error of the server shows at its field. For a form of your own design, `useFormSubmit(forms.submit)` gives you `submit`, `pending`, `fieldErrors` and `error`.

@@ -6,7 +6,7 @@ import { targetColumns, validateTarget } from './items.js'
 import { MAX_ITEMS_PER_MENU, MAX_MENU_DEPTH } from './limits.js'
 import { insertMenu } from './menus.js'
 import type { MenuTarget } from './model.js'
-import { getMenuTree, menuVersion, type MenuTree } from './read.js'
+import { menuVersion, treeOf, type MenuTree } from './read.js'
 import { menuItems, menus } from './schema.js'
 import { changeMenu, type ChangeOptions, type ItemRecord } from './tree-change.js'
 
@@ -45,33 +45,36 @@ export async function saveMenu(db: MenusDb, actor: Actor, input: SaveMenuInput, 
 
   if (found) {
     const menuId = found.id
-    await changeMenu(db, actor, { menuId, onChange }, async ({ menu, items: current, q }) => {
+    return changeMenu(db, actor, { menuId, onChange }, async ({ menu, items: current, q }) => {
       if (!menu) throw new MenuNotFoundError('menu', menuId)
       if (version !== undefined && await menuVersion(current) !== version) throw new MenuConflictError(key)
-      const now = Date.now()
+      const now = Date.now(), next = placeItems(items, current)
       return {
         action: 'menu.saved',
         writes: [
           q.delete(menuItems).where(eq(menuItems.menuId, menuId)),
-          insertItems(menuId, placeItems(items, current), now),
+          insertItems(menuId, next, now),
           q.update(menus).set({ label: label ?? undefined, updatedAtMs: now }).where(eq(menus.id, menuId)),
         ],
-        result: undefined,
+        // Not read again: in `together` on D1, it is saved only at the end.
+        result: await treeOf({ ...menu, label: label ?? menu.label, updatedAtMs: now }, recordsOf(menuId, next, now)),
       }
     })
-  } else {
-    try {
-      await insertMenu(db, actor, { key, label: label ?? key }, { onChange }, (menuId) => [insertItems(menuId, placed, Date.now())])
-    } catch (error) {
-      // Somebody else created it at the same moment, so now there is one to save.
-      if (isMenuValidationError(error) && await find()) return saveMenu(db, actor, input, options)
-      throw error
-    }
   }
-  const saved = await getMenuTree(db, key)
-  if (!saved) throw new MenuNotFoundError('menu', key)
-  return saved
+  try {
+    const now = Date.now()
+    const menu = await insertMenu(db, actor, { key, label: label ?? key }, { onChange }, (menuId) => [insertItems(menuId, placed, now)])
+    return await treeOf(menu, recordsOf(menu.id, placed, now))
+  } catch (error) {
+    // Somebody else created it at the same moment, so now there is one to save.
+    if (isMenuValidationError(error) && await find()) return saveMenu(db, actor, input, options)
+    throw error
+  }
 }
+
+/** The items as they are in the database after `insertItems`. */
+const recordsOf = (menuId: string, items: readonly PlacedItem[], now: number): ItemRecord[] =>
+  items.map((item) => ({ ...item, menuId, openInNew: item.openInNew === '1', createdAtMs: item.createdAtMs ?? now, updatedAtMs: now }))
 
 /** One value for all rows, because D1 takes a hundred per statement. */
 function insertItems(menuId: string, items: readonly PlacedItem[], now: number): SQL {

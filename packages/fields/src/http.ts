@@ -1,5 +1,5 @@
 import { assertCan, can, type Actor } from '@openprim/util/actor'
-import { flag, handleCalls, maybe, number, object, orNull, read, refusal, shape, text, write, type CallOptions, type Reads } from '@openprim/util/calls'
+import { date, flag, handleCalls, maybe, number, object, oneOf, orNull, read, refusal, shape, text, write, type CallOptions, type Reads } from '@openprim/util/calls'
 import {
   deleteBlockDocument, EMPTY_BLOCK_DOCUMENT_VERSION, getBlockDocument, resolveFieldBlocks,
   type BlockDocument, type BlockPolicy, type CodeFieldBlock, type FieldBlockChangeStrategy, type FieldBlockDefinition, type FieldBlockDefinitionPatch,
@@ -68,6 +68,7 @@ const TEXTS = {
   FIELDS_CHANGED: 'Something changed in the meantime. Please look at it again.',
   FIELDS_BUSY: 'This could not be saved yet, because something else is being saved. Please try again in a moment.',
   FIELDS_TOO_BIG: 'This is more than fits here. Please make it shorter.',
+  FIELDS_OPERATION_REUSED: 'This is not the change that you looked at. Please look at it again.',
 }
 
 const record = shape({ type: text, id: text })
@@ -85,10 +86,22 @@ const revisionId: Reads<string> = (value, field) => {
 }
 /** The time and the id of the last one on the page. */
 const revisionCursor: Reads<FieldsRevisionCursor> = (value, field) => {
-  const [at = '', id] = text(value, field).split(' '), createdAt = new Date(at)
-  if (Number.isNaN(createdAt.getTime())) throw refusal('INVALID_INPUT', 422, field)
-  return { createdAt, id: revisionId(id, field) }
+  const [at, id] = text(value, field).split(' ')
+  return { createdAt: date(at, field), id: revisionId(id, field) }
 }
+
+/** In a patch, `undefined` takes a setting away. JSON has none, so `httpFields` sends `null` for it. */
+const patchOf: Reads<Record<string, unknown>> = (value, field) => Object.fromEntries(Object.entries(object(value, field)).map(([name, each]) => [name, each ?? undefined]))
+/** What else belongs to a kind is checked by the call that makes the change. */
+const strategyOf = <T>(...kinds: readonly string[]): Reads<T> => (value, field) => {
+  const strategy = object(value, field)
+  oneOf(...kinds)(strategy.kind, `${field}.kind`)
+  maybe(text)(strategy.backupId, `${field}.backupId`)
+  return strategy as unknown as T
+}
+const groupStrategy = strategyOf<FieldGroupChangeStrategy>('reject', 'deactivate', 'retainValues', 'purgeValues', 'migrateValues')
+const blockStrategy = strategyOf<FieldBlockChangeStrategy>('reject', 'retainUnknown', 'mapDefinition', 'purgeWithBackup')
+const pageStrategy = strategyOf<OptionsPageDeactivateStrategy>('retain', 'purge')
 
 /** As `setValues` sees it: a rule about something that `where` does not tell counts for nothing. */
 function isTold(parameter: string, context: LocationContext): boolean {
@@ -209,26 +222,26 @@ export async function handleFields(request: Request, options: HandleFieldsOption
     listGroups: read({}, async (_input, actor) => theirs(await resolveFieldGroups(db, { codeGroups: defining().codeGroups }), actor, groupDefinitionRef)),
     createGroup: write({ definition: object }, ({ definition }, actor) =>
       createFieldGroup(db, actor, { definition: definition as unknown as FieldGroup, operationId: crypto.randomUUID() }, defining())),
-    previewGroupChange: write({ key: text, expectedVersion: number, patch: object, strategy: object }, ({ patch, strategy, ...input }, actor) =>
-      previewFieldGroupChange(db, actor, { ...input, patch: patch as FieldGroupPatch, strategy: strategy as unknown as FieldGroupChangeStrategy }, defining())),
-    applyGroupChange: write({ key: text, impactToken: text, strategy: object }, ({ strategy, ...input }, actor) =>
-      applyFieldGroupChange(db, actor, { ...input, strategy: strategy as unknown as FieldGroupChangeStrategy, operationId: crypto.randomUUID() }, defining())),
+    previewGroupChange: write({ key: text, expectedVersion: number, patch: patchOf, strategy: groupStrategy }, ({ patch, ...input }, actor) =>
+      previewFieldGroupChange(db, actor, { ...input, patch: patch as FieldGroupPatch }, defining())),
+    applyGroupChange: write({ key: text, impactToken: text, strategy: groupStrategy }, (input, actor) =>
+      applyFieldGroupChange(db, actor, { ...input, operationId: crypto.randomUUID() }, defining())),
 
     listBlocks: read({}, async (_input, actor) =>
       theirs((await resolveFieldBlocks(db, { codeBlocks })).blocks.values(), actor, (key) => ({ entityType: 'fields-block-definition', entityId: key }))),
     createBlock: write({ definition: object }, ({ definition }, actor) =>
       createFieldBlock(db, actor, { definition: definition as unknown as FieldBlockDefinition, operationId: crypto.randomUUID() }, defining())),
-    previewBlockChange: write({ key: text, expectedVersion: number, patch: maybe(object), deactivate: maybe(flag), delete: maybe(flag), strategy: object }, ({ patch, strategy, ...input }, actor) =>
-      previewFieldBlockChange(db, actor, { ...input, ...(patch ? { patch: patch as FieldBlockDefinitionPatch } : {}), strategy: strategy as unknown as FieldBlockChangeStrategy }, defining())),
-    applyBlockChange: write({ key: text, impactToken: text, strategy: object }, ({ strategy, ...input }, actor) =>
-      applyFieldBlockChange(db, actor, { ...input, strategy: strategy as unknown as FieldBlockChangeStrategy, operationId: crypto.randomUUID() }, defining())),
+    previewBlockChange: write({ key: text, expectedVersion: number, patch: maybe(patchOf), deactivate: maybe(flag), delete: maybe(flag), strategy: blockStrategy }, ({ patch, ...input }, actor) =>
+      previewFieldBlockChange(db, actor, { ...input, ...(patch ? { patch: patch as FieldBlockDefinitionPatch } : {}) }, defining())),
+    applyBlockChange: write({ key: text, impactToken: text, strategy: blockStrategy }, (input, actor) =>
+      applyFieldBlockChange(db, actor, { ...input, operationId: crypto.randomUUID() }, defining())),
 
     createOptionsPage: write({ definition: object }, ({ definition }, actor) =>
       createOptionsPage(db, actor, { definition: definition as unknown as OptionsPageDefinition, operationId: crypto.randomUUID() }, defining())),
-    updateOptionsPage: write({ key: text, expectedVersion: number, patch: object }, ({ patch, ...input }, actor) =>
+    updateOptionsPage: write({ key: text, expectedVersion: number, patch: patchOf }, ({ patch, ...input }, actor) =>
       updateOptionsPage(db, actor, { ...input, patch: patch as OptionsPagePatch, operationId: crypto.randomUUID() }, defining())),
     previewOptionsPageDeactivation: write({ key: text, expectedVersion: number }, (input, actor) => previewOptionsPageDeactivation(db, actor, input, defining())),
-    applyOptionsPageDeactivation: write({ key: text, impactToken: text, strategy: object }, ({ strategy, ...input }, actor) =>
-      applyOptionsPageDeactivation(db, actor, { ...input, strategy: strategy as unknown as OptionsPageDeactivateStrategy, operationId: crypto.randomUUID() }, defining())),
+    applyOptionsPageDeactivation: write({ key: text, impactToken: text, strategy: pageStrategy }, (input, actor) =>
+      applyOptionsPageDeactivation(db, actor, { ...input, operationId: crypto.randomUUID() }, defining())),
   }, { maxBytes: 4 * 1024 * 1024 })
 }

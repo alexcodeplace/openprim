@@ -58,7 +58,7 @@ it('say what was wrong', async () => {
   await expect(client.createMenu({ key: 'Not a key', label: 'x' })).rejects.toMatchObject({ code: 'MENU_VALIDATION', status: 422, fields: [{ field: 'key', message: expect.stringContaining('short name') }] })
   await expect(client.deleteMenu('nothing')).rejects.toMatchObject({ code: 'MENU_NOT_FOUND', status: 404 })
   const { id } = await client.createMenu({ key: 'footer', label: 'Footer' })
-  await expect(client.addItem(id, { label: 'x', target: { kind: 'url', url: 'javascript:alert(1)' } })).rejects.toMatchObject({ code: 'MENU_URL_NOT_ALLOWED' })
+  await expect(client.addItem(id, { label: 'x', target: { kind: 'url', url: 'javascript:alert(1)' } })).rejects.toMatchObject({ code: 'MENU_URL_NOT_ALLOWED', fields: [{ field: 'url' }] })
   await expect(client.addItem(id, { label: 'x', target: { kind: 'entity', entityType: 'post' } as never })).rejects.toMatchObject({ code: 'INVALID_INPUT', fields: [{ field: 'target.entityId' }] })
 })
 

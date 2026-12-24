@@ -53,7 +53,7 @@ function decodeCursor(cursor: string): { at: string; id: string } {
   if (typeof cursor === 'string' && cursor.length <= MAX_CURSOR_LENGTH) {
     try {
       const [at = '', id = '', ...rest] = atob(cursor.replace(/-/g, '+').replace(/_/g, '/')).split('|')
-      if (rest.length === 0 && UUID_RE.test(id) && new Date(at).toISOString() === at) return { at, id }
+      if (rest.length === 0 && UUID_RE.test(id) && new Date(at).toISOString() === at && /^(?!0000)\d{4}-/.test(at)) return { at, id }
     } catch {
       // Not from us. It ends below.
     }
@@ -167,7 +167,8 @@ export async function deleteSubmission(client: FormsDb, actor: Actor, formId: st
   assertCan(actor, 'forms.delete')
   if (!UUID_RE.test(id)) return
   const remove = (q: Querier<FormsSchema>) => q.delete(formSubmissions).where(isMessage(formId, id))
-  if (!onChange) {
+  // D1 goes on below, where the message is also a part of `together`.
+  if (!onChange && !isD1Client(client)) {
     await remove(on(client))
     return
   }
@@ -179,7 +180,7 @@ export async function deleteSubmission(client: FormsDb, actor: Actor, formId: st
     if (found.length === 0) return { checks: [], writes: [], result: undefined }
     return {
       checks: [sql`EXISTS (SELECT 1 FROM form_submissions WHERE id = ${id} AND form_id = ${formId})`],
-      writes: [remove(q), ...onChange({ action: 'submission.removed', formId, id, userId: actor.userId, at: new Date() })],
+      writes: [remove(q), ...onChange?.({ action: 'submission.removed', formId, id, userId: actor.userId, at: new Date() }) ?? []],
       result: undefined,
     }
   })

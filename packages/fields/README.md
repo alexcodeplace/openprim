@@ -58,7 +58,7 @@ await setOptionsValues(db, actor, { key: 'site', values: { footer: { text: 'Hell
 
 `getBlockDocument`, `setBlockDocument`, `deleteBlockDocument`, `captureFieldsRevision` and `restoreFieldsRevision` work the same way. They refuse when somebody else saved in the meantime, and the same `operationId` changes nothing the second time.
 
-`saveBlocks(db, actor, { ref, document, version, parentRevisionId }, { codeBlocks, sanitize })` checks the blocks that somebody entered and saves them. Like `setValues`, it needs the right `fields.edit`, and you check whether this person may change the record. `recordOptions({ sanitize, mayLink })` gives the `options` for the other calls on the same terms.
+`saveBlocks(db, actor, { ref, document, version, parentRevisionId }, { codeBlocks, sanitize })` checks the blocks that somebody entered and saves them. A required field needs something in it, except in a stored block that nobody touched. Like `setValues`, it needs the right `fields.edit`, and you check whether this person may change the record. `recordOptions({ sanitize, mayLink })` gives the `options` for the other calls on the same terms.
 
 For an entry of `@openprim/content`, `saveEntry` of `@openprim/content/fields` saves the entry, its fields and its blocks in one go. For a record of your own, put the calls in [`together`](https://www.npmjs.com/package/@openprim/db).
 

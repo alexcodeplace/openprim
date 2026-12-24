@@ -27,7 +27,7 @@ export type CheckoutStartInput = {
  *
  * Error contract the host's client MUST honor (the sibling branches on these):
  *  - 409 stale-items   → decode body via reviveStaleSplit, throw CheckoutWireError({ stale }).
- *  - 409 idempotency   → throw the core's OrderIdempotencyConflictError.
+ *  - 409 idempotency   → throw OrderIdempotencyConflictError, also for the code CHECKOUT_REQUEST_CONFLICT. The next submit takes a new key.
  *  - other failures     → throw CheckoutWireError (no stale) or a core typed error.
  */
 export interface CheckoutClient {

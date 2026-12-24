@@ -5,6 +5,7 @@ import {
   initialState,
   type CheckoutContextValue,
 } from './context.js'
+import { isCheckoutRequestConflictError } from '@openprim/commerce-checkout'
 import type { CheckoutClient, CheckoutStartInput } from './client.js'
 import { ensureKey, persistRecord, clearRecord, loadRecord, paymentOnItsWay, type PaymentOnItsWay } from './idempotency.js'
 import {
@@ -160,7 +161,7 @@ export function CheckoutProvider(props: {
           dispatch({ type: 'STALE', stale: e.stale })
         } else if (isCheckoutValidationError(e) && e.reason === 'STALE_ITEMS' && e.stale) {
           dispatch({ type: 'STALE', stale: e.stale })
-        } else if (isOrderIdempotencyConflictError(e)) {
+        } else if (isOrderIdempotencyConflictError(e) || isCheckoutRequestConflictError(e)) {
           dropOrder() // cart diverged under a live key → next submit's ensureKey mints fresh
         } else {
           if (isOrderNotChargeableError(e)) forget() // the order failed meanwhile → the next submit starts a new one

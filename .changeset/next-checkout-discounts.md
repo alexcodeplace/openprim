@@ -18,6 +18,7 @@ await checkout.start({ cart, buyerRef, currency, buyerCountry, promoCode, delive
 - **New in the input** of `startCheckout`, `stripeCheckout` and `paypalCheckout`: `promoCode`, `delivery`, `isMember` and `total`. All of them are optional, and a request without them works as before.
 - **New in the settings:** `shipping`. Without it, shipping costs nothing, as before.
 - **New calls:** `quoteCheckout(deps, input)`, and `quote(input)` of the checkouts for Stripe and PayPal.
+- **The same `idempotencyKey` with another `total`** is a `CheckoutRequestConflictError` while its order waits for the money. Take a new key. In React, throw `OrderIdempotencyConflictError` for the code `CHECKOUT_REQUEST_CONFLICT` in your client, and the next `submit` does that.
 - **A code is used up together with the order,** and comes back when the order fails or when its cart gets a new one. You don't call `releasePromo` for it.
 - **A total of 0 needs no payment.** The order is paid and delivered at once, and `start` returns no `clientSecret`. Before, the provider refused it.
 - **In React,** `submit` takes `promoCode` and `delivery`.

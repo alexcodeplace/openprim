@@ -1,5 +1,5 @@
-import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm'
-import type { Querier } from '@openprim/db'
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { cursorAfter, exactTime, olderThan, type Querier, readCursor } from '@openprim/db'
 import { PromotionError } from './errors.js'
 import * as input from './input.js'
 import { promo, promoRecipient, type PromotionsSchema } from './schema.js'
@@ -94,20 +94,15 @@ export async function listPromotions<S extends PromotionsSchema>(
 ): Promise<{ items: ManagedPromotion[]; nextCursor: string | null }> {
   const owner = input.owner(ownerInput)
   const limit = input.integer(wanted, 'limit', 100)
-  const after = cursor ? readCursor(cursor) : undefined
-  // Postgres knows times more exactly than JavaScript, so the page before ended somewhere inside this millisecond.
-  const createdAt = sql`date_trunc('milliseconds', ${promo.createdAt})`
-  const rows = await q.select().from(promo).where(and(ownedBy(owner), after && or(
-    sql`${createdAt} < ${after.createdAt.toISOString()}::timestamptz`,
-    and(sql`${createdAt} = ${after.createdAt.toISOString()}::timestamptz`, lt(promo.id, after.id)),
-  ))).orderBy(desc(createdAt), desc(promo.id)).limit(limit + 1)
-  const items = rows.slice(0, limit)
-  const last = items.at(-1)
-  return { items: await withRecipients(q, items), nextCursor: rows.length > limit && last ? `${last.createdAt.getTime()}_${last.id}` : null }
-}
-
-function readCursor(cursor: string): { createdAt: Date; id: string } {
-  const [time = '', id] = cursor.split('_')
-  if (!/^\d{1,15}$/.test(time)) throw new PromotionError('PROMOTION_INVALID_INPUT', 'cursor')
-  return { createdAt: new Date(Number(time)), id: input.uuid(id, 'cursor') }
+  const after = cursor === undefined || cursor === null ? undefined : readCursor(cursor)
+  if (after === null) throw new PromotionError('PROMOTION_INVALID_INPUT', 'cursor')
+  const rows = await q.select({ row: promo, time: exactTime(promo.createdAt) }).from(promo)
+    .where(and(ownedBy(owner), after && olderThan(promo.createdAt, promo.id, after)))
+    .orderBy(desc(promo.createdAt), desc(promo.id)).limit(limit + 1)
+  const page = rows.slice(0, limit)
+  const last = page.at(-1)
+  return {
+    items: await withRecipients(q, page.map(({ row }) => row)),
+    nextCursor: rows.length > limit && last ? cursorAfter({ createdAt: last.time, id: last.row.id }) : null,
+  }
 }

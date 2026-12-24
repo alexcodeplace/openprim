@@ -95,6 +95,29 @@ await db.transaction(async (tx) => {
   let our errors through. `fromDrizzle(db).transaction(…)` has both checks.
 - It is for Postgres. For D1, use `createD1Client`.
 
+## Lists with a next page
+
+A cursor is a text that says where the next page starts. It has the time and the ID of the last row, so no row comes twice or gets lost,
+also when many were made at the same moment:
+
+```ts
+import { cursorAfter, exactTime, olderThan, readCursor } from '@openprim/db'
+import { desc } from 'drizzle-orm'
+
+const after = cursor ? readCursor(cursor) : undefined
+if (after === null) return new Response('Unknown page', { status: 400 }) // not one of yours
+
+const rows = await db.select({ post: posts, time: exactTime(posts.createdAt) }).from(posts)
+  .where(after && olderThan(posts.createdAt, posts.id, after))
+  .orderBy(desc(posts.createdAt), desc(posts.id)).limit(21)
+const last = rows.length > 20 ? rows[19] : undefined
+const nextCursor = last ? cursorAfter({ createdAt: last.time, id: last.post.id }) : null
+```
+
+- It is for Postgres, for IDs that are a `uuid`, and for a list with the newest first.
+- **`exactTime` is there because Postgres counts microseconds** and a `Date` only milliseconds. A column with `precision: 3` doesn't need it.
+- With an index on `(created_at, id)`, a late page is as fast as the first one.
+
 ## One at a time
 
 `lock` lets one transaction after the other do the same work. Whoever asks for the same name waits until yours has ended:
@@ -156,7 +179,8 @@ await together(db, async (db) => {
 - On Postgres it is a transaction, or a part of yours.
 - On D1 all of them write in one batch at the end, each with its own checks. When something changed meanwhile, everything in it runs again,
   so do nothing else there, such as sending an email.
-- On D1 a call sees what was there before, and not what the calls before it are about to write.
+- On D1 a call sees what was there before, and not what the calls before it are about to write. So two calls that change the same thing do not fit
+  together there. Then nothing is saved, and the error says which write it was, such as `write 2 of 3 in together`.
 - Only what goes through `writeOnce` waits for the batch. A query that you run yourself on D1 runs at once.
 
 ## A health page

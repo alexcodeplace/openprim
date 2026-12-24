@@ -212,6 +212,25 @@ describe('programs membership and attribution', () => {
     await expect(listProgramLinks(db, other, { ownerUserId: owner.userId, limit: 10 })).rejects.toMatchObject({ code: 'PROGRAM_NOT_FOUND' })
   })
 
+  it('gives every link once, also when many were made in the same millisecond', async () => {
+    const links: Awaited<ReturnType<typeof create>>[] = []
+    for (const name of ['one', 'two', 'three', 'four']) links.push(await create(name, 'referral'))
+    for (const [index, link] of links.entries()) {
+      await db.execute(sql`UPDATE referral_links SET created_at = ${`2026-01-01T00:00:00.123${Math.floor(index / 2)}00Z`}::timestamptz WHERE id = ${link.id}::uuid`)
+    }
+    const seen: string[] = []
+    let cursor: string | null = null
+    do {
+      const page: Awaited<ReturnType<typeof listProgramLinks>> = await listProgramLinks(db, owner, { ownerUserId: owner.userId, limit: 1, cursor })
+      seen.push(...page.items.map(link => link.id))
+      cursor = page.nextCursor
+    } while (cursor)
+    expect([...seen].sort()).toEqual(links.map(link => link.id).sort())
+    expect(new Set(seen.slice(0, 2))).toEqual(new Set(links.slice(2).map(link => link.id)))
+    await expect(listProgramLinks(db, owner, { ownerUserId: owner.userId, limit: 1, cursor: `0000-01-01T00:00:00.000Z|${links[0]!.id}` }))
+      .rejects.toMatchObject({ code: 'PROGRAM_INVALID_INPUT', field: 'cursor' })
+  })
+
   it('refuses affiliate activation and new attribution while membership is suspended', async () => {
     await enroll()
     const link = await create()

@@ -172,6 +172,9 @@ export async function startCheckoutWith<S extends OrdersSchema>(
       }
       const saved = await getOrderById(ordersTx, { userId: input.buyerRef.userId, capabilities: [] }, existing.orderId)
       if (!saved) throw new CheckoutRequestConflictError()
+      // The sums changed since, and the buyer saw the new ones. This order would take the earlier total.
+      const waits = saved.status === 'pending' || saved.status === 'charging'
+      if (waits && input.total !== undefined && input.total !== saved.total) throw new CheckoutRequestConflictError()
       await onOrder?.(ordersTx, saved.id, false)
       return resolvePhase1Action(ordersTx, saved, input.buyerRef.userId)
     }

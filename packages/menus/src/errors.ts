@@ -59,6 +59,7 @@ export class MenuConflictError extends Error {
 export class MenuUrlSchemeError extends Error {
   get publicError() { return { code: 'MENU_URL_NOT_ALLOWED', status: 422 } }
   readonly _tag = 'MenuUrlSchemeError' as const
+  readonly field = 'url'
   override readonly name = 'MenuUrlSchemeError'
   constructor(readonly url: string) {
     super(`menu url scheme not allowed: ${url}`)
