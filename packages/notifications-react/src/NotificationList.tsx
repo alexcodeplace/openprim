@@ -1,5 +1,5 @@
 import { useRef, type ReactNode } from 'react'
-import { DataList } from '@openprim/ui-primitives/radix'
+import { DataList } from '@openprim/ui-primitives'
 import { useNotifications } from './useNotifications.js'
 import type { NotificationClient } from './client.js'
 

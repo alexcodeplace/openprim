@@ -137,6 +137,7 @@ await executeRefund(db, orderId, lines, refund, actor)
 
 - [@openprim/perf-react](https://openprim.net/packages/perf-react): Measures Core Web Vitals in your React app.
 - [@openprim/query-react](https://openprim.net/packages/query-react): TanStack Query helpers for prefetching, optimistic updates and saved caches.
+- [@openprim/ui-astryx](https://openprim.net/packages/ui-astryx): The Astryx component library for OpenPrim apps, with its layers in place in older browsers.
 - [@openprim/ui-editor](https://openprim.net/packages/ui-editor): A rich text editor for React, built on Tiptap.
 - [@openprim/ui-primitives](https://openprim.net/packages/ui-primitives): Accessible React components you can theme, from buttons to data tables.
 - [@openprim/ui-tokens](https://openprim.net/packages/ui-tokens): Colors, corners, shadows and type for your whole app, as CSS variables.

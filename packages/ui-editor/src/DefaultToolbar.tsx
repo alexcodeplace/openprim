@@ -1,5 +1,6 @@
-import type { CSSProperties, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import type { Editor } from '@tiptap/react'
+import { FORMAT_BUTTON_CLASSES } from './classes'
 
 export interface RichTextEditorToolbarState {
   editor: Editor | null
@@ -10,14 +11,6 @@ export interface RichTextEditorToolbarState {
 }
 
 export interface DefaultToolbarProps extends RichTextEditorToolbarState {}
-
-const btnStyle: CSSProperties = {
-  border: '1px solid #ccc',
-  background: 'transparent',
-  borderRadius: 4,
-  padding: '2px 8px',
-  cursor: 'pointer',
-}
 
 function ToolbarButton({
   label,
@@ -36,7 +29,7 @@ function ToolbarButton({
       aria-label={label}
       aria-pressed={pressed}
       onClick={onClick}
-      style={btnStyle}
+      className={FORMAT_BUTTON_CLASSES}
     >
       {children}
     </button>
@@ -52,7 +45,7 @@ export function DefaultToolbar({
   isBullet,
 }: DefaultToolbarProps) {
   return (
-    <div role="toolbar" aria-label="Formatting" style={{ display: 'flex', gap: 4, marginBottom: 4 }}>
+    <div role="toolbar" aria-label="Formatting" className="flex max-w-full overflow-x-auto">
       <ToolbarButton
         label="Bold"
         pressed={isBold}
