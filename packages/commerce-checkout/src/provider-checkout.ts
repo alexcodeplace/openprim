@@ -10,7 +10,7 @@ import { executeRefund, MADE_ELSEWHERE, recordRefund, recordRefundFailed, type R
 import type { PostgresTransaction, Querier, Transaction, TransactionalDatabase } from '@openprim/db'
 import { appendEntry, ledgerEntries } from '@openprim/ledger'
 import { buildChargeKey, parseOrderId } from './charge-key.js'
-import { CheckoutRequestConflictError } from './errors.js'
+import { CheckoutRequestConflictError, CheckoutSetupError } from './errors.js'
 import { keepPayment } from './one-per-cart.js'
 import { checkoutPayment, type PaymentsDbSchema } from './payments-schema.js'
 import { RefundOpenError } from './refund-open.js'
@@ -170,7 +170,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     const [row] = await q.select({ provider: checkoutPayment.provider }).from(checkoutPayment).where(eq(checkoutPayment.orderId, orderId))
     if (!row || row.provider === gateway.provider) return { gateway, finish, onFail }
     const other = shops.get(setup.db)?.get(row.provider)
-    if (!other) throw new Error(`order ${orderId} is paid with ${row.provider}, so make that checkout on this server too, with the same db`)
+    if (!other) throw new CheckoutSetupError(`order ${orderId} is paid with ${row.provider}, so make that checkout on this server too, with the same db`)
     return other
   }
   const openPayments: OpenPayments = {
