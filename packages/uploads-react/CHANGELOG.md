@@ -1,5 +1,41 @@
 # @openprim/uploads-react
 
+## 0.2.0
+
+### Minor Changes
+
+- d8b6d6a: The media library uses the same words as every other list, and takes its first page from your server as `initialData`. `useUpload` has the last file that arrived as `item`.
+  
+  | Before | After |
+  |---|---|
+  | `list` of your `MediaClient` answers with `{ items, cursor }`, without a `cursor` at the end | `{ items, nextCursor }`, with `null` at the end. It still gets `{ cursor, limit }` |
+  | `await refresh()` of `useMediaLibrary` | `reload()`. It gives nothing back, and `loading` says when it is done |
+  | `loading` of `useMediaLibrary` while the next page comes | `loadingMore` |
+  | `remove(key)` ends well when it fails, and `error` is set | it throws, and `error` is set |
+  | `loadMore()` ends well when it fails, and `error` is set | it throws, and `error` is set |
+  | a client that is made in the component is fine | make it once, outside the component |
+  | `const { uploading } = useUpload(client)` | `const { pending } = useUpload(client)` |
+  
+  An error shows up once: in `error` when your screen uses it, and nobody has to catch it then. Otherwise the call throws it to your `Button` or `Form`, and to the browser when nobody waits. `@openprim/util` comes along.
+  
+  **Make the client once,** outside your components or with `useMemo`. Another client starts again and shows nothing of the one before, so a hook that loads ends in an error that says so when the client is new in every render. If somebody else can sign in without a new page, give the screen the user as its `key`.
+
+### Patch Changes
+
+- 8c5ba5a: The npm page of each package now says what it is for in the words that people search for, and its README starts with that.
+- Updated dependencies [2cbe0b6]
+- Updated dependencies [fa8c2af]
+- Updated dependencies [516809f]
+- Updated dependencies [0ceb76b]
+- Updated dependencies [d46a863]
+- Updated dependencies [6ec604a]
+- Updated dependencies [05b6517]
+- Updated dependencies [8141f96]
+- Updated dependencies [5036e4d]
+- Updated dependencies [382e670]
+- Updated dependencies [8c5ba5a]
+  - @openprim/util@0.6.0
+
 ## 0.1.3
 
 ### Patch Changes

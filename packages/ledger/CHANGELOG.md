@@ -1,5 +1,83 @@
 # @openprim/ledger
 
+## 0.3.0
+
+### Minor Changes
+
+- 9c83f9d: The database is given once. `dbLedger(db)` of `@openprim/ledger` is a ledger that knows its database, and every call that books a payment or a refund takes that one value. The checkout doesn't ask for a ledger at all any more: it books in its own `db`. **Update the four packages together.** Entries and keys stay as they are.
+  
+  | Before | After |
+  | --- | --- |
+  | `import { appendEntry } from '@openprim/ledger'`, `const ledger = { appendEntry }` | `import { dbLedger } from '@openprim/ledger'`, `const ledger = dbLedger(db)` |
+  | `confirmSettlement(chargeKey, payment, { ledger, db })` | `confirmSettlement(chargeKey, payment, { ledger })` |
+  | `confirmRefund(refundKey, refund, { ledger, db: tx })` in a transaction, and `confirmRefundFailed` | `confirmRefund(refundKey, refund, { ledger: dbLedger(tx) })` |
+  | `settleCharge(request, { provider, ledger, db, intentStore })` | `settleCharge(request, { provider, ledger, intentStore })` |
+  | `refundCharge(request, { provider, ledger, db })` | `refundCharge(request, { provider, ledger })` |
+  | `reconcileCharge(chargeKey, { …, ledger, db })` | `reconcileCharge(chargeKey, { …, ledger })` |
+  | `settleSavedCharge(request, { saved, intentStore, ledger, db })` of `@openprim/billing/saved` | `settleSavedCharge(request, { saved, intentStore, ledger })` |
+  | `ingestWebhook(request, { provider, dedupStore, dispatch, ledger, db })` | `ingestWebhook(request, { provider, dedupStore, dispatch, ledger })` |
+  | `reconcileOpenCharges({ db, ledger, … })` of `@openprim/billing/store-db`, with `{ appendEntry }` | the same, with `dbLedger(db)` |
+  | `CheckoutDeps` of `@openprim/commerce-checkout`: `{ provider, ledger, db, … }` | `{ provider, db, … }` |
+  | a ledger of your own: `{ appendEntry: (db, entry) => … }` | `{ append: (entry) => … }`. Hand over every field of `entry` |
+  | `LedgerOutdatedError`, `isLedgerOutdatedError` of `@openprim/billing` | gone. `dbLedger(db)` always sees whether a payment or a refund is booked already |
+  | types `LedgerSeam`, `LedgerDbBag` of `@openprim/billing` | `Ledger` of `@openprim/ledger`, `LedgerDeps` of `@openprim/billing` |
+  | types `SettleChargeDeps<S>`, `ReconcileChargeDeps<S>`, `RefundChargeDeps<S>`, `IngestWebhookDeps<S>`, `SettleSavedChargeDeps<S>` | the same without `<S>` |
+  
+  **Take care with a transaction:** `dbLedger(db)` inside `db.transaction` books outside of it, also when the rest is undone. Write `dbLedger(tx)` there. TypeScript doesn't see the difference, as it didn't before.
+  
+  `@openprim/commerce-checkout` needs the tables of the ledger in the same database: `pushSchema` of `@openprim/ledger`. If you passed `{ appendEntry }`, you have them. It brings `@openprim/ledger` with it now.
+- 30b9117: The ledger only takes a database client that can do transactions, so that an entry is booked once when two callers come at the same moment. With another client, `dbLedger(db)` throws when you call it, before anybody pays, and `appendEntry(db, …)` before it saves anything.
+  
+  | Before | After |
+  | --- | --- |
+  | `appendEntry(db, …)` with `drizzle(…)` from `drizzle-orm/neon-http` | `appendEntry(db, …)` with `neon(url, schema)` from `@openprim/db/neon` |
+  | the entry was saved without a transaction | `LedgerTransactionError`, with the guard `isLedgerTransactionError` |
+  
+  Every other client works as before.
+- 0ba6d58: The locks in your database begin with the name of their package, such as `@openprim/commerce-cart:cart …`, so none of them can meet one of yours.
+  
+  **Stop the servers of the earlier version before you start this one.** They lock by the older names, so the two don't wait for each other. While both run, a change to a cart can get lost when another one comes at the same moment, one payment can get two orders from `createOrder` with `paid`, and a ledger entry with `sameAs` can be booked twice.
+
+### Patch Changes
+
+- 8d5772a: `db.execute(…)` gives a plain list of rows with every client of this package, in a transaction and outside of one. Before, it was a list in a transaction and with postgres-js, and an object with `rows` everywhere else.
+  
+  | Before | After |
+  | --- | --- |
+  | `const { rows } = await db.execute(query)` | `const rows = await db.execute(query)` |
+  | `(await db.execute(query)).rows[0]` | `(await db.execute(query))[0]` |
+  | `Array.isArray(result) ? result : result.rows` | `result`. A helper like this still runs until you delete it, but TypeScript no longer knows `result.rows` |
+  | `(await db.execute(query)).rowCount`, also `rowsAffected`, `affectedRows` or `count` | `(await db.execute(query)).length`, with `RETURNING id` at the end of the query |
+  | `await db.batch([db.execute(query)])` of the Neon client gives an object with `rows` for it | gives the rows |
+  | `(await fromDrizzle(db).execute(query)).rows` | `await fromDrizzle(db).execute(query)` |
+  | `(await withTransactionIdentity(db).execute(query)).rows` | `await withTransactionIdentity(db).execute(query)`. It changes the client that you give it |
+  | `{ execute(query): PromiseLike<unknown> }` as the `db` of `createFirstAdmin` | `Executes` from `@openprim/db`. Every client of `@openprim/db` fits it |
+  
+  TypeScript shows the code that has to change, except where a cast hides it. So also search for `as { rows` and `as any` beside `execute`.
+  
+  - **Update all `@openprim` packages together with this one,** because they now count on it.
+  - **Give the packages a client of `@openprim/db`, or your own through `fromDrizzle(db)`.** A plain Drizzle client no longer fits, because its `execute` gives what its driver gives.
+  - Your own Drizzle client stays as it is.
+  - New types: `Executes` for a function that only runs SQL, `PgliteClient` for what `pglite` gives, and `PostgresJsClient` for what `postgresJs` gives. So you can export a function that returns one of these clients.
+  - A query of Drizzle, such as `db.update(…)` without `returning()`, still gives what the driver gives.
+  - `db.$client.query(…)` belongs to the driver and still gives `rows`.
+- 8c5ba5a: The npm page of each package now says what it is for in the words that people search for, and its README starts with that.
+- Updated dependencies [2cbe0b6]
+- Updated dependencies [8695031]
+- Updated dependencies [d306041]
+- Updated dependencies [85297d9]
+- Updated dependencies [d46a863]
+- Updated dependencies [ec20322]
+- Updated dependencies [ed8b69f]
+- Updated dependencies [064afb1]
+- Updated dependencies [e09e69c]
+- Updated dependencies [8d5772a]
+- Updated dependencies [3d6782b]
+- Updated dependencies [7d1405f]
+- Updated dependencies [468f53e]
+- Updated dependencies [8c5ba5a]
+  - @openprim/db@0.5.0
+
 ## 0.2.0
 
 ### Minor Changes

@@ -1,5 +1,135 @@
 # @openprim/commerce-promotions
 
+## 0.3.0
+
+### Minor Changes
+
+- f8b2c99: The ready-made checkouts take promo codes and shipping. Your server works both out, and the page of the cart can ask for the same sums without making an order.
+  
+  **Before you deploy, run `pushSchema(db)` of `@openprim/commerce-checkout` or your Drizzle migration.** `checkout_request` has a new column, `promo_code`, and without it no checkout starts. It is empty for the orders that you have.
+  
+  ```ts
+  const checkout = stripeCheckout({ db, payments, deliver, shipping: async (tx, { delivery }) => (delivery.service === 'post' ? 490n : null) })
+  
+  const quote = await checkout.quote({ cart, buyerRef, currency, buyerCountry, promoCode, delivery: { service: 'post' } })
+  await checkout.start({ cart, buyerRef, currency, buyerCountry, promoCode, delivery: { service: 'post' }, total: quote.total, idempotencyKey })
+  ```
+  
+  - **New in the input** of `startCheckout`, `stripeCheckout` and `paypalCheckout`: `promoCode`, `delivery`, `isMember` and `total`. All of them are optional, and a request without them works as before.
+  - **New in the settings:** `shipping`. Without it, shipping costs nothing, as before.
+  - **`TOTAL_CHANGED`** says the new total in `error.total`.
+  - **New calls:** `quoteCheckout(deps, input)`, and `quote(input)` of the checkouts for Stripe and PayPal.
+  - **The same `idempotencyKey` with another `total`** is a `CheckoutRequestConflictError` while its order waits for the money. Take a new key. In React, throw `OrderIdempotencyConflictError` for the code `CHECKOUT_REQUEST_CONFLICT` in your client, and the next `submit` does that.
+  - **A code is used up together with the order,** and comes back when the order fails or when its cart gets a new one. You don't call `releasePromo` for it.
+  - **A total of 0 needs no payment.** The order is paid and delivered at once, and `start` returns no `clientSecret`. Before, the provider refused it.
+  - **In React,** `submit` takes `promoCode`, `delivery` and `total`. When the total is another one by now, `useCheckout` has the new phase `total_changed` and the new `total`, so the page can show it and ask again. For that, throw `new CheckoutWireError(message, { total })` in your client. Without a `total`, everything is as before.
+  
+  | Before | After |
+  | --- | --- |
+  | `validateCheckout({ cart, catalog, currency, priceMode, vatRate })` returns `{ ok: true, lines }` with prices | `validateCheckout({ cart, catalog, currency })` returns `{ ok: true }`. `quoteCheckout(deps, input)` has the sums |
+  | `CheckoutPhase` of `@openprim/commerce-checkout-react` has eleven values | also `total_changed` |
+  | type `PricedLine` from `@openprim/commerce-checkout` | gone |
+  | `CheckoutValidationReason` has seven reasons | also `PROMO_REJECTED`, `DELIVERY_REQUIRED` and `TOTAL_CHANGED` |
+  | lines of an order from the checkout have `null` in `paidMinor` and `taxMinor` | what the buyer paid for the line, and the tax in it. So a refund of a line can't be more than that |
+  | a percentage of 5.250 KWD is 0.525 KWD, which Stripe refuses | 0.530 KWD. Percentages are rounded to 10 of the smallest unit in BHD, JOD, KWD, OMR and TND, and to 100 in HUF and TWD |
+- 9bed67d: One system for promotion codes: `checkPromo`, `redeemPromo` and `releasePromo`. They read the promotion, count its uses, and give a use back when the order fails. Everything comes from `@openprim/commerce-promotions`, and the path `/lifecycle` is gone.
+  
+  | Before | After |
+  |---|---|
+  | `getPromoByCode(db, code, vendorId)`, then `validatePromo(promo, context)` and `applyPromo(promo, cart)` | `checkPromo(db, { code, vendorId, userId, cart, isFirstPurchase, isMember })` returns `{ ok: true, promoId, discount }` or `{ ok: false, reason }` |
+  | nothing | `checkPromo(db, { …the same, checkoutId })` when the buyer comes back from a checkout that a new one replaces: its use of the code doesn't count |
+  | `recordRedemption(tx, promoId, userId)` | `redeemPromo(tx, { …the same, checkoutId })` returns `{ ok: true, promoId, redemptionId, discount }` or `{ ok: false, reason }` |
+  | nothing | `releasePromo(tx, checkoutId)` when an order fails: `if (await failOrder(tx, orderId, reason)) await releasePromo(tx, checkoutId)` |
+  | `PromoQuotaExhaustedError`, `isPromoQuotaExhaustedError` | `{ ok: false, reason: 'quota_exhausted' }` or `'per_user_cap_reached'` |
+  | `validatePromo(promo, { now, userId, cartSubtotal, cartCurrency, lines, globalUses, userRedemptionCount, … })` | `validatePromo(promo, cart, { userId, uses, usesByBuyer, isFirstPurchase, isMember, isAllowlisted, now })`, for promotions that are not in our tables |
+  | type `PromoContext` | types `PromoBuyer` and `PromoUsage` |
+  | `Promo.uses` | `getPromotion(…)` returns `uses` next to `promotion` |
+  | `createPromotion`, `replacePromotion`, `setPromotionActive`, `sealPromotionPolicy`, `getPromotion`, `listPromotions` from `@openprim/commerce-promotions/lifecycle` | the same calls from `@openprim/commerce-promotions` |
+  | `promoRecipient`, `promoReservation`, `promoReservationLine` from `/lifecycle` | the same tables from `@openprim/commerce-promotions` |
+  | `reservePromotion(tx, reader, { checkoutId, userId, vendorId, code, holdSeconds })` | `redeemPromo(tx, { checkoutId, userId, vendorId, code, cart, isFirstPurchase, isMember })`, without a reader and without an end |
+  | `commitPromotion(tx, reader, target)` | gone. The use counts from `redeemPromo` on |
+  | `reconcilePromotion(tx, reader, target)`, `releasePromotion(tx, reader, target)` | `releasePromo(tx, checkoutId)` when the order failed, and nothing when it is paid |
+  | `getPromotionReservation` | `redeemPromo` with the same `checkoutId` and cart returns the first answer |
+  | `listExpiredPromotionReservations` | gone. Give the code back where your order fails |
+  | `promotionLifecycleSchema`, `pushPromotionLifecycleSchema(db)` | `promotionsSchema`, `pushSchema(db)` |
+  | `PromotionLifecycleError`, `isPromotionLifecycleError`, `error.httpStatus` | `PromotionError`, `isPromotionError`, `error.publicError.status` |
+  | codes `PROMOTION_REJECTED` with `error.reason`, and `PROMOTION_EXPIRED` | `{ ok: false, reason }` |
+  | code `PROMOTION_INVALID_STATE` | gone |
+  | `listPromotions` with an old `nextCursor` | the cursor is a text of another form. Start at the first page |
+  | types `PromotionCheckoutReader`, `PromotionCheckoutState`, `PromotionCheckoutFacts`, `PromotionCheckoutIdentity`, `PromotionReservation`, `PromotionReservationTarget`, `PromotionReservationState`, `PromotionReservationCursor`, `ReservePromotionInput`, `ListExpiredPromotionReservationsInput`, `ExpiredPromotionReservationsPage`, `PromotionLifecycleSchema` | gone |
+  | types `PromotionCursor`, `PromotionPage`, `ListPromotionsInput` | gone. The cursor is a text, and `listPromotions` returns `{ items, nextCursor }` |
+  | types `PromotionRejectionReason`, `PromotionLifecycleErrorCode` | `PromoRejectReason`, `PromotionErrorCode` |
+  | types `PromotionOwner`, `PromotionTarget`, `PromotionDefinition`, `CreatePromotionInput`, `ReplacePromotionInput`, `ManagedPromotion` from `/lifecycle` | the same types from `@openprim/commerce-promotions` |
+  
+  - **What is saved stays,** with its counters. Run `pushSchema` or your migrations: `promo_recipient`, `promo_reservation` and `promo_reservation_line` are now made for everybody, and `promo_reservation` has one check less for the code and one less for who pays.
+  - **A promotion with `allowlistOnly` reads its buyers from `promo_recipient`.** If your app kept that list itself, save it there before you update.
+  - **`recordRedemption` throws no more for a use that is too late: look at `ok`.** Do it in the transaction that saves the order.
+  - **Did you use `/lifecycle`?** Uses that waited for their payment keep counting. Call `releasePromo(tx, checkoutId)` for each one with the state `reserved` or `committed` whose order has failed.
+  - **A promotion ends at `endsAt`,** not a moment after it.
+  - **A buyer uses one promotion with `firstPurchaseOnly`, once,** also when it has no `perUserCap` and nobody has paid the order yet. The next `redeemPromo` with this code or another one for a first purchase gives `not_first_purchase`, until `releasePromo` gives the use back.
+  - **Purchases of `@openprim/commerce-marketplace`:** a code that doesn't fit is a `PurchaseError` with `PURCHASE_UNAVAILABLE`, the field
+    `promotion` and the reason as its message. Before, it was a `PromotionLifecycleError`. **A purchase that nobody pays keeps its code until
+    you cancel it,** so run the timer that the README describes.
+- 0ba6d58: Stock says `variantId` like the catalog, the cart and the orders, and a promotion has a `percent`. Nothing changes in your tables: the columns `sku_id` and `value_bps` stay, with everything in them, and there is nothing to migrate.
+  
+  | Before | After |
+  | --- | --- |
+  | `setInventory(tx, { skuId, quantityTotal, vendorId })` | `setInventory(tx, { variantId, quantityTotal, vendorId })` |
+  | `setOwnedInventory(tx, { skuId, vendorId, quantityTotal })` | `setOwnedInventory(tx, { variantId, vendorId, quantityTotal })` |
+  | `reserve(tx, { skuId, qty, holderRef, now, ttlMs })` | `reserve(tx, { variantId, qty, holderRef, now, ttlMs })` |
+  | `putBack(tx, { key, skuId, qty, reservationId })` or with `soldOn` | `putBack(tx, { key, variantId, qty, reservationId })` |
+  | `error.skuId` of `OversoldError`, `InventoryItemNotFoundError` and `ReturnExceedsSoldError` | `error.variantId` |
+  | `error.field === 'skuId'` of `InventoryValidationError` and `StockReservationError` | `error.field === 'variantId'` |
+  | `inventoryItem.skuId`, `stockReservation.skuId` and `stockReturn.skuId` in your own Drizzle queries | `.variantId` |
+  | `skuId` in the types `InventoryItem`, `ReserveArgs`, `OwnedInventoryInput` and `StockReservation`, which `lockReservation` and `getStockReservation` return | `variantId` |
+  | `readCommitment` of your `StockCommitmentReader` returns `{ reservationId, holderRef, skuId, qty, state }` | `{ reservationId, holderRef, variantId, qty, state }` |
+  | `definition: { kind: 'percentage', valueBps: 1250, … }` for `createPromotion` and `replacePromotion` | `definition: { kind: 'percentage', percent: 12.5, … }`, or `'12.5'` |
+  | `promotion.valueBps` from `getPromotion`, `listPromotions` and the other calls | `promotion.percent`, a number |
+  | `validatePromo` and `applyPromo` with `{ kind: 'percentage', valueBps: 1000 }` | `{ kind: 'percentage', percent: 10 }` |
+  | `error.field === 'valueBps'` of `PromoValidationError` and `PromotionError` | `error.field === 'percent'` |
+  
+  A percentage has at most two decimals. A `createPromotion` that you repeat after the update with the same `operationId` still finds its promotion.
+
+### Patch Changes
+
+- 8d5772a: `db.execute(…)` gives a plain list of rows with every client of this package, in a transaction and outside of one. Before, it was a list in a transaction and with postgres-js, and an object with `rows` everywhere else.
+  
+  | Before | After |
+  | --- | --- |
+  | `const { rows } = await db.execute(query)` | `const rows = await db.execute(query)` |
+  | `(await db.execute(query)).rows[0]` | `(await db.execute(query))[0]` |
+  | `Array.isArray(result) ? result : result.rows` | `result`. A helper like this still runs until you delete it, but TypeScript no longer knows `result.rows` |
+  | `(await db.execute(query)).rowCount`, also `rowsAffected`, `affectedRows` or `count` | `(await db.execute(query)).length`, with `RETURNING id` at the end of the query |
+  | `await db.batch([db.execute(query)])` of the Neon client gives an object with `rows` for it | gives the rows |
+  | `(await fromDrizzle(db).execute(query)).rows` | `await fromDrizzle(db).execute(query)` |
+  | `(await withTransactionIdentity(db).execute(query)).rows` | `await withTransactionIdentity(db).execute(query)`. It changes the client that you give it |
+  | `{ execute(query): PromiseLike<unknown> }` as the `db` of `createFirstAdmin` | `Executes` from `@openprim/db`. Every client of `@openprim/db` fits it |
+  
+  TypeScript shows the code that has to change, except where a cast hides it. So also search for `as { rows` and `as any` beside `execute`.
+  
+  - **Update all `@openprim` packages together with this one,** because they now count on it.
+  - **Give the packages a client of `@openprim/db`, or your own through `fromDrizzle(db)`.** A plain Drizzle client no longer fits, because its `execute` gives what its driver gives.
+  - Your own Drizzle client stays as it is.
+  - New types: `Executes` for a function that only runs SQL, `PgliteClient` for what `pglite` gives, and `PostgresJsClient` for what `postgresJs` gives. So you can export a function that returns one of these clients.
+  - A query of Drizzle, such as `db.update(…)` without `returning()`, still gives what the driver gives.
+  - `db.$client.query(…)` belongs to the driver and still gives `rows`.
+- 8c5ba5a: The npm page of each package now says what it is for in the words that people search for, and its README starts with that.
+- Updated dependencies [2cbe0b6]
+- Updated dependencies [8695031]
+- Updated dependencies [d306041]
+- Updated dependencies [85297d9]
+- Updated dependencies [d46a863]
+- Updated dependencies [ec20322]
+- Updated dependencies [ed8b69f]
+- Updated dependencies [064afb1]
+- Updated dependencies [e09e69c]
+- Updated dependencies [8d5772a]
+- Updated dependencies [3d6782b]
+- Updated dependencies [7d1405f]
+- Updated dependencies [468f53e]
+- Updated dependencies [8c5ba5a]
+  - @openprim/db@0.5.0
+
 ## 0.2.0
 
 ### Minor Changes

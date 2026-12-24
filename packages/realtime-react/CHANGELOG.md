@@ -1,5 +1,14 @@
 # @openprim/realtime-react
 
+## 0.2.1
+
+### Patch Changes
+
+- 8c5ba5a: The npm page of each package now says what it is for in the words that people search for, and its README starts with that.
+- Updated dependencies [468f53e]
+- Updated dependencies [8c5ba5a]
+  - @openprim/realtime@0.2.0
+
 ## 0.2.0
 
 ### Minor Changes
