@@ -30,8 +30,8 @@ const missing: CommentTarget = { type: postType, id: 'not-found' }
 const otherType: CommentTarget = { type: 'page', id: published.id }
 const special: CommentTarget = { type: '__proto__', id: '\'"same-id' }
 const scope = sql`${comments.targetId} <> ${denied.id}`
-const reader: Actor = { id: 'reader' }
-const moderator: Actor = { id: 'moderator', canModerate: true }
+const reader: Actor = { userId: 'reader', capabilities: [] }
+const moderator: Actor = { userId: 'moderator', capabilities: ['comments.moderate'] }
 
 const noComments = { published: 0, pending: 0, total: 0 }
 
@@ -84,17 +84,17 @@ describe('comment aggregate input', () => {
 
   it('rejects unsafe input before I/O and does no work for an empty batch', async () => {
     const db = { execute: vi.fn() }
-    await expect(countCommentsByTargets(db, [], reader, { scope })).resolves.toEqual({})
-    await expect(countCommentsByTargets(db, [published], reader, {} as never)).rejects.toMatchObject({
+    await expect(countCommentsByTargets(db, reader, [], { scope })).resolves.toEqual({})
+    await expect(countCommentsByTargets(db, reader, [published], {} as never)).rejects.toMatchObject({
       code: 'COMMENT_VALIDATION', field: 'scope',
     })
-    await expect(countCommentsByTargets(db, [published], reader, { scope: 'TRUE' } as never)).rejects.toMatchObject({
+    await expect(countCommentsByTargets(db, reader, [published], { scope: 'TRUE' } as never)).rejects.toMatchObject({
       code: 'COMMENT_VALIDATION', field: 'scope',
     })
-    await expect(countCommentsByTargets(db, [published], reader, { scope: sql.empty() })).rejects.toMatchObject({
+    await expect(countCommentsByTargets(db, reader, [published], { scope: sql.empty() })).rejects.toMatchObject({
       code: 'COMMENT_VALIDATION', field: 'scope',
     })
-    await expect(countCommentsByTargets(db, Array(101).fill(published), reader, { scope })).rejects.toMatchObject({
+    await expect(countCommentsByTargets(db, reader, Array(101).fill(published), { scope })).rejects.toMatchObject({
       code: 'COMMENT_VALIDATION', field: 'targets',
     })
     expect(db.execute).not.toHaveBeenCalled()
@@ -116,7 +116,7 @@ describe.each([
     try {
       await seed(db)
       const trackedDb = { execute: vi.fn((query: SQLWrapper) => db.execute(query)) }
-      const one = await countCommentsByTargets(trackedDb, [published], reader, { scope })
+      const one = await countCommentsByTargets(trackedDb, reader, [published], { scope })
       expect(one).toEqual({ [commentAggregateKey(published)]: { published: 1, pending: 0, total: 1 } })
       expect(trackedDb.execute).toHaveBeenCalledTimes(1)
 
@@ -125,7 +125,7 @@ describe.each([
         published, denied, missing, otherType, special, published,
         ...Array.from({ length: 94 }, (_, i) => ({ type: postType, id: `unknown-${i}` })),
       ]
-      const result = await countCommentsByTargets(trackedDb, targets, moderator, { scope })
+      const result = await countCommentsByTargets(trackedDb, moderator, targets, { scope })
       expect(trackedDb.execute).toHaveBeenCalledTimes(1)
       expect(Object.keys(result)).toHaveLength(99)
       expect(result[commentAggregateKey(published)]).toEqual({ published: 1, pending: 2, total: 3 })

@@ -2,8 +2,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { drizzle } from 'drizzle-orm/pglite'
 import { expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
 import type { Querier } from '@openprim/db'
-import { commentsSchema, commentsTableSql, getById, type CommentsSchema } from '@openprim/comments'
-import { moderate, postModerated } from '@openprim/comments/moderation'
+import { commentsSchema, commentsTableSql, getById, moderate, post, type CommentsSchema } from '@openprim/comments'
 import { decisionModerator, type CommentDecisionModeratorOptions } from '@openprim/comments/moderation/decision'
 import { makeSystemOneEvaluationAdapter } from '@openprim/ai/systemone-evaluation'
 import { makeMockEvaluationAdapter } from '@openprim/ai/mock'
@@ -17,7 +16,7 @@ const options: CommentDecisionModeratorOptions = { model: model.id,
   redactBody: () => 'Synthetic privacy-safe comment', timeoutMs: 1000,
 }
 const input = { body: 'PrivateEmail@example.invalid wrote this comment',
-  author: { kind: 'guest' as const, name: 'PrivateGuest', email: 'PrivateEmail@example.invalid' },
+  guest: { name: 'PrivateGuest', email: 'PrivateEmail@example.invalid' },
   target: { type: 'article', id: 'private-target-id' },
 }
 async function database() {
@@ -37,24 +36,24 @@ it('composes the same public moderator over native HTTP and Cloudflare REST with
       : `https://api.cloudflare.com/client/v4/accounts/${'a'.repeat(32)}/ai/run/@fixture/test/${model.id}`
     const adapter = makeSystemOneEvaluationAdapter({ provider: 'fixture', transport, endpoint, apiKey: 'synthetic-key', models: [model] }, fetcher)
     const moderator = decisionModerator(adapter, options)
-    const result = await postModerated(db, input, null, body => body.replace(/</g, '&lt;'), moderator)
+    const result = await post(db, null, input, { sanitize: body => body.replace(/</g, '&lt;'), moderator })
     expect(result.status).toBe('spam')
     expect(fetcher).toHaveBeenCalledTimes(1)
     const wire = JSON.parse(String(fetcher.mock.calls[0]![1]?.body))
     expect(wire.state).toEqual({ body: 'Synthetic privacy-safe comment' })
     expect(wire.questions).toEqual({ spam: { type: 'noul', instructions: options.question.instructions } })
-    for (const value of [input.author.name, input.author.email, input.target.id]) expect(JSON.stringify(wire)).not.toContain(value)
+    for (const value of [input.guest.name, input.guest.email, input.target.id]) expect(JSON.stringify(wire)).not.toContain(value)
   }
 })
 
 it('uses the shared zero-network adapter and keeps queue status unchanged after malformed reclassification', async () => {
-  const db = await database(), actor = { id: 'moderator', canModerate: true }
+  const db = await database(), actor = { userId: 'moderator', capabilities: ['comments.moderate'] }
   const adapter = makeMockEvaluationAdapter({ models: [model], respond: () => ({ spam: { type: 'boolean', probability: 0.1 } }) })
-  const comment = await postModerated(db, input, null, text => text, decisionModerator(adapter, options))
+  const comment = await post(db, null, input, { sanitize: text => text, moderator: decisionModerator(adapter, options) })
   expect(comment.status).toBe('published')
   const malformed: AIEvaluationAdapter = { provider: 'fixture', evaluate: async () => ({ model: model.id, answers: {} }) as never }
-  await expect(moderate(db, comment.id, decisionModerator(malformed, options), actor)).rejects.toMatchObject({ code: 'COMMENT_MODERATION' })
-  expect((await getById(db, comment.id, actor))?.status).toBe('published')
+  await expect(moderate(db, actor, comment.id, decisionModerator(malformed, options))).rejects.toMatchObject({ code: 'COMMENT_MODERATION' })
+  expect((await getById(db, actor, comment.id))?.status).toBe('published')
 })
 
 it('preserves mapped question and choice types through built public declarations', async () => {

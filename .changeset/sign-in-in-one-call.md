@@ -23,7 +23,12 @@ await auth.signOut(request, answer)
 
 **Give `cookies` the names and paths that your app has now,** and everybody stays signed in: `cookies: { access: { name, path }, refresh: { name, path } }`. If you change a path, choose a new name too. A browser keeps the cookie at the old path beside the new one, and its old token ends all sessions of the user.
 
-**`roles` lists the lowest role first, and each with what it adds.** A role that a user has and that is not on the list gives nothing. `createUser` without roles still gives `user`, so start with `user: []` if everybody who signs up may come in.
+**Two apps on one host need different names for their cookies,** also on two ports of `localhost`.
+
+**A client of your own or a test that uses the cookies has to send `origin`,** with the address of your site, to sign in, to sign out and to change
+something. Browsers do it by themselves. Scripts with a key don't need it.
+
+**`roles` lists the lowest role first, and each with what it adds.** A role that a user has and that is not on the list gives nothing, and neither does a list in the database that can't be read. Only an account with the status `active` gets in. `createUser` without roles still gives `user`, so start with `user: []` if everybody who signs up may come in.
 
 ## `@openprim/auth`
 
@@ -38,6 +43,7 @@ await auth.signOut(request, answer)
 | `RevokedSessionError`, `EngineMismatchError` | removed, nothing threw them any more |
 | `Principal` with `capabilities?` | `capabilities` is always there |
 | `createAuth(engine)` | `createAuth(engine, { origin, roles, cookies?, getRoles? })` |
+| `createAuth(engine).signIn({ email, password })`, `.refresh(token)`, `.signOut(sessionId, refreshToken)` | `auth.signIn(request, { email, password }, answer)`, `auth.getSession(request, answer)`, `auth.signOut(request, answer)` |
 | An `AuthEngine` of your own with `signOut(sessionId, refreshToken?)`, `createUser`, `setPassword`, `verifyPassword`, `accessCookieName` | `signIn(credentials, request)`, `verifySession(token)`, `refresh(token)` and `signOut({ accessToken?, refreshToken? })`, nothing else |
 | `new RoleDeniedError(message, role, principal)`, `new RateLimitedError(message, scope)`, `new UserNotFoundError(message, userId)` | `new RoleDeniedError(role)`, `new RateLimitedError()`, `new UserNotFoundError(userId)` |
 | `SignInResult`, `RefreshResult` | `SessionTokens` |

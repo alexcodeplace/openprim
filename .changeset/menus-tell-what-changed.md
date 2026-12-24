@@ -1,6 +1,5 @@
 ---
 "@openprim/menus": minor
-"@openprim/db": minor
 ---
 
 Who changes a menu is `{ userId, capabilities }`, as in every other package, with the right `menus.manage`. Every call that writes takes `onChange`, which hears what happened and returns queries of yours. They are saved together with the change, or not at all.

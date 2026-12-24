@@ -170,6 +170,18 @@ describe.each(['sqlite', 'postgres'] as const)('the first admin on %s', dialect 
     expect(await can('replay', winner)).toBe(false)
   }, 30_000)
 
+  it.runIf(dialect === 'postgres')('refuses a transaction that can not see another first admin', async () => {
+    const authority = provider()
+    await authority.issue('owner@example.test')
+    const owner = (await authority.verify(proofFrom(messages[0]!)))!
+    const provision = (isolationLevel: 'repeatable read' | 'serializable') =>
+      postgres!.db.transaction((tx) => authority.provisionPostgres(tx, owner, seedPassword), { isolationLevel })
+    await expect(provision('repeatable read')).rejects.toMatchObject({ code: 'invalid', publicError: undefined })
+    expect(await rows(sql`SELECT id FROM auth_users`)).toEqual([])
+    await provision('serializable')
+    expect(await rows(sql`SELECT id FROM auth_users`)).toEqual([{ id: owner.userId }])
+  })
+
   it.runIf(dialect === 'sqlite')('guards proof replacement inside the native D1 batch', async () => {
     const authority = provider()
     const email = 'owner@example.test'
