@@ -152,13 +152,13 @@
           "name": "api-keys"
         },
         {
-          "name": "email-ownership"
-        },
-        {
           "name": "engine-better-auth"
         },
         {
           "name": "engine-custom"
+        },
+        {
+          "name": "first-admin"
         },
         {
           "name": "links"

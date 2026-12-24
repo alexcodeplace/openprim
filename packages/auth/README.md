@@ -110,12 +110,12 @@ also take a client of `@openprim/db`, because they need its transactions:
 | `@openprim/auth/api-keys`, `/links`, `/otp-email/db` | `npm install drizzle-orm` |
 | `@openprim/auth/oauth-provider` | `npm install drizzle-orm @openprim/db` |
 | `@openprim/auth/engine-custom` | `npm install drizzle-orm @openprim/db` |
-| `@openprim/auth/email-ownership` | `npm install drizzle-orm @openprim/db` |
+| `@openprim/auth/first-admin` | `npm install drizzle-orm @openprim/db` |
 | `@openprim/auth/engine-better-auth` | `npm install drizzle-orm @openprim/db better-auth` |
 | `@openprim/auth/oidc-provider-better-auth` | `npm install drizzle-orm @openprim/db better-auth@1.7.4 @better-auth/oauth-provider@1.7.4 @better-auth/core@1.7.4` |
 
 `pushSchema(db)` from each of these entries creates its tables, once. With Drizzle Kit, export the tables from your schema file
-instead. The exception is `/email-ownership`: run the SQL from `emailOwnershipCreationSql()`, on Postgres or D1.
+instead. `/first-admin` exports no table, so put the SQL of `firstAdminCreationSql()` into a migration.
 
 ## The database
 
@@ -445,6 +445,29 @@ await auth.enableUser(userId)
   administrators remove each other at the same moment.
 - `disableUser` ends all sessions and keys of a user. They stay ended after `enableUser`: the user signs in again, with the password they had.
   `enableUser` throws `UserActivationError` when it can't, and does nothing for a user who is active.
+
+## The first admin of an empty site
+
+`createFirstAdmin` lets the owner of a new site create the first account: they get a link by email, choose a password, and have the role that
+you say. It works only as long as there is no user at all.
+
+```ts
+import { createFirstAdmin, pushSchema } from '@openprim/auth/first-admin'
+
+await pushSchema(db) // creates the table, once
+const first = createFirstAdmin({
+  db, dialect: 'postgres', scope: 'site-setup', role: 'admin', pepper: env.PASSWORD_PEPPER,
+  page: 'https://app.example.com/install', // the link adds #proof=…
+  mail, from: 'setup@example.com', rateLimit: env.SETUP_LIMITER,
+})
+
+await first.issue(email)                 // sends the link
+const claim = await first.verify(proof)  // from the page, or null
+if (claim) await db.transaction((tx) => first.provisionPostgres(tx, claim, password))
+```
+
+On D1, `dialect` is `sqlite` and `await first.prepareD1(db, claim, password)` gives you the statements for `db.batch`. Put your own first rows into the
+same transaction or batch, and a site is set up as a whole or not at all.
 
 ## Better Auth: no JWT with every session
 
