@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
-import { handled, stopped } from '../calls.js'
+import { useErrorOnScreen } from '@openprim/util/react'
+import { stopped } from '../calls.js'
 import type { SellerWorkspace, SellerWorkspaceBinding, SellerSettlementProviderProps } from './types.js'
 import { SellerBindingError, safeError, invalid } from './errors.js'
 import { reviveSellerWorkspace } from './revive.js'
@@ -18,6 +19,7 @@ function Session(props: SellerSettlementProviderProps): ReactElement {
   if (!client || ['read', 'apply', 'saveShipping', 'requestPayout', 'cancelPayout', 'mature'].some(key => typeof client[key as keyof typeof client] !== 'function')) invalid()
   const [display, setDisplay] = useState<Display>(() => ({ data: props.initialData == null ? null : owned(props.initialData, userId), pending: false, needsReload: false, error: null }))
   const current = useRef(display); current.current = display
+  const onScreen = useErrorOnScreen()
   const mounted = useRef(true), generation = useRef(0), running = useRef(false)
   const transport = useRef(client), settledClient = useRef(client)
   if (transport.current !== client) { transport.current = client; generation.current++; running.current = false }
@@ -30,7 +32,7 @@ function Session(props: SellerSettlementProviderProps): ReactElement {
   }, [client])
   const actions = useMemo(() => {
     /** `prepare` checks the input, and gives back what asks the server. What goes wrong is in `error`, and thrown. */
-    const run = (read: boolean, prepare: () => () => Promise<unknown>): Promise<SellerWorkspace> => handled((async () => {
+    const run = (read: boolean, prepare: () => () => Promise<unknown>): Promise<SellerWorkspace> => onScreen.run(async () => {
       if (!mounted.current || transport.current !== client) throw stopped()
       let ask: () => Promise<unknown>
       try {
@@ -39,7 +41,8 @@ function Session(props: SellerSettlementProviderProps): ReactElement {
         ask = prepare()
       } catch (reason) {
         const error = safeError(reason)
-        setDisplay(value => ({ ...value, error }))
+        const next = { ...current.current, error }
+        current.current = next; setDisplay(next)
         throw error
       }
       running.current = true
@@ -59,7 +62,7 @@ function Session(props: SellerSettlementProviderProps): ReactElement {
         current.current = next; setDisplay(next)
         throw error
       } finally { if (active()) running.current = false }
-    })())
+    }, error => current.current.error === error)
     return {
       reload: (value = {}) => run(true, () => { const request = input.readInput(value); return () => client.read(request) }),
       apply: value => run(false, () => { const request = input.application(value); return () => client.apply(request) }),
@@ -68,9 +71,9 @@ function Session(props: SellerSettlementProviderProps): ReactElement {
       cancelPayout: value => run(false, () => { const id = v.uuid(value); return () => client.cancelPayout(id) }),
       mature: value => run(false, () => { const currency = v.currency(value); return () => client.mature(currency) }),
     } satisfies Partial<SellerWorkspaceBinding>
-  }, [client, userId])
+  }, [client, userId, onScreen])
   const value = useMemo<SellerWorkspaceBinding>(() => ({ ...display, ...actions, needsReload: display.needsReload || settledClient.current !== client,
-    data: display.data === null ? null : reviveSellerWorkspace(display.data) }), [display, client, actions])
+    data: display.data === null ? null : reviveSellerWorkspace(display.data), get error() { return onScreen.use(display.error) } }), [display, client, actions, onScreen])
   return <Context.Provider value={value}>{children}</Context.Provider>
 }
 export function SellerSettlementProvider(props: SellerSettlementProviderProps): ReactElement {

@@ -168,7 +168,7 @@ describe('seller workspace provider', () => {
     const first = client(), second = client()
     function Attempt({ changed }: { changed: boolean }) {
       const state = useSellerSettlement()
-      useLayoutEffect(() => { if (changed) void state.requestPayout({ operationId: 'layout-request', currency: 'EUR', amountMinor: 100n }) }, [changed])
+      useLayoutEffect(() => { if (changed) state.requestPayout({ operationId: 'layout-request', currency: 'EUR', amountMinor: 100n }).catch(() => undefined) }, [changed])
       return <p role="status">{state.needsReload ? 'refresh-required' : 'ready'}</p>
     }
     const root = render(<SellerSettlementProvider client={first} userId={OWNER} scopeKey="same" initialData={workspace()}><Attempt changed={false} /></SellerSettlementProvider>)

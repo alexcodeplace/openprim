@@ -15,26 +15,26 @@ export interface CallState {
 
 /** The shop of the person who is signed in. `data` is `null` before they have one. */
 export function useVendorProfile(client: MarketplaceClient, options?: LoadOptions<Vendor | null>): Loaded<Vendor | null> {
-  return useLoad(async () => reviveOptionalVendor(await client.getVendorProfile()), [], options)
+  return useLoad(async () => reviveOptionalVendor(await client.getVendorProfile()), [], { ...options, client })
 }
 
 /** What the shop has sold, page by page. */
 export function useVendorOrders(client: MarketplaceClient, filter: OrderListFilter = {}, options?: LoadOptions<Page<VendorOrderView>>): List<VendorOrderView> {
-  return useList(async ({ cursor }) => reviveOrderPage(await client.getVendorOrders(cursor ? { ...filter, cursor } : filter)), [JSON.stringify(filter)], options)
+  return useList(async ({ cursor }) => reviveOrderPage(await client.getVendorOrders(cursor ? { ...filter, cursor } : filter)), [JSON.stringify(filter)], { ...options, client })
 }
 
 /** Somebody wants to sell. `apply` gives back the shop, which waits for your approval. */
 export function useApplyAsVendor(client: MarketplaceClient): CallState & { apply(input: ApplyAsVendorWire): Promise<Vendor> } {
-  const { run: apply, ...state } = useCall(async (input: ApplyAsVendorWire) => reviveVendor(await client.applyAsVendor(input)))
-  return { apply, ...state }
+  const call = useCall(async (input: ApplyAsVendorWire) => reviveVendor(await client.applyAsVendor(input)), [client])
+  return { apply: call.run, pending: call.pending, get error() { return call.error } }
 }
 
 export function useCreateVendorProduct(client: MarketplaceClient): CallState & { create(input: CreateVendorProductWire): Promise<Product> } {
-  const { run: create, ...state } = useCall(async (input: CreateVendorProductWire) => reviveProduct(await client.createVendorProduct(input)))
-  return { create, ...state }
+  const call = useCall(async (input: CreateVendorProductWire) => reviveProduct(await client.createVendorProduct(input)), [client])
+  return { create: call.run, pending: call.pending, get error() { return call.error } }
 }
 
 export function useUpdateVendorProduct(client: MarketplaceClient): CallState & { update(productId: string, patch: ProductPatch): Promise<Product> } {
-  const { run: update, ...state } = useCall(async (productId: string, patch: ProductPatch) => reviveProduct(await client.updateVendorProduct(productId, patch)))
-  return { update, ...state }
+  const call = useCall(async (productId: string, patch: ProductPatch) => reviveProduct(await client.updateVendorProduct(productId, patch)), [client])
+  return { update: call.run, pending: call.pending, get error() { return call.error } }
 }

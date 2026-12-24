@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { useErrorOnScreen } from '@openprim/util/react'
 import type { ProgramBindingState, ProgramProviderProps, ProgramWorkspace } from './types.js'
-import { ProgramBindingError, handled, invalid, isProgramBindingError, stopped, type ProgramBindingErrorCode } from './errors.js'
+import { ProgramBindingError, invalid, isProgramBindingError, stopped, type ProgramBindingErrorCode } from './errors.js'
 import { reviveProgramWorkspace } from './revive.js'
 import { assertWorkspaceContinuity } from './continuity.js'
 import * as input from './input.js'
@@ -17,6 +18,7 @@ function owned(value: unknown, userId: string, previous: ProgramWorkspace | null
 function Session({ client, userId, initialData, children }: ProgramProviderProps): ReactElement {
   const [display, setDisplay] = useState<Display>(() => ({ data: initialData == null ? null : owned(initialData, userId, null), pending: false, needsReload: false, error: null }))
   const current = useRef(display), mounted = useRef(true), generation = useRef(0), running = useRef(false)
+  const onScreen = useErrorOnScreen()
   const transport = useRef(client), settled = useRef(client), pendingIntent = useRef<string | null>(null)
   current.current = display
   if (transport.current !== client) { transport.current = client; generation.current++; running.current = false }
@@ -32,7 +34,7 @@ function Session({ client, userId, initialData, children }: ProgramProviderProps
     const safe = (error: unknown, code: ProgramBindingErrorCode) => isProgramBindingError(error) ? error : new ProgramBindingError(code)
     const impossible = () => new ProgramBindingError('PROGRAM_BINDING_INVALID_STATE')
     /** `prepare` checks the input, and gives back what asks the server. `change` says which change it is. What goes wrong is in `error`, and thrown. */
-    const run = (prepare: () => { ask(): Promise<unknown>; change?: string }): Promise<ProgramWorkspace> => handled((async () => {
+    const run = (prepare: () => { ask(): Promise<unknown>; change?: string }): Promise<ProgramWorkspace> => onScreen.run(async () => {
       if (!mounted.current || transport.current !== client || settled.current !== client) throw stopped()
       let step: ReturnType<typeof prepare>
       try {
@@ -61,7 +63,7 @@ function Session({ client, userId, initialData, children }: ProgramProviderProps
         show({ ...current.current, pending: false, needsReload: current.current.needsReload || step.change !== undefined, error })
         throw error
       } finally { if (active()) running.current = false }
-    })())
+    }, error => current.current.error === error)
     return { reload: value => run(() => { const request = input.read(value); return { ask: () => client.read(request) } }),
       enroll: value => run(() => { const request = input.enroll(value); return { ask: () => client.enroll(request), change: v.serialized(['enroll', request]) } }),
       createLink: value => run(() => {
@@ -85,12 +87,12 @@ function Session({ client, userId, initialData, children }: ProgramProviderProps
         return { ask: () => client.mature(programKey, currency), change: v.serialized(['mature', programKey, currency]) }
       }),
     }
-  }, [client, userId])
+  }, [client, userId, onScreen])
   const state = useMemo<ProgramBindingState>(() => {
     const unsettled = transport.current !== client || settled.current !== client
     return { ...actions, data: display.data === null ? null : reviveProgramWorkspace(display.data), pending: display.pending,
-      needsReload: display.needsReload || (unsettled && (display.data !== null || pendingIntent.current !== null)), error: display.error }
-  }, [display, client, actions])
+      needsReload: display.needsReload || (unsettled && (display.data !== null || pendingIntent.current !== null)), get error() { return onScreen.use(display.error) } }
+  }, [display, client, actions, onScreen])
   return <Context.Provider value={state}>{children}</Context.Provider>
 }
 /** Authenticated identity is supplied by the host; changing session scope discards private prior state. */

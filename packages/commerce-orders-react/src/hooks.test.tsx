@@ -17,7 +17,8 @@ const client = (calls: Partial<OrdersClient>): OrdersClient => ({ getOrderById: 
 describe('useOrder', () => {
   it('loads the order, with dates and amounts, and again for another ID', async () => {
     const getOrderById = vi.fn(async (id: string) => wire(order(id)))
-    const { result, rerender } = renderHook(({ id }) => useOrder(client({ getOrderById }), id), { initialProps: { id: 'o1' } })
+    const api = client({ getOrderById })
+    const { result, rerender } = renderHook(({ id }) => useOrder(api, id), { initialProps: { id: 'o1' } })
     expect(result.current).toMatchObject({ data: undefined, loading: true })
     await waitFor(() => expect(result.current.loading).toBe(false))
     expect(result.current.data).toEqual(order('o1'))
@@ -28,7 +29,8 @@ describe('useOrder', () => {
 
   it('has null for an order of somebody else, and an error for an answer that is no order', async () => {
     const getOrderById = vi.fn<() => Promise<unknown>>().mockResolvedValueOnce(null).mockResolvedValueOnce({ error: { code: 'INTERNAL' } }).mockRejectedValueOnce(new Error('offline'))
-    const { result } = renderHook(() => useOrder(client({ getOrderById }), 'o1'))
+    const api = client({ getOrderById })
+    const { result } = renderHook(() => useOrder(api, 'o1'))
     await waitFor(() => expect(result.current).toMatchObject({ data: null, loading: false, error: null }))
     act(() => result.current.reload())
     await waitFor(() => expect(isOrderWireError(result.current.error)).toBe(true))
@@ -40,7 +42,8 @@ describe('useOrder', () => {
 describe('useOrderList', () => {
   it('loads page by page, and starts again with another filter', async () => {
     const listOrders = vi.fn(async (filter?: OrderListFilter) => wire(filter?.cursor ? { items: [order('b')], nextCursor: null } : { items: [order('a')], nextCursor: 'after-a' }))
-    const { result, rerender } = renderHook(({ filter }) => useOrderList(client({ listOrders }), filter), { initialProps: { filter: { status: 'paid' } as OrderListFilter } })
+    const api = client({ listOrders })
+    const { result, rerender } = renderHook(({ filter }) => useOrderList(api, filter), { initialProps: { filter: { status: 'paid' } as OrderListFilter } })
     await waitFor(() => expect(result.current.items).toEqual([order('a')]))
     await act(() => result.current.loadMore())
     expect(result.current.items).toEqual([order('a'), order('b')])

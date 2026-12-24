@@ -47,6 +47,9 @@ export function OrderStatus({ id }: { id: string }) {
 Both take what your server has loaded already: `useOrder(orders, id, { initialData: order })`. Then the order is in the first HTML, and the browser
 asks for nothing. `reload()` asks again.
 
+Make the client once, outside your components, as above. If somebody else can sign in without a new page, give the screen the user as its `key`, so that
+nobody sees the orders of the one before: `<MyOrders key={user.id} />`.
+
 `createdAt`, `paidAt` and the name and amounts of a line are there when your server runs a version of `@openprim/commerce-orders` that
 sends them. `title` is null for orders that were saved without names. `buyerRef` is not there when a seller looks at what they sold.
 

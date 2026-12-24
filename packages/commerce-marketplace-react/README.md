@@ -25,9 +25,10 @@ const market: MarketplaceClient = {
 }
 
 export function Shop() {
-  const { data: shop, loading, reload } = useVendorProfile(market)
+  const { data: shop, loading, error, reload } = useVendorProfile(market)
   const { apply } = useApplyAsVendor(market)
   if (loading) return <p>Loading</p>
+  if (error) return <p role="alert">{error.message}</p>
   if (shop) return <Sales />
   return <Button onClick={() => apply({ name: 'My shop' }).then(reload)}>Open a shop</Button>
 }
@@ -44,7 +45,7 @@ function Sales() {
 ```
 
 `useCreateVendorProduct` and `useUpdateVendorProduct` work like `useApplyAsVendor`: the call gives back what your server saved. When it fails, it
-throws, and `error` says why. A `Button` of `@openprim/ui-primitives` waits for the call, and with a `ToastProvider` it shows the error. With a button of
+throws, and `error` says why. A `Button` of `@openprim/ui-primitives` waits for the call, and with a `ToastProvider` it shows the error, unless your screen uses `error`. With a button of
 your own, use `pending` and `error` of the hook. Send amounts as text, because JSON has no bigint. The hooks turn them back, and the dates, too.
 
 ## Seller settlement workspace

@@ -23,7 +23,8 @@ const client = (calls: Partial<CatalogClient> = {}): CatalogClient => ({
 describe.each([['useProductBySlug', useProductBySlug, 'getProductBySlug'], ['useProductById', useProductById, 'getProductById']] as const)('%s', (_name, useProduct, call) => {
   it('loads the product, with dates and prices', async () => {
     const load = vi.fn(async (key: string) => wire(product(key)))
-    const { result } = renderHook(() => useProduct(client({ [call]: load }), 'tee'))
+    const api = client({ [call]: load })
+    const { result } = renderHook(() => useProduct(api, 'tee'))
     expect(result.current).toMatchObject({ data: undefined, loading: true })
     await waitFor(() => expect(result.current.loading).toBe(false))
     expect(result.current.data).toEqual(product('tee'))
@@ -32,7 +33,8 @@ describe.each([['useProductBySlug', useProductBySlug, 'getProductBySlug'], ['use
 
   it('has null for a product that is not there, and an error for an answer that is no product', async () => {
     const load = vi.fn<() => Promise<unknown>>().mockResolvedValueOnce(null).mockResolvedValueOnce({ error: { code: 'INTERNAL' } })
-    const { result } = renderHook(() => useProduct(client({ [call]: load }), 'ghost'))
+    const api = client({ [call]: load })
+    const { result } = renderHook(() => useProduct(api, 'ghost'))
     await waitFor(() => expect(result.current).toMatchObject({ data: null, loading: false, error: null }))
     act(() => result.current.reload())
     await waitFor(() => expect(isProductWireError(result.current.error)).toBe(true))
@@ -62,7 +64,8 @@ describe('useProductList', () => {
 
   it('loads page by page, and starts again with another filter', async () => {
     const listProducts = vi.fn(async ({ cursor }: CatalogFilter) => wire(cursor ? { items: [product('b')], nextCursor: null } : { items: [product('a')], nextCursor: 'after-a' }))
-    const { result, rerender } = renderHook(({ filter }) => useProductList(client({ listProducts }), filter), { initialProps: { filter } })
+    const api = client({ listProducts })
+    const { result, rerender } = renderHook(({ filter }) => useProductList(api, filter), { initialProps: { filter } })
     await waitFor(() => expect(result.current.items).toEqual([product('a')]))
     await act(() => result.current.loadMore())
     expect(result.current.items).toEqual([product('a'), product('b')])
@@ -76,7 +79,8 @@ describe('useProductList', () => {
 
   it('says how many there are, and has them counted once', async () => {
     const listProducts = vi.fn(async ({ cursor, total }: CatalogFilter) => ({ items: [], nextCursor: cursor ? null : 'more', ...(total ? { total: 42 } : {}) }))
-    const { result } = renderHook(() => useProductList(client({ listProducts }), { ...filter, total: true }))
+    const api = client({ listProducts })
+    const { result } = renderHook(() => useProductList(api, { ...filter, total: true }))
     await waitFor(() => expect(result.current).toMatchObject({ total: 42, hasMore: true }))
     await act(() => result.current.loadMore())
     expect(result.current).toMatchObject({ total: 42, hasMore: false })

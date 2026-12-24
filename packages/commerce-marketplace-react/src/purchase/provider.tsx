@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type { PreparePurchaseInput, PurchaseView } from '@openprim/commerce-marketplace/purchase'
-import { handled, stopped } from '../calls.js'
+import { useErrorOnScreen } from '@openprim/util/react'
+import { stopped } from '../calls.js'
 import type { PurchaseBindingState, PurchaseBrowserResponse, PurchaseProviderProps } from './types.js'
 import { PurchaseBindingError, safeError, invalid } from './errors.js'
 import { revivePurchaseResponse } from './revive.js'
@@ -49,6 +50,7 @@ function Session(props: PurchaseProviderProps): ReactElement {
   const [display, setDisplay] = useState<Display>(() => ({ response: props.initialData == null ? null
     : checkedResponse(props.initialData, buyerUserId), pending: false, needsReload: false, error: null }))
   const displayRef = useRef(display); displayRef.current = display
+  const onScreen = useErrorOnScreen()
   const mounted = useRef(true), generation = useRef(0), running = useRef(false), intent = useRef<string | null>(null)
   const transport = useRef(client), settledClient = useRef(client)
   if (transport.current !== client) { transport.current = client; generation.current++; running.current = false }
@@ -62,7 +64,7 @@ function Session(props: PurchaseProviderProps): ReactElement {
     displayRef.current = next; setDisplay(next)
   }, [client])
   /** `prepare` checks if the step is possible, and gives back what asks the server. What goes wrong is in `error`, and thrown. */
-  const run = useCallback((operation: Operation, prepare: () => { ask(): Promise<unknown>; expectedId?: string; replace?: boolean }): Promise<PurchaseView> => handled((async () => {
+  const run = useCallback((operation: Operation, prepare: () => { ask(): Promise<unknown>; expectedId?: string; replace?: boolean }): Promise<PurchaseView> => onScreen.run(async () => {
     if (!mounted.current || transport.current !== client) throw stopped()
     let step: ReturnType<typeof prepare>
     try {
@@ -70,7 +72,8 @@ function Session(props: PurchaseProviderProps): ReactElement {
       step = prepare()
     } catch (reason) {
       const error = safeError(reason)
-      setDisplay(current => ({ ...current, error }))
+      const next = { ...displayRef.current, error }
+      displayRef.current = next; setDisplay(next)
       throw error
     }
     running.current = true
@@ -90,7 +93,7 @@ function Session(props: PurchaseProviderProps): ReactElement {
         response: before.response === null ? null : { ...before.response, paymentAction: null } })
       throw error
     } finally { if (active()) running.current = false }
-  })()), [client, buyerUserId])
+  }, error => displayRef.current.error === error), [client, buyerUserId, onScreen])
   const prepare = useCallback((value: PreparePurchaseInput) => run('prepare', () => {
     const request = prepareInput(value), key = inputIdentity(request), previous = displayRef.current.response?.purchase
     if (settledClient.current !== client || displayRef.current.needsReload || (!terminal(previous) && ((intent.current !== null && intent.current !== key)
@@ -117,9 +120,9 @@ function Session(props: PurchaseProviderProps): ReactElement {
     const needsReload = display.needsReload || (unsettled && copied !== null)
     const available = copied?.purchase.state === 'ready' && !display.pending && !needsReload && !unsettled
     return { purchase: copied?.purchase ?? null, paymentAction: unsettled ? null : copied?.paymentAction ?? null,
-      pending: display.pending, needsReload, error: display.error,
+      pending: display.pending, needsReload, get error() { return onScreen.use(display.error) },
       canCommit: available, canCancel: available, prepare, commit, reload, cancel }
-  }, [display, client, prepare, commit, reload, cancel])
+  }, [display, client, prepare, commit, reload, cancel, onScreen])
   return <Context.Provider value={value}>{children}</Context.Provider>
 }
 /** A new authenticated display scope gets a new state instance, never the previous buyer's cached response. */
