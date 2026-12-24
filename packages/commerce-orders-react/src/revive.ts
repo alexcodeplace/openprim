@@ -138,7 +138,7 @@ export function reviveOrder(raw: unknown): OrderView {
   if (shipping < 0n) throw new OrderWireError('shipping: expected a non-negative amount')
   return {
     id: asString(o.id, 'id'),
-    buyerRef: reviveBuyerRef(o.buyerRef),
+    ...(o.buyerRef === undefined ? {} : { buyerRef: reviveBuyerRef(o.buyerRef) }),
     status,
     currency: asString(o.currency, 'currency'),
     priceMode: priceMode as PriceMode,
