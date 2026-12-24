@@ -66,7 +66,9 @@ const D1_OLD_TABLES = [
   `CREATE TABLE field_groups (id TEXT PRIMARY KEY, entity_type TEXT NOT NULL, sub_type TEXT, key TEXT NOT NULL, label TEXT NOT NULL, fields TEXT NOT NULL,
     position INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 ]
-const LONG = '長い"\n'.repeat(150_000)
+const long = (name: string) => '長い"\n'.repeat(name === 'D1' ? 150_000 : 100) // the older table on PostgreSQL has an index that takes no more
+/** Text that can't be made much shorter. */
+const noise = (length: number) => Array.from({ length: length / 40 }, () => crypto.randomUUID() + '....').join('')
 const GROUP_ID = '99999999-9999-4999-8999-999999999999'
 const files = {
   key: 'files', label: 'Files', location: { entityType: 'content' },
@@ -108,7 +110,7 @@ describe.each(await bothDatabases())('moving older fields on %s', (name, { db, t
     await db.execute(sql`INSERT INTO field_groups (id, entity_type, key, label, fields, position, created_at, updated_at)
       VALUES (${GROUP_ID}, 'content', 'files', 'Files', ${JSON.stringify(files.fields)}, 2, ${CREATED.toISOString()}, ${CREATED.toISOString()})`)
     for (const { entityId, groupId, fieldKey, ordinal, ...value } of corpus) await save(entityId, groupId, fieldKey, value, ordinal)
-    await save('entry-1', 'files', 'manual', { refType: 'media', refId: 'm1.pdf', refMeta: { url: '/m1.pdf', mime: 'application/pdf' } })
+    await save('entry-1', 'files', 'manual', { refType: 'media', refId: 'm1.pdf', refMeta: { url: '/m1.pdf', mime: 'application/pdf', meta: { preview: noise(20_000) } } })
     await save('entry-1', GROUP_ID, 'photos', { refType: 'media', refId: 'a.jpg' }, 0)
     await save('entry-1', GROUP_ID, 'photos', { refType: 'media', refId: 'b.jpg' }, 1)
     await save('entry-1', 'files', 'tags', { refType: 'tag', refId: 't1' })
@@ -117,7 +119,7 @@ describe.each(await bothDatabases())('moving older fields on %s', (name, { db, t
     await save('entry-2', 'gone_group', 'title', { valueText: 'Nobody knows my group' })
     await save('entry-3', 'legacy_group', 'title', { valueText: 'Older text' })
     await save('entry 4', 'legacy_group', 'title', { valueText: '' })
-    await save('บทความ', 'legacy_group', 'title', { valueText: LONG })
+    await save('บทความ', 'legacy_group', 'title', { valueText: long(name) })
     await save('บทความ', 'legacy_group', 'count', { valueNum: '0.30000000000000004' })
   })
   afterAll(() => teardown())
@@ -143,7 +145,7 @@ describe.each(await bothDatabases())('moving older fields on %s', (name, { db, t
     expect(await moveOldFields(db, options)).toEqual({ done: true, moved: 13, skipped: ['gone_group.title'] })
     expect((await getValues(db, { type: 'content', id: 'deleted since' })).values).toEqual({})
     expect((await getValues(db, { type: 'content', id: 'entry 4' })).values).toEqual({ legacy_group: { title: '' } })
-    expect((await getValues(db, { type: 'content', id: 'บทความ' })).values).toEqual({ legacy_group: { title: LONG, count: 0.1 + 0.2 } })
+    expect((await getValues(db, { type: 'content', id: 'บทความ' })).values).toEqual({ legacy_group: { title: long(name), count: 0.1 + 0.2 } })
     expect((await getValues(db, { type: 'content', id: 'entry-1' })).values).toEqual({
       legacy_group: { title: 'Preserved', count: 42.5, related: [{ entityType: 'content', id: 'entry-2' }], sizes: ['40', '41'] },
       files: {

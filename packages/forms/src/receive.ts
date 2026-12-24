@@ -2,7 +2,7 @@ import { hmacSign, hmacVerify } from '@openprim/util/crypto'
 import { issueRenderToken } from './antispam.js'
 import { recordSubmission, type SubmissionStore } from './store.js'
 import { isFieldError, type FieldError, type FormDef, type StoredSubmission } from './types.js'
-import { toRecord } from './validate.js'
+import { toRecord, typedValues } from './validate.js'
 
 const TOKEN_FIELD = '_renderToken'
 const KEY_FIELD = '_key'
@@ -26,8 +26,6 @@ export interface ReceiveFormOptions {
   secret: string
   /** The visitor's address. Only you know which header of your host can be trusted. */
   ip?: string
-  /** The answer of the captcha, when the form has a `challenge`. */
-  challengeToken?: string
   now?: number
 }
 
@@ -40,7 +38,7 @@ export type ReceivedForm =
 
 /** Reads a form from a request, checks it and saves it. Limit the size of the request body in your server. */
 export async function receiveForm(request: Request, options: ReceiveFormOptions): Promise<ReceivedForm> {
-  const { form, store, secret, ip, challengeToken, now = Date.now() } = options
+  const { form, store, secret, ip, now = Date.now() } = options, { challengeField } = form.antispam ?? {}
   const raw = await readBody(request)
   if (!raw) return { ok: false, errors: [{ field: '', code: 'type', message: 'the request does not hold a form' }], values: {} }
 
@@ -50,7 +48,7 @@ export async function receiveForm(request: Request, options: ReceiveFormOptions)
     form, raw, store,
     id: await submissionId(form, secret, text(KEY_FIELD)),
     antispam: {
-      secret, now, ip, challengeToken, renderToken: text(TOKEN_FIELD),
+      secret, now, ip, renderToken: text(TOKEN_FIELD), challengeToken: challengeField === undefined ? undefined : text(challengeField),
       userAgent: request.headers.get('user-agent') ?? undefined,
       ref: request.headers.get('referer') ?? undefined,
     },
@@ -74,16 +72,6 @@ async function readBody(request: Request): Promise<Record<string, unknown> | For
 async function submissionId(form: FormDef, secret: string, key: string | undefined): Promise<string | undefined> {
   const [id, signature] = key?.split('.') ?? []
   return id && signature && await hmacVerify(`${form.id}:${id}`, secret, signature) ? id : undefined
-}
-
-function typedValues(form: FormDef, record: Record<string, unknown>): FormValues {
-  const values: FormValues = {}
-  for (const { name } of form.fields) {
-    const value = Object.hasOwn(record, name) ? record[name] : undefined
-    if (typeof value === 'string') values[name] = value
-    else if (Array.isArray(value)) values[name] = value.filter((each) => typeof each === 'string')
-  }
-  return values
 }
 
 /**

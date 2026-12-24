@@ -394,9 +394,12 @@ function postgresForwardSql(): readonly string[] {
       ON field_value_nodes (entity_type, entity_id, group_key, COALESCE(parent_node_id, '00000000-0000-0000-0000-000000000000'::uuid), ordinal)`,
     `CREATE INDEX IF NOT EXISTS field_value_nodes_entity_idx ON field_value_nodes (entity_type, entity_id, group_key)`,
     `CREATE INDEX IF NOT EXISTS field_value_nodes_definition_idx ON field_value_nodes (group_key, definition_revision)`,
-    `CREATE INDEX IF NOT EXISTS field_value_nodes_text_idx ON field_value_nodes (entity_type, field_key, value_text)`,
+    // PostgreSQL refuses a value of more than about 2,700 bytes in an index, so these two only take the start of it.
+    `DROP INDEX IF EXISTS field_value_nodes_text_idx`,
+    `CREATE INDEX IF NOT EXISTS field_value_nodes_text_start_idx ON field_value_nodes (entity_type, field_key, left(value_text, 200))`,
     `CREATE INDEX IF NOT EXISTS field_value_nodes_number_idx ON field_value_nodes (entity_type, field_key, value_number)`,
-    `CREATE INDEX IF NOT EXISTS field_value_nodes_ref_idx ON field_value_nodes (entity_type, field_key, value_ref)`,
+    `DROP INDEX IF EXISTS field_value_nodes_ref_idx`,
+    `CREATE INDEX IF NOT EXISTS field_value_nodes_ref_start_idx ON field_value_nodes (entity_type, field_key, left(value_ref, 200))`,
     `CREATE TABLE IF NOT EXISTS fields_import_staging (
       host_session_id text NOT NULL, section text NOT NULL, ordinal integer NOT NULL CHECK (ordinal >= 0),
       canonical_hash text NOT NULL, payload jsonb NOT NULL, created_at timestamptz(3) NOT NULL DEFAULT NOW(),

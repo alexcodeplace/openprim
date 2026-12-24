@@ -1,6 +1,5 @@
 ---
 "@openprim/ui-primitives": minor
-"@openprim/forms-react": minor
 ---
 
 `Select`, `RadioGroup`, `CheckboxGroup`, `Checkbox` and `Switch` take their label, their choices, a hint and an error, so a field is one line:
@@ -25,4 +24,3 @@ A value can be an empty text or a number, and you get back the type of your opti
 
 - `Field` takes a `name` and gives it to its control.
 - The box of a `Checkbox` is smaller, and the area to click is as large as before.
-- The forms of `@openprim/forms-react` use these controls. A choice from a list is no longer a `<select>` of the browser: a test finds it with `getByRole('combobox')`, opens it with a click, and picks `getByRole('option')`.
