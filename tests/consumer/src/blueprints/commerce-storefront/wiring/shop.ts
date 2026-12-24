@@ -73,7 +73,7 @@ export async function createShop(provider: PaymentProvider) {
   /** Before the buyer pays. It throws `OversoldError` when something isn't there any more, and holds nothing then. */
   const hold = (cart: Cart, idempotencyKey: string) => db.transaction(async (tx) => {
     // Everybody in the same order, so that two buyers never wait for each other.
-    for (const { variantId, qty } of cart.lines.toSorted((a, b) => (a.variantId < b.variantId ? -1 : 1))) {
+    for (const { variantId, qty } of [...cart.lines].sort((a, b) => (a.variantId < b.variantId ? -1 : 1))) {
       await reserve(tx, { variantId, qty, holderRef: idempotencyKey, now: new Date() })
     }
   })

@@ -36,7 +36,7 @@ await carts.merge(cookie, user.userId)
 
 ## Before you update a shop
 
-For a shop that ran on 0.3 or earlier. Its carts, orders and codes stay. Do this in the given order:
+For a shop that ran with version 0.2 or earlier of this package. Its carts, orders and codes stay. Do this in the given order:
 
 1. **Stop every server of the earlier version.** The two versions lock by different names, so they don't wait for each other.
 2. **Did you use `@openprim/commerce-cart/ownership`?** Do this before the tables change, because Drizzle Kit drops tables that it doesn't know:
