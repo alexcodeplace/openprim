@@ -1,11 +1,13 @@
 /** @openprim/tenancy core — contract seam over injected RBAC + isolation adapters. */
 
 import type {
+  PostgresTransaction,
   Querier,
   Transaction,
   TransactionalDatabase,
 } from '@openprim/db'
-import type { InferInsertModel, SQL, Table } from 'drizzle-orm'
+import type { PortableQuerier } from '@openprim/db/d1'
+import type { InferInsertModel, SQL, SQLWrapper, Table } from 'drizzle-orm'
 import { rolesOf } from './roles.js'
 
 export type TenantStatus = 'active' | 'suspended' | 'pending'
@@ -29,6 +31,29 @@ export type Membership = {
 
 /** What a member was when somebody looked whether they may be changed. */
 export type MemberState = Pick<Membership, 'roleKey' | 'status'>
+
+/** Somebody who is about to become an active member. */
+export type Joining = {
+  tenantId: string
+  userId: string
+  roleKey: string
+  /** How many active members the team has without them. Nobody else gets in until they are saved, so two can't take the last seat. */
+  members: number
+}
+
+/**
+ * Refuses by throwing, and your visitor gets your error: `(tx, { tenantId, members }) => plans.assertRoom(tx, tenantId, 'seats', async () => members)`.
+ * It runs in the transaction that saves the member, so ask the database with `tx` and with nothing else. It can run more than once. On D1, which has no
+ * transactions, `tx` is your client.
+ */
+export type BeforeJoin<S extends Record<string, unknown>> = (tx: PostgresTransaction<S>, joining: Joining) => unknown
+
+/** What belongs to the change of a member, and is saved together with it or not at all. */
+export interface MemberStep<S extends Record<string, unknown>> {
+  beforeJoin?: BeforeJoin<S> | undefined
+  /** Gives queries that have not run yet. `member` is as they are after the change, or as they were when they are removed. */
+  alsoSave?: ((db: PortableQuerier<S>, member: Membership) => readonly SQLWrapper[] | Promise<readonly SQLWrapper[]>) | undefined
+}
 
 /** A team that somebody is in. */
 export type TeamOfUser = Pick<Tenant, 'id' | 'slug' | 'name' | 'ownerId'> & {

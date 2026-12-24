@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startNativeProofDatabase } from '../../../../tools/native-financial-proof-db.mjs'
 import type { TenancyStore } from '../index.js'
+import { createMembers } from '../members.js'
 import { dbTenants, tenantSchema } from '../store-db/index.js'
 import { createInvitations, invitationsSchema, pushSchema, type InvitationEmail } from './index.js'
 
@@ -36,6 +37,28 @@ describe('at the same moment', () => {
     const all = await Promise.all(FIVE.map(() => make().invite(ann(), { email: 'new@example.com', roleKey: 'viewer' })))
     expect(new Set(all.map((each) => each.id)).size).toBe(1)
     expect(sent).toHaveLength(1)
+  })
+
+  it('five people who accept, are added or are let in again take only the two seats that are left', async () => {
+    class FullError extends Error { override readonly name = 'FullError' }
+    const beforeJoin = async (_tx: unknown, { members }: { members: number }) => {
+      // Long enough for the others to arrive.
+      await new Promise((resolve) => { setTimeout(resolve, 50) })
+      if (members >= 3) throw new FullError()
+    }
+    await store.addMember({ tenantId: id, userId: 'cold', roleKey: 'viewer', status: 'active' })
+    await store.freezeMember(id, 'cold')
+    const invitations = createInvitations({
+      db: pg.db, roles, manage: 'members:manage', rateLimit: { limit: async () => ({ success: true }) }, send: async (email) => { sent.push(email) }, beforeJoin,
+    })
+    const members = createMembers({ store: dbTenants(pg.db), roles, manage: 'members:manage', beforeJoin })
+    for (const name of ['a', 'b', 'c']) await invitations.invite(ann(), { email: `${name}@example.com`, roleKey: 'viewer' })
+    expect(await outcomes([
+      ...sent.map(({ secret, invitation: { email } }) => invitations.accept(secret, { userId: email, email })),
+      members.add(ann(), { userId: 'dan', roleKey: 'viewer' }),
+      members.unfreeze(ann(), 'cold'),
+    ])).toEqual(['FullError', 'FullError', 'FullError', 'done', 'done'])
+    expect((await store.listMembers(id)).filter(({ status }) => status === 'active')).toHaveLength(3)
   })
 
   it('several timers send a waiting email once', async () => {

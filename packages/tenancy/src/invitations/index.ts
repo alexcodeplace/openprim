@@ -2,7 +2,7 @@
  * Invitations to a team by email. The link works once, for the account that has this address, and it signs nobody in. The email is yours: the
  * package calls `send` once for each invitation, and again when that failed.
  */
-import type { Querier } from '@openprim/db'
+import type { PostgresTransaction, Querier } from '@openprim/db'
 import type { PortableQuerier } from '@openprim/db/d1'
 import { createInTurn, isD1Client } from '@openprim/db/locking'
 import { writeOnce, type PlannedWrite } from '@openprim/db/one-write'
@@ -11,16 +11,17 @@ import { sha256 } from '@openprim/util/crypto'
 import { RateLimitedError, type RateLimit } from '@openprim/util/rate-limit'
 import { generateOpaqueToken } from '@openprim/util/tokens'
 import { and, asc, eq, gt, isNull, lte, notExists, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm'
-import { AlreadyMemberError, MembershipFrozenError, type Membership } from '../index.js'
+import { AlreadyMemberError, MembershipFrozenError, type BeforeJoin, type Membership } from '../index.js'
 import { mayExist } from '../roles.js'
 import { createRoleRules, teamOf, type People, type RoleRuleOptions } from '../role-rules.js'
-import { holdTeam } from '../store-db/hold.js'
+import { activeIs, countActive, holdTeam } from '../store-db/hold.js'
 import { pushSchema as pushTeams } from '../store-db/migrate.js'
 import { members, tenants, type TenantSchema } from '../store-db/schema.js'
 import { InvitationAddressError, InvitationEmailError, InvitationNotFoundError, InvitationOverError } from './errors.js'
 import { invitations, invitationsCreationSql, invitationsD1Sql, type InvitationsSchema } from './schema.js'
 
 export type { Actor } from '@openprim/util/actor'
+export type { BeforeJoin, Joining } from '../index.js'
 export type { People, RoleRuleOptions } from '../role-rules.js'
 export {
   InvitationAddressError, InvitationEmailError, InvitationNotFoundError, InvitationOverError,
@@ -88,6 +89,11 @@ export type InvitationsOptions<S extends Record<string, unknown> = InvitationsSc
    * nothing else: `(change, db) => [auditStatement(db, …)]`.
    */
   alsoSave?: (change: InvitationChange, db: PortableQuerier<S>) => readonly SQLWrapper[] | Promise<readonly SQLWrapper[]>
+  /**
+   * Whether there is room for one more, asked when somebody accepts. When it throws, they are not in the team, `accept` throws your error, and the
+   * link still works. It isn't asked for somebody who is an active member already. Give the same one to `createMembers`.
+   */
+  beforeJoin?: BeforeJoin<S>
   /** How long a link works. 7 unless you say otherwise. */
   days?: number
   /** Gets why an email did not go out. `console.error` unless you say otherwise. */
@@ -170,7 +176,7 @@ const toInvitation = ({ id, tenantId, email, roleKey, invitedBy, createdAt, expi
   ({ id, tenantId, email, roleKey, invitedBy, createdAt, expiresAt, sentAt })
 
 export function createInvitations<S extends Record<string, unknown> = InvitationsSchema>(options: InvitationsOptions<S>): Invitations {
-  const { db: client, send, rateLimit, people, alsoSave, days = 7, now = () => new Date(), onError = (error) => { console.error('an invitation was not sent', error) } } = options
+  const { db: client, send, rateLimit, people, alsoSave, beforeJoin, days = 7, now = () => new Date(), onError = (error) => { console.error('an invitation was not sent', error) } } = options
   if (!(days > 0)) throw new TypeError('days has to be more than 0')
   const { assertHolds, assertMayGive, mayGive } = createRoleRules(options)
   const isD1 = isD1Client(client)
@@ -399,6 +405,8 @@ export function createInvitations<S extends Record<string, unknown> = Invitation
           const [known] = await from.select().from(members).where(isMember)
           if (known?.status === 'frozen') throw new MembershipFrozenError('this member is frozen', tenantId, userId)
           const joined: Membership = { tenantId, userId, roleKey, status: 'active' }
+          const active = beforeJoin && known?.status !== 'active' ? await countActive(from, tenantId) : undefined
+          if (active !== undefined) await beforeJoin!(from as unknown as PostgresTransaction<S>, { tenantId, userId, roleKey, members: active })
           const member = sql`SELECT 1 FROM tenancy_members WHERE tenant_id = ${tenantId} AND user_id = ${userId}`
           return {
             checks: [
@@ -406,6 +414,7 @@ export function createInvitations<S extends Record<string, unknown> = Invitation
               sql`EXISTS (SELECT 1 FROM tenancy_tenants WHERE id = ${tenantId} AND status = 'active')`,
               known ? sql`EXISTS (${member} AND status = ${known.status})` : sql`NOT EXISTS (${member})`,
               ...(voucher ? [sql`EXISTS (SELECT 1 FROM tenancy_members WHERE tenant_id = ${tenantId} AND user_id = ${voucher.userId} AND role_key = ${voucher.roleKey} AND status = 'active')`] : []),
+              ...(active === undefined ? [] : [activeIs(tenantId, active)]),
             ],
             writes: [
               from.delete(invitations).where(eq(invitations.id, row.id)),

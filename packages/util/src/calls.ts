@@ -16,7 +16,7 @@ export interface CallOptions {
    *
    * A request with `Authorization: Bearer <key>` then belongs to the key alone. `actor` is not asked, so its cookies count for nothing, and it may
    * come from anywhere: take who it is from the actor that your call gets, and never from the cookies. Without `key`, and for every request
-   * without that header, a change has to come from your own website.
+   * without that header, a change has to come from your own website. A program that forgot its key gets `KEY_MISSING`.
    */
   key?(key: string): Actor | null | Promise<Actor | null>
   /** What people read, by the code of the error. English unless you say otherwise. */
@@ -37,6 +37,7 @@ const TEXTS = {
   INTERNAL: 'Something went wrong. Please try again.',
   INVALID_SESSION: 'Please sign in.',
   INVALID_KEY: 'This API key does not work.',
+  KEY_MISSING: 'The API key is missing. Send it in the header Authorization: Bearer <key>.',
   PERMISSION_DENIED: 'You may not do this.',
   WRONG_ORIGIN: 'This has to be done on our own website.',
   METHOD_NOT_ALLOWED: 'This address does not do that.',
@@ -46,6 +47,9 @@ const TEXTS = {
   TOO_BIG: 'This is too much at once.',
   RATE_LIMITED: 'That was too often. Please wait a few minutes.',
 }
+
+/** A browser sends at least one of them with nearly every request, and a program none. They only decide which refusal somebody reads. */
+const FROM_A_BROWSER = ['cookie', 'origin', 'sec-fetch-site', 'referer']
 
 /** An error that says itself what the visitor gets. */
 export function refusal(code: string, status: number, field?: string): Error {
@@ -151,13 +155,14 @@ export async function handleCalls(
     }
     // A browser never adds a key by itself, as it does with cookies. Only this scheme: it does add `Basic`.
     const key = options.key && /^Bearer +(\S+)$/i.exec(request.headers.get('authorization')?.trim() ?? '')?.[1]
-    if (method === 'POST' && !key && !isSameOrigin(request.headers, origins)) throw refusal('WRONG_ORIGIN', 403)
+    const keyMissing = options.key && !key && FROM_A_BROWSER.every((header) => !request.headers.has(header))
+    if (method === 'POST' && !key && !isSameOrigin(request.headers, origins)) throw keyMissing ? refusal('KEY_MISSING', 401) : refusal('WRONG_ORIGIN', 403)
     const call = Object.hasOwn(calls, name) ? calls[name] : undefined
     // A change never runs by GET, because another website can send one.
     if (call?.method !== method) throw refusal('NOT_OFFERED', 404)
     const actor = key ? await options.key!(key) : await options.actor(answer)
     if (key && !actor?.userId) throw refusal('INVALID_KEY', 401)
-    if (!actor?.userId && !call.open) throw refusal('INVALID_SESSION', 401)
+    if (!actor?.userId && !call.open) throw refusal(keyMissing ? 'KEY_MISSING' : 'INVALID_SESSION', 401)
     const input = method === 'GET' ? parse(query.get('input') ?? '{}') : await readBody(request, maxBytes)
     return Response.json({ [name]: await call.run(input, actor?.userId ? actor : null) ?? null }, { headers: answer })
   } catch (error) {

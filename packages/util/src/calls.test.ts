@@ -108,6 +108,25 @@ describe('handleCalls', () => {
       expect(run).not.toHaveBeenCalled()
     })
 
+    it('says that the key is missing to a program that forgot it, and to nobody with a cookie or a website', async () => {
+      actor = () => null
+      for (const authorization of [undefined, 'good.key', 'Basic YW5uOnB3', 'Bearer ']) {
+        const headers: Record<string, string> = authorization === undefined ? {} : { authorization }
+        expect(await errorOf(await send(headers)), authorization).toEqual([401, 'KEY_MISSING'])
+        expect(await errorOf(await send(headers, { key }, 'note', 'GET')), authorization).toEqual([401, 'KEY_MISSING'])
+      }
+      // What is open to everybody stays open.
+      expect((await send({}, { key }, 'list', 'GET')).status).toBe(200)
+      for (const header of ['cookie', 'origin', 'sec-fetch-site', 'referer']) {
+        expect(await errorOf(await send({ [header]: 'https://evil.example' })), header).toEqual([403, 'WRONG_ORIGIN'])
+        expect(await errorOf(await send({ [header]: 'https://evil.example' }, { key }, 'note', 'GET')), header).toEqual([401, 'INVALID_SESSION'])
+      }
+      // An app that takes no keys.
+      expect(await errorOf(await send({}, {}))).toEqual([403, 'WRONG_ORIGIN'])
+      expect(await errorOf(await send({}, {}, 'note', 'GET'))).toEqual([401, 'INVALID_SESSION'])
+      expect(run).not.toHaveBeenCalled()
+    })
+
     it('refuses a change from another website as before when there is no such key in the request', async () => {
       const foreign = { origin: 'https://evil.example', cookie: 'session=ann' }
       for (const authorization of ['Basic YW5uOnB3', 'Bearer', 'Bearer ', 'Bearer a b', 'good.key', '']) {

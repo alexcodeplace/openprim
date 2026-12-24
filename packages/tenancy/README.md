@@ -59,6 +59,7 @@ const members = createMembers({
 
 const actor = await teams.actor(teamId, signedInUserId)
 await members.list(actor) // [{ userId, roleKey, status, person }]
+await members.add(actor, { userId: 'eva', roleKey: 'viewer' }) // for a user ID that you know. Others get an invitation
 await members.setRole(actor, 'bob', 'viewer')
 await members.remove(actor, 'bob')
 await members.handOver(actor, 'cat', { leave: true }) // cat is the owner now, and the one before is gone
@@ -74,6 +75,29 @@ await members.teamsOf(signedInUserId) // [{ id, slug, name, ownerId, roleKey }],
   has to be an active member.
 - `assertMayGive(actor, roleKey)` and `assertMayChange(actor, userId, roleKey)` are the rules alone, for calls of your own.
 - Give `suspendTenant` a permission of its own.
+- `alsoSave: (change, db) => [auditStatement(db, …)]` saves an entry in your log together with every change, or neither. `change` is `{ kind, member, userId }`, and
+  `auditStatement` is from `@openprim/audit`. A call that changes nothing saves no entry.
+
+### Only as many members as the plan allows
+
+`beforeJoin` is asked before somebody becomes an active member, in the transaction that saves them. When it throws, they are not in, and your visitor gets your
+error. Give the same function to `createMembers` and `createInvitations`:
+
+```ts
+import type { BeforeJoin } from '@openprim/tenancy/members'
+
+// `schema` is the one of your database, and `plans` is from definePlans of @openprim/entitlements/plans
+const beforeJoin: BeforeJoin<typeof schema> = (tx, { tenantId, members }) => plans.assertRoom(tx, tenantId, 'seats', async () => members)
+
+const members = createMembers({ store, roles, manage: 'members:manage', beforeJoin })
+const invitations = createInvitations({ db, roles, manage: 'members:manage', rateLimit, send, beforeJoin })
+```
+
+- `members` is how many active members there are now. Nobody else gets in until this one is saved, so two people can't take the last seat.
+- It is asked by `accept`, `add`, `approve` and `unfreeze`, and not for somebody who is active already. After a refused `accept`, the link still works.
+- Ask the database with `tx`, and with nothing else: another client can wait for ever there. D1 has no transactions, so `tx` is your client, and the function runs again when
+  somebody else was faster. `@openprim/entitlements` needs Postgres.
+- `teams.addMember`, `approveMember` and `unfreezeMember` don't ask it, as they ask nobody else.
 
 ## Invitations
 
@@ -148,6 +172,7 @@ If you have team tables already, implement `TenancyStore` over them:
   `ownerId` in one transaction, and look there whether the one who hands over is still an owner.
 - `removeMember`, `setMemberRole`, `freezeMember` and `activateMember` get what the member was as `was`. For `activateMember`, only its role counts. Make it a part of the statement, and throw `MemberChangedError` when
   it does not fit any more, so that nobody changes a member who got a higher role a moment ago.
+- `beforeJoin` and `alsoSave` of `createMembers` need `withStep`, which `dbTenants` has.
 - Put a unique index on the slug. Without one, a second team with the same slug can be the answer of `getTenantBySlug`.
 
 For tests, `createMemoryTenancyStore` keeps everything in memory. It takes `ownerRole` and keeps the last owner, too, but doesn't
