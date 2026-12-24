@@ -23,4 +23,4 @@ One set of calls for PayPal subscriptions, with short names. `createSubscription
 
 Payments that earlier versions booked are found as before, and none is booked twice.
 
-Prices in JPY, HUF and TWD work in all of these calls. PayPal takes them without decimals, so `120000n` is 1200 HUF.
+`createSubscription`, `reviseSubscription`, `getSubscription` and `listSubscriptionTransactions` know JPY, HUF and TWD, too. PayPal takes them without decimals, so `120000n` is 1200 HUF. `refundSale` takes USD, EUR, GBP, ILS, AUD and CAD, as before. Refund a payment in another currency at PayPal, and the webhook reports it.
