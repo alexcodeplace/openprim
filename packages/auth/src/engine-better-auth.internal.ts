@@ -177,13 +177,10 @@ export function createBetterAuthWith<const R extends Roles, S extends typeof bet
   const github = config.github
   const { assertOrigin, assertSafe, principalOf, requireRole } = createGuard([new URL(config.baseURL).origin], config.roles, config.getRoles)
 
-  /** Whether this visitor may try this address now. Better Auth's own limiter counts only by visitor, and only requests to `handler`. */
-  async function mayTry(email: string, request: AuthRequest | undefined): Promise<boolean> {
-    const ip = request && config.getIp?.(request)
-    for (const key of [...(ip ? [`ip:${ip}`] : []), `email:${email.toLowerCase()}`]) {
-      if (config.rateLimit && !(await config.rateLimit.limit({ key: `auth:login:${key}` })).success) return false
-    }
-    return true
+  /** Better Auth's own limiter counts only by visitor, and only requests to `handler`. */
+  async function assertLimits(email: string, request: AuthRequest): Promise<void> {
+    await config.visitorLimit?.check(request, 'auth:login')
+    if (config.rateLimit && !(await config.rateLimit.limit({ key: `auth:login:email:${email.toLowerCase()}` })).success) throw new RateLimitedError()
   }
 
   /** Ends what outlives the sessions of a user. */
@@ -262,9 +259,13 @@ export function createBetterAuthWith<const R extends Roles, S extends typeof bet
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
         // Better Auth runs this before it looks at the password. `signIn` has asked already, and comes without a request.
-        const email: unknown = ctx.path === '/sign-in/email' && ctx.request ? ctx.body?.email : undefined
-        if (typeof email === 'string' && !(await mayTry(email, ctx.request))) {
-          throw new APIError('TOO_MANY_REQUESTS', { message: 'Too many requests. Please try again later.' })
+        const email: unknown = ctx.path === '/sign-in/email' ? ctx.body?.email : undefined
+        if (typeof email === 'string' && ctx.request) {
+          await assertLimits(email, ctx.request).catch((error: unknown) => {
+            // By its name, because `limitVisitors` can come from another copy of the package.
+            if (error instanceof Error && error.name === 'RateLimitedError') throw new APIError('TOO_MANY_REQUESTS', { message: 'Too many requests. Please try again later.' })
+            throw error
+          })
         }
         // Whoever changes a password expects everybody else to be signed out. Better Auth leaves that to the client.
         if (ctx.path === '/change-password') return { context: { body: { ...ctx.body, revokeOtherSessions: true } } }
@@ -325,7 +326,7 @@ export function createBetterAuthWith<const R extends Roles, S extends typeof bet
 
     async signIn(request, { email, password }, answer) {
       assertOrigin(request)
-      if (!(await mayTry(email, request))) throw new RateLimitedError()
+      await assertLimits(email, request)
       const { headers } = await auth.api.signInEmail({ body: { email, password }, returnHeaders: true }).catch((error: unknown) => {
         if (isAPIError(error) && NOT_SIGNED_IN.has(error.body?.code)) throw new InvalidSessionError('invalid credentials', 'bad_credentials')
         throw error

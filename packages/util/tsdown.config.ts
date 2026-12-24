@@ -33,6 +33,7 @@ export default defineConfig({
       'src/outbound-fetch.ts',
       'src/visible-poll.ts',
       'src/budget.ts',
+      'src/rate-limit.ts',
       'src/errors.ts',
     ],
   }),

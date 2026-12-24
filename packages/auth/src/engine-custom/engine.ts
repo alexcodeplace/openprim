@@ -317,8 +317,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
 
     async signIn(credentials, request) {
       // By address first, so that one visitor who tries many accounts does not use up the attempts of their owners.
-      const ip = request && config.getIp?.(request)
-      if (ip) await assertLimit('login', 'ip', ip)
+      if (request) await config.visitorLimit?.check(request, 'auth:login')
       await assertLimit('login', 'email', credentials.email.toLowerCase())
 
       // The first attempt initializes the port sentinel before checking whether the account exists.

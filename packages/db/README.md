@@ -117,9 +117,11 @@ import { dbRateLimit, pushSchema } from '@openprim/db/rate-limit'
 await pushSchema(db) // creates the table, once
 const limit = dbRateLimit(db, { name: 'contact', limit: 5, seconds: 60 })
 
-const { success } = await limit.limit({ key: visitorAddress })
+const { success } = await limit.limit({ key: user.userId })
 if (!success) return new Response('Please wait a moment.', { status: 429 })
 ```
+
+To count visitors who are not signed in, give it to `limitVisitors` of `@openprim/util/rate-limit`, because one visitor can have many addresses.
 
 It has the shape of Cloudflare's rate limiter, so both fit wherever one of our packages asks for a `rateLimit`. This one counts in your
 Postgres or D1, together for all servers, for as long as you say. The time starts with the first attempt, and attempts that are refused do not

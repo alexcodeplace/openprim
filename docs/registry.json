@@ -1865,6 +1865,9 @@
           "name": "preload/document"
         },
         {
+          "name": "rate-limit"
+        },
+        {
           "name": "relative-url"
         },
         {

@@ -61,6 +61,24 @@ await publish(db, system, id)     // your own webhook or timer: it may do everyt
 
 `system` is recognised by a mark that no text can hold. So an actor that you build from JSON is never the system, whatever it says.
 
+## How often one visitor may do something
+
+```ts
+import { limitVisitors } from '@openprim/util/rate-limit'
+
+// Cloudflare's rate limiter as it is, or dbRateLimit(db, { name: 'visitors', limit: 100, seconds: 600 }) from @openprim/db/rate-limit
+const visitorLimit = limitVisitors(env.VISITOR_LIMITER, (request) => request.headers.get('cf-connecting-ip'))
+
+await visitorLimit.check(request, 'contact') // throws RateLimitedError, a 429 in errorResponse
+```
+
+Our packages take it as `visitorLimit` wherever anybody can ask for something: `createCustomAuth`, `createBetterAuth`, `handleAuth` and `uploads.receive`.
+
+- **An IPv6 visitor is counted by the network,** the first 64 bits. One home or server has all addresses in it, and could take a new one for every request.
+- **Take the address from a header that your host sets,** and not from one that anybody can send, such as `x-forwarded-for` without a proxy of yours in front.
+- **Requests without an address that can be read count together,** as one visitor. So a wrong header refuses too many, and does not switch the limit off.
+- **Give it a higher number than a limit for one email or account.** A whole office can share one address, and an email belongs to one person.
+
 ## A health page
 
 ```ts

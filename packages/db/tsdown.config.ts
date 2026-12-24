@@ -21,6 +21,7 @@ export default defineConfig(
       '@openprim/util',
       '@openprim/util/crypto',
       '@openprim/util/health',
+      '@openprim/util/rate-limit',
       'drizzle-orm',
       'drizzle-orm/pg-core',
       'drizzle-orm/neon-http',

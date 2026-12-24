@@ -1,4 +1,5 @@
 import { createPgliteClient } from '@openprim/db/pglite'
+import { limitVisitors } from '@openprim/util/rate-limit'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCustomAuth, customAuthSchema, pushSchema } from './engine-custom/index.js'
 import { handleAuth, type HandleAuthOptions } from './http.js'
@@ -35,7 +36,8 @@ async function setup(more: Partial<HandleAuthOptions> = {}) {
       return userId !== null
     },
     background: (work: Promise<void>) => { working.push(work) },
-    rateLimit: { limit: vi.fn(async () => ({ success: true })) },
+    rateLimit: { limit: async () => ({ success: true }) },
+    visitorLimit: limitVisitors({ limit: async () => ({ success: true }) }, () => '192.0.2.1'),
     ...more,
   } as HandleAuthOptions
   await auth.createUser({ email: 'ann@example.com', password: 'right password' })
@@ -142,10 +144,10 @@ describe('handleAuth', () => {
   it('asks the limit before anything else, for the visitor and for the address', async () => {
     const limit = vi.fn(async ({ key }: { key: string }) => ({ success: !key.endsWith('ann@example.com') }))
     const signUp = vi.fn()
-    const limited = await setup({ signUp, rateLimit: { limit }, getIp: () => '192.0.2.7' } as Partial<HandleAuthOptions>)
+    const limited = await setup({ signUp, rateLimit: { limit }, visitorLimit: limitVisitors({ limit }, () => '2001:db8:1:2::7') } as Partial<HandleAuthOptions>)
     const response = await limited.ask('POST', { action: 'sign-up', email: ' ANN@example.com' })
     expect([response.status, await response.json()]).toMatchObject([429, { error: { code: 'RATE_LIMITED' } }])
-    expect(limit.mock.calls.map(([{ key }]) => key)).toEqual(['auth:email:ip:192.0.2.7', 'auth:email:ann@example.com'])
+    expect(limit.mock.calls.map(([{ key }]) => key)).toEqual(['auth:email:visitor:2001:db8:1:2::/64', 'auth:email:ann@example.com'])
     expect(signUp).not.toHaveBeenCalled()
     await limited.db.$client.close()
   })
@@ -178,7 +180,7 @@ describe('handleAuth', () => {
   it('refuses settings that would lose an email or let anybody send many', async () => {
     const { auth } = app
     const signUp = async () => undefined
-    await expect(handleAuth(new Request(url), { auth, origin, signUp } as never)).rejects.toThrow('need background and rateLimit')
+    await expect(handleAuth(new Request(url), { auth, origin, signUp } as never)).rejects.toThrow('need background, rateLimit and visitorLimit')
     await expect(handleAuth(new Request(url), { auth, origin: 'app.example.com' })).rejects.toThrow('origin has to be')
   })
 

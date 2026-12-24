@@ -64,7 +64,7 @@ something. Browsers do it by themselves. Scripts with a key don't need it.
 | `engine.listUsers({ limit, offset })` with `{ users, total }` | `auth.listUsers({ limit, cursor, total: true })` with `{ items, nextCursor, total }` |
 | A user is `{ id, …, createdAt: string }` | `{ userId, …, createdAt: Date }` |
 | `rateLimit: async (scope, key) => ({ allowed })` | `rateLimit: { limit: async ({ key }) => ({ success }) }`, for example a rate limiter of Cloudflare as it is |
-| `rateLimit` also asked for `auth.refresh` | only before a password is looked at. With `getIp`, it counts by visitor, too |
+| `rateLimit` also asked for `auth.refresh` | only before a password is looked at, for one email. `visitorLimit` counts by visitor |
 | `pepper: { currentVersion: 'v1', secrets: { v1: secret } }` | goes on, and `pepper: secret` means the same |
 | `issueServiceToken(db, tables, { userId, label, ttlMs })` with `{ id, token }` | `auth.keys.issue({ userId, label, expiresAt })` with `{ id, key }` |
 | `resolveServiceToken(db, tables, token)` | `auth.require` takes `Authorization: Bearer …`, or `auth.keys.verify(key)` |
@@ -91,7 +91,7 @@ something. Browsers do it by themselves. Scripts with a key don't need it.
 | `runtime.engine.createUser`, `runtime.engine.endSessions`, `runtime.handler`, `runtime.management` | the same on `auth` |
 | A wrong password throws an error of Better Auth | `InvalidSessionError`, a 401 with the code `INVALID_CREDENTIALS` |
 | An address that is taken throws an error of Better Auth | `EmailTakenError` |
-| `rateLimit: async (scope, email) => ({ allowed })` | `rateLimit: { limit: async ({ key }) => ({ success }) }` and `getIp` |
+| `rateLimit: async (scope, email) => ({ allowed })` | `rateLimit: { limit: async ({ key }) => ({ success }) }`, and `visitorLimit` to count by visitor |
 | `engine.setPassword`, `engine.verifyPassword`, which only threw | removed |
 | `BetterAuthEngineConfig`, `BetterAuthRuntime`, `BetterAuthOidcRuntime` | `BetterAuthConfig`, `BetterAuth`, `BetterAuthOidc` |
 
