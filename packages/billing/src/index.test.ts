@@ -410,7 +410,6 @@ describe('reconcileCharge (M4 active-sweep recovery — never re-charges)', () =
       intentStore,
       resolveChargeOutcome,
       ledger,
-      db,
     })
 
     expect(action).toBe('settled')
@@ -424,7 +423,6 @@ describe('reconcileCharge (M4 active-sweep recovery — never re-charges)', () =
   })
 
   it('leaves the intent pending (unresolved) when the resolver cannot confirm a settled charge', async () => {
-    const db = await createTestDb()
     const { ledger, calls } = createTrackingLedger()
     const intentStore = createFakeIntentStore()
     await intentStore.claimIntent('ord-unknown', { amount: 500n, currency: 'ils' })
@@ -434,7 +432,6 @@ describe('reconcileCharge (M4 active-sweep recovery — never re-charges)', () =
       intentStore,
       resolveChargeOutcome: vi.fn(async () => null),
       ledger,
-      db,
     })
 
     expect(action).toBe('unresolved')
@@ -1428,7 +1425,6 @@ describe('ingestWebhook raw-bytes guard', () => {
       dedupStore: dedup,
       dispatch: vi.fn(),
       ledger,
-      db,
     })
 
     expect(res.status).toBe(500)
