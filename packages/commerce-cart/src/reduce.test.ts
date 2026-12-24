@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { CartValidationError, MixedCurrencyError } from './errors.js'
 import { cartReduce, groupByVendor } from './reduce.js'
 import type { Cart, PriceSnapshot } from './types.js'
@@ -57,6 +57,22 @@ describe('cartReduce', () => {
     expect(second.lines[0]?.qty).toBe(3)
     expect(second.lines[0]?.price.amount).toBe(1200n)
     expect(second.subtotal).toBe(3600n)
+  })
+
+  it('addLine gives each line an ID that sorts after the ones before, also when the clock goes back', () => {
+    const clock = vi.spyOn(Date, 'now')
+    try {
+      let cart = emptyCart()
+      for (const [variantId, now] of [['a', 2_000_000], ['b', 2_000_000], ['c', 1_000_000], ['d', 3_000_000]] as const) {
+        clock.mockReturnValue(now)
+        cart = cartReduce(cart, { type: 'addLine', variantId, qty: 1, price: usdPrice(1000n) })
+      }
+      const ids = cart.lines.map(({ lineId }) => lineId)
+      expect([...ids].sort()).toEqual(ids)
+      for (const id of ids) expect(id).toMatch(/^[\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/)
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('addLine subtotal stays exact above 2^53 (bigint money, never float — C1)', () => {

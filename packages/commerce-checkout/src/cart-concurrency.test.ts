@@ -1,15 +1,19 @@
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { applyToCart, type CartAction } from '@openprim/commerce-cart'
-import { cart, dbCart, pushSchema, type CartSchema } from '@openprim/commerce-cart/store-db'
+import { cart, cartLine, dbCart, pushSchema, type CartSchema } from '@openprim/commerce-cart/store-db'
 import type { TransactionalDatabase } from '@openprim/db'
 import { startPg } from './pg-harness.js'
+import { startCheckout } from './start.js'
+import { buildCheckoutDeps, seedDigitalVariant } from './test-fixtures.js'
 
+let shop: Awaited<ReturnType<typeof startPg>>['db']
 let db: TransactionalDatabase<CartSchema>
 let stop: (() => Promise<void>) | undefined
 beforeAll(async () => {
   const pg = await startPg()
   stop = pg.stop
+  shop = pg.db
   db = pg.db as unknown as TransactionalDatabase<CartSchema>
   await pushSchema(db)
 }, 120_000)
@@ -76,5 +80,25 @@ describe('a cart that is changed twice at the same time (real Postgres)', () => 
     await applyToCart(store, { cartId: guest }, add(variants[0]!))
     await Promise.all([store.merge(guest, userId), applyToCart(store, { userId }, add(variants[1]!)), applyToCart(store, { userId }, add(variants[2]!))])
     expect(contents((await store.load({ userId }))?.lines)).toEqual({ [variants[0]!]: 1, [variants[1]!]: 1, [variants[2]!]: 1 })
+  })
+})
+
+describe('a cart that somebody pays for', () => {
+  it('is the same request when it is loaded again, also after its rows were written again', async () => {
+    const store = dbCart(db), userId = crypto.randomUUID(), bought = Array.from({ length: 3 }, () => crypto.randomUUID())
+    for (const variantId of bought) {
+      await seedDigitalVariant(shop, { variantId, amount: 1000n, priceMode: 'inclusive' })
+      await applyToCart(store, { userId }, add(variantId))
+    }
+    const deps = buildCheckoutDeps(shop), idempotencyKey = crypto.randomUUID()
+    const pay = async () => startCheckout(deps, {
+      cart: (await store.load({ userId }))!, buyerRef: { userId }, currency: 'USD', buyerCountry: 'DE', idempotencyKey,
+    })
+    const { orderId } = await pay()
+    for (const variantId of bought) {
+      // Postgres puts a changed row behind the others.
+      await db.update(cartLine).set({ qty: 1 }).where(eq(cartLine.variantId, variantId))
+      expect((await pay()).orderId).toBe(orderId)
+    }
   })
 })

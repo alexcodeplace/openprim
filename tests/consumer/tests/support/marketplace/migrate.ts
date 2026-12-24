@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { TransactionalDatabase } from '@openprim/db'
+import { pushSchema as cart } from '@openprim/commerce-cart/store-db'
 import { pushSchema as catalog } from '@openprim/commerce-catalog'
 import { pushSchema as inventory } from '@openprim/commerce-inventory'
 import { pushSchema as orders } from '@openprim/commerce-orders'
@@ -23,7 +24,7 @@ import type { BlueprintSchema } from './schema.js'
 
 /** Independent fixture DDL only. Every domain migration remains in its public module. */
 export async function prepareDatabase(db: TransactionalDatabase<BlueprintSchema>): Promise<void> {
-  await catalog(db); await inventory(db); await orders(db); await pushAccountsSchema(db); await pushOrderFinanceSchema(db)
+  await catalog(db); await cart(db); await inventory(db); await orders(db); await pushAccountsSchema(db); await pushOrderFinanceSchema(db)
   await promotions(db); await fulfillment(db); await pushManualSchema(db); await marketplace(db); await affiliate(db); await outbox(db)
   const statements = [
     sql`CREATE TABLE blueprint_customer (id uuid PRIMARY KEY, name text NOT NULL, email text NOT NULL UNIQUE,
