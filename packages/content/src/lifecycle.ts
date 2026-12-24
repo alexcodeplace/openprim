@@ -543,7 +543,7 @@ export async function prepareContentRevisionD1(
   const insert = db.prepare(sql`INSERT INTO content_revisions
     (id, entry_id, title, body, slug, type, term_ids, snapshot, editor, created_at)
     VALUES (${revisionId}, ${before.id}, ${before.title}, ${before.body}, ${before.slug}, ${before.type},
-      ${JSON.stringify(expectedTermIds)}, ${JSON.stringify(revisionSnapshot(before))}, ${actor.userId}, ${createdAt})`)
+      ${JSON.stringify(expectedTermIds)}, ${d1RevisionSnapshot(before)}, ${actor.userId}, ${createdAt})`)
   return Object.freeze({
     items: Object.freeze([guard, insert]) as readonly [typeof guard, typeof insert],
     result: Object.freeze({ revisionId, entryId, expectedUpdatedAt: expectedIso }),
@@ -1416,7 +1416,7 @@ function assertD1CreateBodyBound(body: unknown): void {
 
 /** How long an entry can be on D1. One that is longer already can still be changed, as long as its text does not grow. */
 export function assertD1EntryBound(entry: ContentEntry, before?: ContentEntry): void {
-  if (before && entry.body.length <= before.body.length) return
+  if (before && utf8Length(entry.body) <= utf8Length(before.body)) return
   if (utf8Length(JSON.stringify([JSON.stringify(entry)])) > MAX_D1_CONTENT_BIND_BYTES - 10_000) {
     throw new ContentLifecycleError('validation', 'is too long for D1', 'body')
   }
@@ -1708,7 +1708,8 @@ async function prepareD1Command(
   const statuses = input.transition || input.action ? await resolveContentStatuses(db) : [status]
   const { steps, finalStatus } = planD1CommandSteps(before, type, status, input, normalized, terms, actor, deps, statuses)
   const proposed = steps.at(-1)!.after
-  if (normalized) assertD1EntryBound(proposed, before)
+  // What is in a version was stored before, so it fits.
+  if (normalized && !restore) assertD1EntryBound(proposed, before)
   pins.push(d1CommandPin('status', finalStatus))
   const authority = await hostAuthority(mutationContext(operationId, actor, type, before, proposed))
   checks.push(d1ContentDefinitionGuard(pins), sql`NOT EXISTS (SELECT 1 FROM content_lifecycle_journal WHERE operation_id = ${operationId})`)
