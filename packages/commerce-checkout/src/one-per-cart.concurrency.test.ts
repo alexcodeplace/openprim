@@ -87,6 +87,16 @@ describe('one order per cart', () => {
     }
   }
   const statusOf = async (orderId: string) => (await db.select().from(order).where(eq(order.id, orderId)))[0]?.status
+  /** As if the buyer had paid this order two minutes ago. */
+  const paidEarlier = async (orderId: string) => {
+    await pool.query(`UPDATE "order" SET paid_at = paid_at - interval '2 minutes' WHERE id = $1`, [orderId])
+    await pool.query(`UPDATE checkout_cart SET created_at = created_at - interval '2 minutes' WHERE order_id = $1`, [orderId])
+  }
+  /** The ID that a line gets when it is added at this time. */
+  const lineAdded = (time: number) => {
+    const hex = time.toString(16).padStart(12, '0')
+    return `${hex.slice(0, 8)}-${hex.slice(8)}-7000-8000-000000000000`
+  }
   const orders = async () => Number((await pool.query('SELECT count(*) FROM "order"')).rows[0].count)
 
   it('cancels the open payment of the first order before the second one starts', async () => {
@@ -187,12 +197,111 @@ describe('one order per cart', () => {
     expect(payments.size).toBe(1)
   })
 
+  describe('a payment that comes at once, as with a saved card', () => {
+    function openAtOnce() {
+      const shop = open()
+      shop.server.during = async (call, payment) => { if (call === 'charge') payment.status = 'settled' }
+      const withLine = (change: Partial<CheckoutInput['cart']['lines'][number]>) => {
+        const input = shop.click()
+        return { ...input, cart: { ...input.cart, lines: [{ ...input.cart.lines[0]!, ...change }] } }
+      }
+      return { ...shop, withLine }
+    }
+
+    it.each([
+      ['an ID of any kind', 'line-1'], ['the ID of a line that was there before the payment', lineAdded(1_700_000_000_000)],
+      ['an ID from a server whose clock is ahead', lineAdded(Date.now() + 60 * 60_000)],
+    ])(
+      'is taken once when the other tab loaded the cart before and asks after it, with %s', async (_name, lineId) => {
+        const { start, withLine, payments } = openAtOnce()
+        const [one, two] = [withLine({ lineId }), withLine({ lineId })]
+        const first = await start(one)
+        expect(await statusOf(first.orderId)).toBe('paid')
+        expect(await start(two)).toEqual({ orderId: first.orderId })
+        // Also when that tab asks again, and later than a minute after the payment.
+        await paidEarlier(first.orderId)
+        expect(await start(two)).toEqual({ orderId: first.orderId })
+        expect(payments.size).toBe(1)
+      })
+
+    it('is taken once also when the server that saved it has a clock that is behind', async () => {
+      const { start, payments } = openAtOnce()
+      const first = await start()
+      await pool.query(`UPDATE "order" SET paid_at = paid_at - interval '2 minutes' WHERE id = $1`, [first.orderId])
+      expect(await start()).toEqual({ orderId: first.orderId })
+      expect(payments.size).toBe(1)
+    })
+
+    it('does not stop a later purchase with the same cart, nor one of other goods', async () => {
+      const { start, withLine, payments } = openAtOnce()
+      const first = await start()
+      const other = await start(withLine({ qty: 2 }))
+      await paidEarlier(other.orderId)
+      const later = await start(withLine({ qty: 2 }))
+      expect(new Set([first, other, later].map(({ orderId }) => orderId)).size).toBe(3)
+      expect(payments.size).toBe(3)
+    })
+
+    it('gives the paid order to a request that had to wait for it, however late it comes again, and also with an empty cart', async () => {
+      const { start, click, server, payments } = open()
+      let answer = () => {}
+      let asked = () => {}
+      const charging = new Promise<void>((resolve) => { asked = resolve })
+      server.during = async (call, payment) => {
+        if (call !== 'charge') return
+        asked()
+        await new Promise<void>((resolve) => { answer = resolve })
+        payment.status = 'settled'
+      }
+      const running = start()
+      await charging
+      const [one, two, three] = [click(), click(), click()]
+      // The buyer changes the cart while they wait, and the page sends it with the same key.
+      const changed = { ...three, cart: { ...three.cart, lines: [{ ...three.cart.lines[0]!, qty: 2 }] } }
+      for (const input of [one, two, three, changed]) await expect(start(input)).rejects.toSatisfy(isPaymentUnclearError)
+      const emptied = { ...two, cart: { ...two.cart, lines: [], subtotal: 0n } }
+      await expect(start(emptied)).rejects.toMatchObject({ reason: 'EMPTY_CART' })
+      answer()
+      const { orderId } = await running
+      await paidEarlier(orderId)
+
+      expect(await start(one)).toEqual({ orderId })
+      expect(await start(changed)).toEqual({ orderId })
+      expect(await start(emptied)).toEqual({ orderId })
+      await expect(start({ ...emptied, buyerRef: { userId: OTHER_USER_ID } })).rejects.toMatchObject({ reason: 'EMPTY_CART' })
+      expect(payments.size).toBe(1)
+      server.during = async () => {}
+      expect((await start()).orderId).not.toBe(orderId)
+    })
+
+    it('is not started twice when the clock of this server is ahead of the database', async () => {
+      const { start, server, payments } = open()
+      let answer = () => {}
+      let asked = () => {}
+      const charging = new Promise<void>((resolve) => { asked = resolve })
+      server.during = async () => { asked(); await new Promise<void>((resolve) => { answer = resolve }) }
+      const running = start()
+      await charging
+      const ahead = Date.now() + 5 * 60_000
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(ahead)
+      try {
+        await expect(start()).rejects.toSatisfy(isPaymentUnclearError)
+      } finally {
+        clock.mockRestore()
+      }
+      answer()
+      expect((await running).clientSecret).toBeTruthy()
+      expect(payments.size).toBe(1)
+    })
+  })
+
   it('leaves the carts of other buyers alone, and an order that is paid does not hold up the next one', async () => {
     const { start, click, deps, ofOrder } = open()
     const first = await start()
     await start(click({ buyerRef: { userId: OTHER_USER_ID } }))
     expect(await statusOf(first.orderId)).toBe('charging')
     await createSettlementDispatch(deps)({ eventId: 'evt_1', kind: 'settlement', chargeKey: buildChargeKey(first.orderId), providerRef: 'pi_paid', amount: 1190n, currency: 'USD' })
+    await paidEarlier(first.orderId)
     const next = await start()
     expect(next.orderId).not.toBe(first.orderId)
     expect(await statusOf(first.orderId)).toBe('paid')
