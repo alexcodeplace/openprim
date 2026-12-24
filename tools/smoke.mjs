@@ -1028,14 +1028,14 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
 
   // Durable charge-intent store (floor #6 / 0587629): the host owns the table, billing owns the
   // contract. In-memory analogue of the atomic single-winner claim — persists ACROSS settles so a
-  // same-chargeKey replay claims 'settled' and short-circuits before the provider. Built once per
+  // same-chargeKey replay gets the settled row and short-circuits before the provider. Built once per
   // deps bag (the replay in (b) reuses settleDeps, so it must see the same durable store).
   const makeIntentStore = () => {
     const intents = new Map()
     return {
       async claimIntent(chargeKey, intent) {
         const existing = intents.get(chargeKey)
-        if (existing) return existing.status === 'settled' ? 'settled' : 'pending'
+        if (existing) return existing.status === 'settled' ? { ...existing } : 'pending'
         intents.set(chargeKey, { status: 'pending', amount: intent.amount, currency: intent.currency })
         return 'won'
       },
