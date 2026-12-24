@@ -350,7 +350,7 @@
       ]
     },
     "@openprim/commerce-cart": {
-      "version": "0.3.0",
+      "version": "0.3.1",
       "directory": "packages/commerce-cart",
       "description": "Shopping cart in TypeScript for guests and signed-in users, saved in your own Postgres with Drizzle.",
       "deps": [
@@ -432,7 +432,7 @@
       ]
     },
     "@openprim/commerce-checkout": {
-      "version": "0.4.1",
+      "version": "0.4.2",
       "directory": "packages/commerce-checkout",
       "description": "Checkout for ecommerce apps in TypeScript: from cart to paid order with Stripe or PayPal, on Drizzle and Postgres.",
       "deps": [
@@ -1219,7 +1219,7 @@
       ]
     },
     "@openprim/mail": {
-      "version": "0.5.1",
+      "version": "0.5.2",
       "directory": "packages/mail",
       "description": "One email API for TypeScript: send with Resend, Postmark, Amazon SES, Brevo or SendGrid, and switch providers in one file.",
       "deps": [
@@ -1621,7 +1621,7 @@
       ]
     },
     "@openprim/ui-astryx": {
-      "version": "0.1.0",
+      "version": "0.1.1",
       "directory": "packages/ui-astryx",
       "description": "The React components of Astryx, such as buttons, inputs and menus, for apps that also have visitors with an older Firefox or Safari.",
       "deps": [],

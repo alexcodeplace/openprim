@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, renderHook, screen, waitFor } from '@testing-library/react'
-import { Component, StrictMode, type ReactNode } from 'react'
+import { Component, StrictMode, useLayoutEffect, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isOnScreen, useCall, useList, useLoad, type ListRequest, type Page } from './react.js'
 
@@ -144,6 +144,21 @@ describe('useList', () => {
     expect(load.mock.calls.map(([{ cursor }]) => cursor)).toEqual([undefined, '2', '3'])
   })
 
+  it('adds the next page also when somebody asks for it the moment the first one is there', async () => {
+    const load = loads()
+    const { result } = renderHook(() => {
+      const list = useList(load)
+      const { items, loadMore } = list
+      // It comes before the effects of the hook, like a press right after the page is drawn.
+      useLayoutEffect(() => {
+        if (items.length === 2) void loadMore()
+      }, [items.length, loadMore])
+      return list
+    })
+    await waitFor(() => expect(result.current).toMatchObject({ items: ['a', 'b', 'c'], hasMore: true, loadingMore: false }))
+    expect(load.mock.calls.map(([{ cursor }]) => cursor)).toEqual([undefined, '2'])
+  })
+
   it('asks once when somebody presses twice', async () => {
     const load = loads()
     const { result } = renderHook(() => useList(load))
@@ -172,6 +187,7 @@ describe('useList', () => {
     act(() => void result.current.loadMore())
     rerender({ status: 'closed' })
     await waitFor(() => expect(load).toHaveBeenCalledTimes(3))
+    await waitFor(() => expect(load.mock.calls[1]![0].signal.aborted).toBe(true))
     await act(async () => waiting[0]!({ items: ['late'], nextCursor: null }))
     expect(result.current).toMatchObject({ items: ['a', 'b'], hasMore: true, loadingMore: false, error: null })
   })
