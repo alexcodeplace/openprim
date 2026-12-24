@@ -96,6 +96,30 @@ await db.transaction(async (tx) => {
 - Take two locks in the same order everywhere, or two transactions wait for each other, and Postgres ends one of them.
 - It needs a transaction of Postgres. D1 has none, and runs a `batch` as one step anyway.
 
+## Read, decide and write as one step
+
+`writeOnce` is for a change that depends on what is there now, on Postgres and on D1. Your plan reads, and says what to write:
+
+```ts
+import { writeOnce } from '@openprim/db/one-write'
+import { sql } from 'drizzle-orm'
+
+const left = await writeOnce(db, { lock: `stock:${id}` }, async (reader) => {
+  const [item] = await reader.execute<{ pieces: number }>(sql`SELECT pieces FROM stock WHERE id = ${id}`)
+  if (!item?.pieces) throw new Error('sold out')
+  return {
+    checks: [sql`(SELECT pieces FROM stock WHERE id = ${id}) = ${item.pieces}`],
+    writes: [sql`UPDATE stock SET pieces = ${item.pieces - 1} WHERE id = ${id}`],
+    result: item.pieces - 1,
+  }
+})
+```
+
+- On Postgres it is a transaction, or a part of yours, and calls with the same `lock` take turns.
+- D1 has no locks. There the `checks` run in one batch with the writes. When one no longer holds, nothing is written and the plan is made
+  again, up to ten times. So a plan only reads.
+- Give both, and the change is safe on both databases.
+
 ## A health page
 
 `dbHealth(db)` from `@openprim/db/health` asks your Postgres or D1 for `SELECT 1`. Give it to `handleHealth`:
