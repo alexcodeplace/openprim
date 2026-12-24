@@ -928,6 +928,9 @@ importers:
       '@openprim/commerce-orders':
         specifier: workspace:^
         version: link:../commerce-orders
+      '@openprim/commerce-promotions':
+        specifier: workspace:^
+        version: link:../commerce-promotions
       '@openprim/db':
         specifier: workspace:^
         version: link:../db

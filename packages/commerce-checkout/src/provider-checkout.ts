@@ -14,10 +14,12 @@ import { buildChargeKey, parseOrderId } from './charge-key.js'
 import { CheckoutRequestConflictError, CheckoutSetupError } from './errors.js'
 import { keepPayment } from './one-per-cart.js'
 import { checkoutPayment, type PaymentsDbSchema } from './payments-schema.js'
+import { releaseCode } from './promo-code.js'
+import { quoteCheckout } from './quote.js'
 import { RefundOpenError } from './refund-open.js'
 import { checkoutCart } from './schema.js'
 import { startCheckoutWith } from './start.js'
-import type { CheckoutDeps, CheckoutInput, OpenPayment, OpenPayments } from './types.js'
+import type { CheckoutDeps, CheckoutInput, CheckoutQuote, OpenPayment, OpenPayments } from './types.js'
 
 /** What every checkout with a payment provider takes. */
 export type ProviderCheckoutSetup<S extends PaymentsDbSchema, Payments> = {
@@ -28,9 +30,15 @@ export type ProviderCheckoutSetup<S extends PaymentsDbSchema, Payments> = {
    * a line twice. `(order) => fulfillOrder(ports, order, { automatic: true })` does all of that.
    */
   deliver: (order: Order) => Promise<FulfillmentResult | void>
+  /**
+   * What shipping costs, for example `490n`. With tax, when the prices of the cart have it. Null means that the buyer has to choose
+   * first. It runs in the transaction that makes the order, so read your own tables here and don't wait for a carrier. Without it,
+   * shipping costs nothing.
+   */
+  shipping?: CheckoutDeps<S>['shipping']
   /** Runs once per order, in the transaction that marks it paid. Sell here what you had reserved. */
   onSettle?: (tx: PostgresTransaction<S>, order: Order) => Promise<void>
-  /** Runs once per order, in the transaction that marks it failed. Give back here what you held for it, such as stock or a voucher. */
+  /** Runs once per order, in the transaction that marks it failed. Give back here what you held for it, such as stock. */
   onFail?: (tx: PostgresTransaction<S>, order: Order) => Promise<void>
   /**
    * A cart has one open payment, also in two tabs: before it gets a second order, the payment of the first one is ended, or the first
@@ -134,7 +142,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
   const { deliver, report = console.error } = setup
   const db = setup.db as unknown as Db
   const { name } = gateway
-  const { onSettle, onFail } = setup as unknown as Pick<CheckoutDeps<PaymentsDbSchema>, 'onSettle' | 'onFail'>
+  const { shipping, onSettle, onFail } = setup as unknown as Pick<CheckoutDeps<PaymentsDbSchema>, 'shipping' | 'onSettle' | 'onFail'>
   /** The order, when it is paid with this provider. */
   const paidHere = (orderId: string) => and(eq(checkoutPayment.orderId, orderId), eq(checkoutPayment.provider, gateway.provider))
   const unchecked = (orderId: string, error: unknown) => `Order ${orderId} could not be checked at ${name}: ${messageOf(error)}. It is tried again`
@@ -173,15 +181,19 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     cancelCharge: async (payment) => ({ kind: kindOf(await (await shopOf(parseOrderId(payment.chargeKey))).gateway.giveUp(payment)) }),
   }
   const startDeps: CheckoutDeps<PaymentsDbSchema> = {
-    db, provider,
+    db, provider, shipping,
     // The provider makes one payment per key, so nothing has to stop a second request.
     intentStore: { claimIntent: async () => 'won' as const, recordProviderRef: async () => {}, markIntentSettled: async () => {}, listUnsettledIntents: async () => [] },
-    // Only a payment that needs no approval is delivered there, and these always need one.
+    // Only an order that costs nothing is paid there. `finish` delivers it, as every other one.
+    onSettle,
     fulfillment: {} as FulfillmentPorts,
     // A new order can end one of the other checkout. What was held for that one is given back there.
     onFail: async (tx, failed) => { await (await shopOf(failed.id, tx as unknown as Querier<PaymentsDbSchema>)).onFail?.(tx, failed) },
     ...(setup.onePerCart === false ? {} : { onePerCart: openPayments }),
   }
+
+  /** What the buyer would pay, for the page of the cart, as `start` works it out. It makes no order, and a promo code stays unused. */
+  const quote = (input: Omit<CheckoutInput, 'idempotencyKey' | 'total'>): Promise<CheckoutQuote> => quoteCheckout(startDeps, input)
 
   /** Makes the order and gives the buyer what they need to pay. Repeat it with the same `idempotencyKey`. */
   async function start(input: CheckoutInput): Promise<{ orderId: string } & CheckoutPaymentState> {
@@ -424,7 +436,10 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
       const abandoned = reading === null && !own.paymentId && Date.now() - own.createdAt.getTime() > DAY
       if (reading?.kind === 'failed' || abandoned) {
         const reason = reading?.kind === 'failed' ? reading.reason ?? 'refused' : 'abandoned'
-        if (await failOrder(tx, orderId, `${gateway.provider}: ${reason}`)) await tellHost(tx, orderId, onFail)
+        if (await failOrder(tx, orderId, `${gateway.provider}: ${reason}`)) {
+          await releaseCode(tx, orderId)
+          await tellHost(tx, orderId, onFail)
+        }
       }
     }
 
@@ -552,7 +567,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
   }
 
   shops.set(setup.db, (shops.get(setup.db) ?? new Map<string, Shop>()).set(gateway.provider, { gateway, finish, onFail }))
-  return { start, finish, webhook, finishOpen, refund, markDelivered }
+  return { quote, start, finish, webhook, finishOpen, refund, markDelivered }
 }
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error)

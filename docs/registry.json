@@ -438,6 +438,7 @@
         "@openprim/commerce-catalog",
         "@openprim/commerce-fulfillment",
         "@openprim/commerce-orders",
+        "@openprim/commerce-promotions",
         "@openprim/db",
         "@openprim/ledger",
         "@openprim/tax",

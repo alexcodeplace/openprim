@@ -25,6 +25,9 @@ the page while they paid, or a QR code or their bank's app can still finish the 
 When you know that a payment failed and your server still waits for it, call `resetFailedPayment`. If you are wrong, the buyer can pay
 twice, so ask your payment provider first.
 
+**A promo code or a way of shipping** goes into `submit({ cartId, currency, buyerCountry, promoCode, delivery })`. Put both into
+`cartVersion`, too, for example `${cartVersion}:${promoCode}:${service}`. Then a buyer who changes one gets a new order.
+
 The checkout remembers the order in `sessionStorage`, and a payment on its way in `localStorage`, by `cartId`. So give every cart an
 ID of its own. A bank app that opens your shop in another browser starts without it.
 
