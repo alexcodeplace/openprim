@@ -2,7 +2,7 @@ import { isPromotionError } from '@openprim/commerce-promotions'
 import { isTransactionCapabilityError } from '@openprim/db'
 import { isInvoiceIssuerError } from '@openprim/invoicing/issuers'
 import { isInvoiceDocumentError } from '@openprim/invoicing/documents'
-import { isPurchaseError } from '@openprim/commerce-checkout/purchase'
+import { isPurchaseError } from '../purchase.js'
 import { isOrderFinanceError } from '@openprim/commerce-orders/finance'
 import { isSellerSettlementError } from '../settlement/errors.js'
 

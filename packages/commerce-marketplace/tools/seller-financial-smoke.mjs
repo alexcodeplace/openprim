@@ -5,7 +5,7 @@ import { sql } from 'drizzle-orm'
 import { withTransactionIdentity } from '@openprim/db'
 import { getAccountBalance, reserveAccountFunds, consumeAccountReservation } from '@openprim/ledger/accounts'
 import { getOrderFinance, requestOrderRefund, claimOrderRefundDispatch } from '@openprim/commerce-orders/finance'
-import { recordPurchaseRefundOutcome } from '@openprim/commerce-checkout/purchase'
+import { recordPurchaseRefundOutcome } from '@openprim/commerce-marketplace/purchase'
 import { marketplaceSettlementSchema, reconcileMarketplaceEarnings, recordVerifiedSellerDestination, getSellerDestinations,
   requestSellerPayout, cancelSellerPayout, sendSellerPayout, reconcileSellerPayout, getSellerPayout,
   reviewSeller, configureSellerTerms, pushMarketplaceSettlementSchema } from '@openprim/commerce-marketplace/settlement'

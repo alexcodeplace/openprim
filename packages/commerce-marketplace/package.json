@@ -57,6 +57,16 @@
       "types": "./dist/catalog.d.ts",
       "import": "./dist/catalog.js",
       "default": "./dist/catalog.js"
+    },
+    "./purchase": {
+      "types": "./dist/purchase.d.ts",
+      "import": "./dist/purchase.js",
+      "default": "./dist/purchase.js"
+    },
+    "./paypal": {
+      "types": "./dist/paypal.d.ts",
+      "import": "./dist/paypal.js",
+      "default": "./dist/paypal.js"
     }
   },
   "files": [
@@ -89,14 +99,16 @@
     "drizzle-orm": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "@standard-schema/spec": "catalog:"
   },
   "optionalDependencies": {
-    "@openprim/commerce-checkout": "workspace:^",
     "@openprim/ledger": "workspace:^",
     "@openprim/affiliate": "workspace:^",
     "@openprim/billing": "workspace:^",
     "@openprim/invoicing": "workspace:^",
-    "@openprim/tax": "workspace:^"
+    "@openprim/tax": "workspace:^",
+    "@openprim/commerce-promotions": "workspace:^",
+    "@openprim/jobs": "workspace:^"
   }
 }

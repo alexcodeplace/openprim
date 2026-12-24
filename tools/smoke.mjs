@@ -2922,7 +2922,7 @@ await import('./order-pricing-smoke.mjs')
 
 await import('../packages/commerce-orders/tools/order-finance-smoke.mjs')
 
-await import('../packages/commerce-checkout/tools/purchase-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/purchase-smoke.mjs')
 
 await import('../packages/commerce-marketplace/tools/seller-profiles-smoke.mjs')
 
@@ -2931,7 +2931,7 @@ await import('../packages/invoicing/tools/issuers-smoke.mjs')
 
 await import('../packages/invoicing/tools/documents-smoke.mjs')
 
-await import('../packages/commerce-checkout-react/tools/purchase-smoke.mjs')
+await import('../packages/commerce-marketplace-react/tools/purchase-smoke.mjs')
 await import('../packages/commerce-marketplace/tools/documents-smoke.mjs')
 
 await import('../packages/commerce-orders/tools/contract-smoke.mjs')

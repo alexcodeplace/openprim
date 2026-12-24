@@ -2,7 +2,8 @@ import { idempotencyKey } from '@openprim/billing'
 import type { PurchaseChange } from './types.js'
 import { hash } from './validate.js'
 
-export { buildChargeKey } from '../charge-key.js'
+/** The same key as in `@openprim/commerce-checkout`, so its `parseOrderId` finds the order of a payment. */
+export function buildChargeKey(orderId: string): string { return idempotencyKey(['charge', orderId]) }
 export function purchaseOrderKey(purchaseId: string): string { return idempotencyKey(['purchase', purchaseId]) }
 export function stockHolder(purchaseId: string): string { return idempotencyKey(['purchase-stock', purchaseId]) }
 export function creditReservationKey(purchaseId: string): string { return idempotencyKey(['purchase-credit', purchaseId]) }

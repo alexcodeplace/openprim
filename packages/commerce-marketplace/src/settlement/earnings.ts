@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
 import { creditAccount, reverseAccountCredit, authorizeAccountCredit, accountCredits } from '@openprim/ledger/accounts'
-import { readPurchaseSettlementSource, type PurchaseComposition, type PurchaseSellerFacts, type PurchaseSettlementFacts } from '@openprim/commerce-checkout/purchase'
+import { readPurchaseSettlementSource, type PurchaseComposition, type PurchaseSellerFacts, type PurchaseSettlementFacts } from '../purchase.js'
 import { sellerEarning, sellerEarningItem, type MarketplaceSettlementSchema } from './schema.js'
 import type { SellerSettlementRule } from './types.js'
 import type { SellerEarning, SellerEarningsResult } from './financial-types.js'

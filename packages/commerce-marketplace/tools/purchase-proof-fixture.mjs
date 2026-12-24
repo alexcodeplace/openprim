@@ -12,7 +12,7 @@ import { pushAccountsSchema } from '@openprim/ledger/accounts'
 import { pushProgramsSchema, createProgramLink, recordProgramClick } from '@openprim/affiliate/programs'
 import { pushProgramConversionsSchema } from '@openprim/affiliate/conversions'
 import { pushWelcomeSchema, issueReferralWelcome } from '@openprim/affiliate/welcome'
-import { purchaseDbSchema, pushPurchaseSchema } from '@openprim/commerce-checkout/purchase'
+import { purchaseDbSchema, pushPurchaseSchema } from '@openprim/commerce-marketplace/purchase'
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
 
 const clientIdentity = pgTable('purchase_proof_client', {

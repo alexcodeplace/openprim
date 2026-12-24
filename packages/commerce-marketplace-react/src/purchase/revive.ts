@@ -1,5 +1,5 @@
 import { normalizeRelativeUrl } from '@openprim/util/relative-url'
-import type { PurchaseLineView, PurchaseShipmentView, PurchaseView } from '@openprim/commerce-checkout/purchase'
+import type { PurchaseLineView, PurchaseShipmentView, PurchaseView } from '@openprim/commerce-marketplace/purchase'
 import { reviveOrder } from '@openprim/commerce-orders-react'
 import type { PurchaseBrowserResponse, PurchasePaymentAction } from './types.js'
 import { invalid, PurchaseBindingError } from './errors.js'

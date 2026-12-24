@@ -1,8 +1,7 @@
 ---
 "@openprim/commerce-promotions": minor
-"@openprim/commerce-checkout": minor
 "@openprim/affiliate": patch
-"@openprim/commerce-marketplace": patch
+"@openprim/commerce-marketplace": minor
 ---
 
 One system for promotion codes: `checkPromo`, `redeemPromo` and `releasePromo`. They read the promotion, count its uses, and give a use back when the order fails. Everything comes from `@openprim/commerce-promotions`, and the path `/lifecycle` is gone.
@@ -35,4 +34,6 @@ One system for promotion codes: `checkPromo`, `redeemPromo` and `releasePromo`. 
 - **`recordRedemption` throws no more for a use that is too late: look at `ok`.** Do it in the transaction that saves the order.
 - **Did you use `/lifecycle`?** Uses that waited for their payment keep counting. Call `releasePromo(tx, checkoutId)` for each one with the state `reserved` or `committed` whose order has failed.
 - **A promotion ends at `endsAt`,** not a moment after it.
-- **`@openprim/commerce-checkout/purchase`:** a code that doesn't fit is a `PurchaseError` with `PURCHASE_UNAVAILABLE`, the field `promotion` and the reason as its message. Before, it was a `PromotionLifecycleError`.
+- **Purchases of `@openprim/commerce-marketplace`:** a code that doesn't fit is a `PurchaseError` with `PURCHASE_UNAVAILABLE`, the field
+  `promotion` and the reason as its message. Before, it was a `PromotionLifecycleError`. **A purchase that nobody pays keeps its code until
+  you cancel it,** so run the timer that the README describes.
