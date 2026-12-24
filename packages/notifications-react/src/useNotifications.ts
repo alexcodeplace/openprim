@@ -67,7 +67,8 @@ export function useNotifications(client: NotificationClient, opts?: { pollMs?: n
   const markRead = useCallback((ids: Ids): Promise<void> => {
     const work = (async () => {
       const { client, items, unread } = latest.current
-      const newlyRead = ids === 'all' ? unread : items.filter((item) => ids.includes(item.id) && !item.readAt).length
+      const marked = items.filter((item) => (ids === 'all' || ids.includes(item.id)) && !item.readAt).map(({ id }) => id)
+      const newlyRead = ids === 'all' ? unread : marked.length
       setFailed(null)
       setItems((all) => withRead(all, ids))
       setUnread((count) => Math.max(0, count - newlyRead))
@@ -75,7 +76,8 @@ export function useNotifications(client: NotificationClient, opts?: { pollMs?: n
         await client.markRead(ids)
         for (const hear of inboxes.get(client) ?? []) if (hear !== hearRef.current) hear(ids)
       } catch (e: unknown) {
-        setItems(() => items)
+        // Only what this call has changed: the next page can have come meanwhile.
+        setItems((all) => all.map((item) => (marked.includes(item.id) ? { ...item, readAt: null } : item)))
         setUnread(unread)
         const err = toError(e)
         setFailed(err)

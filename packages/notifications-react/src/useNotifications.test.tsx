@@ -94,6 +94,21 @@ describe('useNotifications', () => {
     expect(result.current.unread).toBe(2)
   })
 
+  it('keeps the next page that came before markRead failed', async () => {
+    let refuse!: (reason: Error) => void
+    const client = fakeClient({
+      list: vi.fn<NotificationClient['list']>().mockResolvedValueOnce({ items: [rec('a')], nextCursor: 'c1' }).mockResolvedValueOnce({ items: [rec('b')], nextCursor: null }),
+      markRead: () => new Promise<void>((_resolve, reject) => { refuse = reject }),
+    })
+    const { result } = renderHook(() => useNotifications(client))
+    await waitFor(() => expect(result.current.hasMore).toBe(true))
+    act(() => { void result.current.markRead(['a']) })
+    await act(() => result.current.loadMore())
+    await act(async () => refuse(new Error('net')))
+    expect(result.current.items.map(({ id, readAt }) => [id, readAt])).toEqual([['a', null], ['b', null]])
+    expect(result.current.error?.message).toBe('net')
+  })
+
   it('counts a notification once in StrictMode', async () => {
     const client = fakeClient()
     const { result } = renderHook(() => useNotifications(client), { wrapper: StrictMode })
