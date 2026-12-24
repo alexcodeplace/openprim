@@ -21,7 +21,8 @@ export async function insertMenu(
   itemsOf: (menuId: string) => readonly SQLWrapper[] = () => [],
 ): Promise<MenuRow> {
   assertCan(actor, 'menus.manage')
-  if (!MENU_KEY_RE.test(key)) throw new MenuValidationError('key', 'invalid menu key')
+  // The key is in an index, and PostgreSQL has no room there for a very long one.
+  if (key.length > 200 || !MENU_KEY_RE.test(key)) throw new MenuValidationError('key', 'invalid menu key')
   const now = Date.now(), row = { id: crypto.randomUUID(), key, label, createdAtMs: now, updatedAtMs: now }
   const isTaken = async (q: ReturnType<typeof on>) => (await q.select({ id: menus.id }).from(menus).where(eq(menus.key, key)).limit(1)).length > 0
   try {
