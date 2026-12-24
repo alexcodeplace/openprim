@@ -146,7 +146,7 @@ export function getPaypalFetch(creds: PaypalCreds): typeof fetch {
 }
 
 export function getPaypalApiBaseUrl(creds: PaypalCreds): string {
-  return creds.apiBaseUrl ?? 'https://api-m.paypal.com'
+  return creds.apiBaseUrl ?? (creds.sandbox ? 'https://api-m.sandbox.paypal.com' : 'https://api-m.paypal.com')
 }
 
 export function assertPositiveMinorUnits(amount: unknown, field: string): asserts amount is bigint {

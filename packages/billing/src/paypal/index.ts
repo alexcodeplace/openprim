@@ -19,6 +19,7 @@ import {
   extractApproveUrl,
   extractCaptureId,
   extractSettledCapture,
+  getPaypalApiBaseUrl,
   parsePositivePaypalMoney,
   PaypalApiError,
   type PaypalChargeRequest,
@@ -30,8 +31,8 @@ import {
 import { parsePaypalWebhook, readRefundedMoney, saleRefundKey } from './webhook.js'
 
 /** Payments, refunds, subscriptions and payouts through PayPal. */
-export function paypal({ sandbox, ...creds }: PaypalCreds): PaypalProvider {
-  return new PaypalProvider(sandbox ? { ...creds, apiBaseUrl: creds.apiBaseUrl ?? 'https://api-m.sandbox.paypal.com' } : creds)
+export function paypal(creds: PaypalCreds): PaypalProvider {
+  return new PaypalProvider(creds)
 }
 
 export type { PaypalProvider }
@@ -48,7 +49,7 @@ class PaypalProvider implements PaymentProvider, PayoutProvider {
   }
 
   private payoutClient(): PaypalClient {
-    const base = this.creds.apiBaseUrl ?? 'https://api-m.paypal.com'
+    const base = getPaypalApiBaseUrl(this.creds)
     return this.outgoingClient ??= new PaypalClient({ ...this.creds, fetch: payoutFetch(base, this.creds.fetch ?? fetch) })
   }
 
@@ -70,7 +71,7 @@ class PaypalProvider implements PaymentProvider, PayoutProvider {
 
   private managementClient(): PaypalClient {
     if (!this.subscriptionClient) {
-      const base = this.creds.apiBaseUrl ?? 'https://api-m.paypal.com'
+      const base = getPaypalApiBaseUrl(this.creds)
       this.subscriptionClient = new PaypalClient({ ...this.creds, fetch: subscriptionFetch(base, this.creds.fetch ?? fetch) })
     }
     return this.subscriptionClient

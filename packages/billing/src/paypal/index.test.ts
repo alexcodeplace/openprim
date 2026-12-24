@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebhookVerificationError } from '../errors.js'
+import { PaypalClient } from './client.js'
+import { paypalHolds } from './holds.js'
 import { type PaypalProvider, type PaypalCreds, paypal } from './index.js'
+import { paypalSaved } from './saved.js'
 import { decimalToMinorUnits, minorUnitsToDecimal, PaypalPayloadError } from './types.js'
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -520,5 +523,30 @@ describe('billing/paypal', () => {
       return jsonResponse(201, { id: 'ORDER1', links: [{ rel: 'approve', href: 'https://www.paypal.com/checkoutnow?token=ORDER1' }] })
     }) as unknown as typeof fetch
     await expect(createProvider(fetchMock).charge({ chargeKey, amount: 1000n, currency: 'USD' })).resolves.toMatchObject({ chargeKey, providerRef: 'ORDER1' })
+  })
+
+  it.each([
+    ['paypal', (creds: PaypalCreds): Promise<unknown> => paypal(creds).charge({ chargeKey: 'order-1', amount: 1000n, currency: 'USD' })],
+    ['its subscriptions', (creds: PaypalCreds): Promise<unknown> => paypal(creds).getSubscription('I-ABCDEF123456')],
+    // Holds and saved cards have this client too.
+    ['its client', (creds: PaypalCreds): Promise<unknown> => new PaypalClient(creds).getOrder('ORDER1')],
+  ] as const)('sandbox: true sends every request of %s to the test site', async (_name, call) => {
+    const asked: string[] = []
+    const fetcher = (async (request: RequestInfo | URL) => {
+      asked.push(new URL(String(request)).origin)
+      return String(request).endsWith('/v1/oauth2/token') ? jsonResponse(200, { access_token: 'access-token' }) : jsonResponse(500, {})
+    }) as typeof fetch
+    await call({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', sandbox: true, fetch: fetcher }).catch(() => undefined)
+    expect(asked.length).toBeGreaterThan(1)
+    expect(new Set(asked)).toEqual(new Set(['https://api-m.sandbox.paypal.com']))
+  })
+
+  it.each(['clientId', 'clientSecret'] as const)('refuses a %s that is missing or empty, before any request', (field) => {
+    for (const value of [undefined, '', ' '] as string[]) {
+      const creds: PaypalCreds = { clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', [field]: value }
+      for (const make of [() => paypal(creds), () => paypalHolds(creds), () => paypalSaved(creds)]) {
+        expect(make).toThrow(expect.objectContaining({ code: 'INVALID_REQUEST', context: { field } }))
+      }
+    }
   })
 })

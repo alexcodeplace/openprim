@@ -45,6 +45,10 @@ export class PaypalClient {
   private accessTokenExpiresAt = 0
 
   constructor(private readonly creds: PaypalCreds) {
+    for (const field of ['clientId', 'clientSecret'] as const) {
+      const value: unknown = creds?.[field]
+      if (typeof value !== 'string' || !value.trim()) throw new InvalidRequestError(`PayPal needs your ${field} as text`, { field })
+    }
     this.fetchImpl = getPaypalFetch(creds)
     this.apiBaseUrl = getPaypalApiBaseUrl(creds)
   }
