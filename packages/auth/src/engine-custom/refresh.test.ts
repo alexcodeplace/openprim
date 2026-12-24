@@ -32,6 +32,9 @@ async function seedSession(db: Awaited<ReturnType<typeof setupDb>>, refreshToken
   return { userId, sessionId, refreshHash }
 }
 
+/** What `verifySession` of the engine writes when the browser comes back with the answer. */
+const answerArrived = sql`UPDATE user_sessions SET unused_refresh_token_hash = NULL`
+
 describe('rotateRefreshToken (P2)', () => {
   it('rotates refresh token and invalidates the old hash', async () => {
     const db = await setupDb()
@@ -57,7 +60,7 @@ describe('rotateRefreshToken (P2)', () => {
     ])
 
     const kinds = [a.kind, b.kind].sort()
-    expect(kinds).toEqual(['race_lost', 'rotated'])
+    expect(kinds).toEqual(['grace', 'rotated'])
   })
 
   it('family-revokes on consumed RT replay past grace', async () => {
@@ -69,6 +72,7 @@ describe('rotateRefreshToken (P2)', () => {
     expect(rotated.kind).toBe('rotated')
     if (rotated.kind !== 'rotated') return
 
+    await db.execute(answerArrived)
     await db.execute(sql`
       UPDATE user_sessions
       SET last_refreshed_at = NOW() - (${GRACE_WINDOW_MS} + 1000) * INTERVAL '1 millisecond'
@@ -96,6 +100,7 @@ describe('rotateRefreshToken (P2)', () => {
       VALUES ('session-2', ${userId}, 'other-device-hash', NOW() + INTERVAL '30 days', 'active')
     `)
     expect((await rotateRefreshToken(db, customAuthSchema, rt, [JWT_SECRET])).kind).toBe('rotated')
+    await db.execute(answerArrived)
     await db.execute(sql`
       UPDATE user_sessions
       SET last_refreshed_at = NOW() - (${GRACE_WINDOW_MS} + 1000) * INTERVAL '1 millisecond'

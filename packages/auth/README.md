@@ -53,7 +53,9 @@ export const publishPost = (request: Request) => route(async (answer) => {
 
 - **`auth.getSession(request, answer)`** gives the user, or null when nobody is signed in. Use it for pages that everybody may see.
 - **A session renews itself** when its first 15 minutes are over, and ends after 30 days without a visit. The new cookies are in `answer`. Send it with
-  every response, also with an error. A browser that misses them comes back with an old cookie, and that ends all sessions of the user.
+  every response, also with an error. When a response gets lost on its way, the browser renews again with the cookie it has, and nobody is signed out.
+- **A stolen cookie is noticed** as soon as the thief and the owner have both used the session after it was renewed: then all sessions of the user
+  end, and the owner signs in again.
 - **A change that comes from another website is refused** with a 403. Only `GET`, `HEAD` and `OPTIONS` may come from anywhere, so
   never change anything in those. `origin` takes a list, too. Behind a proxy it is the address that visitors see.
 - **Browsers say by themselves where a request comes from.** A client of your own or a test that signs in with cookies has to send the header
@@ -79,7 +81,7 @@ createCustomAuth({ …, cookies: { access: { name: 'app_at', path: ['/api', '/ad
 
 They are `access_token` and `refresh_token` at `/` unless you say otherwise. Take the names and paths that your app has now, and
 everybody stays signed in. **To change a path, change the name too:** a browser keeps the cookie at the old path beside the new
-one and sends its old token, and that ends all sessions of the user.
+one and sends its old token, and that looks like a stolen one and ends all sessions of the user.
 
 A session renews itself only where the browser sends the refresh cookie. With a path such as `/api/refresh`, keep a route there that calls
 `auth.getSession(request, answer)`, and let your pages ask it after a 401. With `/`, every route renews.
@@ -300,10 +302,16 @@ await keys.revokeAll(team.id)
 - Check before `issue` that the signed-in user may do all of this themselves.
 - The engines do not know which keys belong to a user, so call `revokeAll` in `endTokens`, or pass `isOwnerActive` to `dbApiKeys`.
 
-## Indexes for sessions
+## A database from an earlier version
 
-Run `userSessionsIndexesSql()` once on an existing PostgreSQL database, one statement at a time. On a large table, create the
-same indexes with `CREATE INDEX CONCURRENTLY` instead, which does not hold up sign-ins.
+`pushSchema(db)` of `@openprim/auth/engine-custom` adds what the tables lack, on Postgres and D1. If you write your migrations yourself:
+
+```sql
+ALTER TABLE user_sessions ADD COLUMN unused_refresh_token_hash text; -- before the new version starts, which reads it
+```
+
+Run `userSessionsIndexesSql()` once too, one statement at a time. On a large Postgres table, create the same indexes with
+`CREATE INDEX CONCURRENTLY` instead, which does not hold up sign-ins. With tables of your own in `schema`, add the column there as well.
 
 ## Links that work once
 

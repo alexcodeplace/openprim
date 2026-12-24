@@ -17,9 +17,9 @@ const user = await auth.require(request, 'editor', answer) // { userId, capabili
 await auth.signOut(request, answer)
 ```
 
-`answer` is the `Headers` of your response. Send it with every response, also with an error: `errorResponse(error, texts, { answer })`. It can hold the cookies of a renewed session, and a browser that misses them comes back with an old one, which ends all sessions of the user.
+`answer` is the `Headers` of your response. Send it with every response, also with an error: `errorResponse(error, texts, { answer })`. It can hold the cookies of a renewed session.
 
-**Nothing that you have stored changes.** Users, passwords, sessions and keys go on, and so do the tokens in the cookies.
+**What you have stored stays valid.** Users, passwords, sessions and keys go on, and so do the tokens in the cookies.
 
 **Give `cookies` the names and paths that your app has now,** and everybody stays signed in: `cookies: { access: { name, path }, refresh: { name, path } }`. If you change a path, choose a new name too. A browser keeps the cookie at the old path beside the new one, and its old token ends all sessions of the user.
 
