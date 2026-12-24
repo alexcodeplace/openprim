@@ -924,7 +924,7 @@ function ensureMappings(current:FieldGroup,next:FieldGroup,strategy:GroupMigrati
   for(const issue of incompatibilities){const raw=issue.slice(issue.indexOf(':')+1),mapping=mappingBySource.get(raw);if(!mapping)throw new FieldsLifecycleError('validation',`migration does not cover ${issue}`);if(mapping.to!==null&&!after.has(pathKey(mapping.to)))throw new FieldsLifecycleError('validation',`migration target for ${issue} does not exist`)}
   for(const mapping of strategy.mappings){if(!before.has(pathKey(mapping.from)))throw new FieldsLifecycleError('validation','migration source path does not exist',pathKey(mapping.from));if(mapping.to!==null&&!after.has(pathKey(mapping.to)))throw new FieldsLifecycleError('validation','migration target path does not exist',pathKey(mapping.to))}
 }
-type MappedGroupValueValidator = (values: FieldValueMap) => Promise<FieldValueMap>
+type MappedGroupValueValidator = (values: FieldValueMap, before: FieldValueMap) => Promise<FieldValueMap>
 async function prepareMigratedNodes(db: FieldsLifecycleReader, groupKey: string, next: FieldGroup, nextRevision: number,
   corpus: GroupCorpus, mappings: readonly FieldPathMapping[], context: FieldsContext, validate: MappedGroupValueValidator) {
   const buckets = new Map<string, GroupNodeCorpusRow[]>()
@@ -946,7 +946,7 @@ async function prepareMigratedNodes(db: FieldsLifecycleReader, groupKey: string,
     const old = sourceDefinitions.get(oldRevision) ?? (await resolveFieldDefinitionVersion(db, groupKey, oldRevision)).definition
     sourceDefinitions.set(oldRevision, old)
     const decoded = decodeFieldValueNodes(old, rows.map(corpusNode), { definitionRevision: oldRevision, cloneResolver })
-    const migrated = await validate(applyMappings(decoded, mappings))
+    const migrated = await validate(applyMappings(decoded, mappings), decoded)
     const ids = new Map(rows.map(row => [row.path, row.nodeId]))
     result.push(...encodeFieldValueNodes(next, migrated, { entityType, entityId, definitionRevision: nextRevision, cloneResolver,
       nodeIdForPath(path) {
@@ -968,7 +968,7 @@ async function migrateGroupInDocument(value: unknown, groupKey: string, nextRevi
     for (const [key, child] of Object.entries(record)) output[key] = await walk(child)
     if (record.groupKey === groupKey && record.values && typeof record.values === 'object' && !Array.isArray(record.values)) {
       output.definitionRevision = nextRevision
-      output.values = await validate(applyMappings(record.values as FieldValueMap, mappings))
+      output.values = await validate(applyMappings(record.values as FieldValueMap, mappings), record.values as FieldValueMap)
     }
     return output
   }
@@ -978,8 +978,11 @@ function definitionVersionsWithGroup(value:unknown,groupKey:string,revision:numb
 
 async function planGroupValueMigration(db: FieldsLifecycleReader, current: FieldGroup, next: FieldGroup, revision: number,
   corpus: GroupCorpus, strategy: GroupMigrationStrategy, incompatibilities: readonly string[], context: FieldsContext) {
-  const { __fieldBlockLifecycleInternals: blocks } = await import('./blocks.js')
-  const validate = async (values: FieldValueMap) => {
+  const { __fieldBlockLifecycleInternals: blocks } = await import('./blocks.js'), { emptyRequired } = await import('./read-only.js')
+  const validate = async (values: FieldValueMap, before: FieldValueMap) => {
+    // A required read-only field can stay empty, but a change of the group does not empty it.
+    const missing = emptyRequired(next.fields, before, values, true, context.cloneResolver, false)
+    if (missing !== undefined) throw new FieldsLifecycleError('validation', 'required block field is missing', `migration.${next.key}.${missing}`)
     try { return await blocks.validateBlockFieldMap(next.fields, values, context, `migration.${next.key}`) }
     catch (error) {
       if (isFieldValidationError(error)) throw new FieldsLifecycleError('validation', error.detail, error.field)

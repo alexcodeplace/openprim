@@ -55,7 +55,8 @@ export function emptyRequired(fields: Fields, before: FieldValueMap | null, valu
   const filled = top ? withoutEmpty(fields, values, clones) : values
   for (const field of fields) {
     const { key, type } = field, is = filled[key], was = before?.[key], given = values[key]
-    const isEmpty = is === undefined || (top && is === ''), wasEmpty = before !== null && was === undefined
+    const isEmpty = is === undefined || (top && is === '')
+    const wasEmpty = before !== null && (was === undefined || was === null || (top && was === ''))
     if (field.required && (top || field.readOnly) && type !== 'password' && isEmpty && !(field.readOnly && wasEmpty && !(top && mayFillAll))) return key
     if (given === undefined || given === null || isClosed(field, clones)) continue
     if (type === 'group' || type === 'clone') {
@@ -251,17 +252,22 @@ const byId = (document: BlockDocument | undefined) => new Map(inlineBlocks(docum
 
 /**
  * The same rule as in `setValues`, for the blocks of a record and the blocks in them. A block can be moved and removed, and a new one
- * starts with the defaults of its read-only fields.
+ * starts with the defaults of its read-only fields. Whoever saves has to give a required read-only field, except where it was empty already.
  */
 export async function assertReadOnlyBlocks(db: Reader, actor: Actor, next: BlockDocument, stored: BlockDocument | undefined, clones: Clones): Promise<void> {
-  if (can(actor, 'fields.editReadOnly')) return
+  const mayEdit = can(actor, 'fields.editReadOnly')
   const before = byId(stored), blocks = inlineBlocks(next.roots), { today, fieldsOf } = await groupsOf(db, blocks)
   for (const { block, at } of blocks) {
     const same = before.get(block.id), old = same?.type === block.type ? same : undefined
     for (const { groupKey, definitionRevision, values } of block.fieldGroups) {
       const was = old?.fieldGroups.find((group) => group.groupKey === groupKey)
-      const fields = asOfToday(await fieldsOf(groupKey, definitionRevision), today(groupKey), true)
-      const stays = was ? withoutEmpty(await fieldsOf(groupKey, was.definitionRevision), was.values, clones) : null
+      const own = await fieldsOf(groupKey, definitionRevision), fields = asOfToday(own, today(groupKey), true)
+      // `validateBlockDocument` lets these through, because it does not know what was stored.
+      const lacks = (had: FieldValueMap | null) => emptyRequired(own, had, values, true, clones, false) ?? emptyRequired(asOfToday(own, today(groupKey), false), had, values, true, clones, false)
+      if (mayEdit && lacks(null) === undefined) continue
+      const stays = was ? withoutEmpty(await fieldsOf(groupKey, was.definitionRevision), was.values, clones) : null, missing = lacks(stays)
+      if (missing !== undefined) throw new FieldsLifecycleError('validation', 'required block field is missing', `${at}.fieldGroups.${groupKey}.${missing}`)
+      if (mayEdit) continue
       const changed = await changedReadOnly(fields, stays, withoutEmpty(fields, values, clones), `${at}.fieldGroups.${groupKey}`, clones)
       if (changed) throw new FieldValidationError(changed, 'is read-only')
     }

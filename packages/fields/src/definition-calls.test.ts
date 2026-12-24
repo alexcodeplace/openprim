@@ -89,6 +89,18 @@ describe.each(await bothDatabases())('changes of field definitions on %s', (name
     expect(seen.at(-1)).toMatchObject({ action: 'backup.restored', key: 'profile', detail: { kind: 'backupRestored' } })
   })
 
+  it('does not empty a required read-only field when a group changes', async () => {
+    const text = (key: string, more: object = {}) => ({ key, name: key, label: key, type: 'text' as const, settings: {}, ...more })
+    const tag: FieldGroup = { ...group, key: 'tag', title: 'Tag', fields: [text('code', { readOnly: true, required: true }), text('note')] }, cid = { type: 'person', id: 'cid' }
+    await calls.createFieldGroup(db, actor, { definition: tag, operationId: 'tag-1' }, options)
+    await setValues(db, { ...actor, capabilities: [...actor.capabilities, 'fields.editReadOnly'] }, cid, { tag: { code: 'C1', note: 'One' } })
+    const change = (from: string) => calls.previewFieldGroupChange(db, actor,
+      { key: 'tag', expectedVersion: 1, patch: { title: 'Tags' }, strategy: { kind: 'migrateValues', mappings: [{ from: [from], to: null }] } }, options)
+    await expect(change('code')).rejects.toMatchObject({ code: 'validation', field: 'migration.tag.code' })
+    await expect(change('note')).resolves.toMatchObject({ groupKey: 'tag' })
+    expect((await getValues(db, cid)).values).toEqual({ tag: { code: 'C1', note: 'One' } })
+  })
+
   it('does the same for documents with a block from the code', async () => {
     const badge: FieldGroup = { ...group, key: 'badge', location: [[{ parameter: 'surface', operator: 'eq', value: 'block' }]] }, codeBlocks = [defineFieldBlock({ key: 'ribbon', title: 'Ribbon', fieldGroupKeys: ['badge'] })]
     const withCode = { ...options, backups, codeBlocks }, bob = { type: 'person', id: 'bob' }, target = { kind: 'group', key: 'badge' } as const

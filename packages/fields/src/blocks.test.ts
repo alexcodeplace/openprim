@@ -222,6 +222,18 @@ describe.each(await bothDatabases())('the blocks of a record on %s', (_name, { d
     expect(await save(writer, badge('a', { note: 'Two' }))).toEqual([badge('a', { note: 'Two' })])
     await expect(save(writer, badge('a', { note: 'Two' }), badge('b', { note: 'New' }))).rejects.toMatchObject({ field: 'roots.1.fieldGroups.block_badges.code' })
 
+    // `setBlockDocument` asks for it as well, also when the block has another id now or the value is left out.
+    const set = async (actor: Actor, ...roots: InlineBlockNode[]) => {
+      const registry = await resolveFieldBlocks(db, { codeBlocks }), expectedVersion = (await getBlockDocument(db, writer, { ref }, recordOptions()))!.version
+      const document = await validateBlockDocument({ version: 1, roots }, registry, noReusable, { ...recordOptions(), actor }, blockPolicy)
+      return (await setBlockDocument(db, actor, { ref, document, registry, expectedVersion, operationId: crypto.randomUUID(), parentRevisionId: 'r' }, recordOptions())).document.roots
+    }
+    const missing = (at: string) => ({ code: 'validation', field: `${at}.fieldGroups.block_badges.code` })
+    expect(await set(writer, badge('a', { note: 'Three' }))).toEqual([badge('a', { note: 'Three' })])
+    for (const actor of [writer, system]) await expect(set(actor, badge('z', { note: 'Three' }))).rejects.toMatchObject(missing('roots.0'))
+    expect(await set(system, badge('a', { code: 'A1', note: 'Three' }))).toEqual([badge('a', { code: 'A1', note: 'Three' })])
+    for (const actor of [writer, system]) await expect(set(actor, badge('a', { note: 'Three' }))).rejects.toMatchObject(missing('roots.0'))
+
     const long = 'x'.repeat(700_000)
     expect(await save(system, badge('a', { code: 'A1', note: long }), badge('b', { code: 'B1', note: long }))).toHaveLength(2)
     expect(await save(system, badge('a', { code: 'A1', note: 'Short' }))).toHaveLength(1)
