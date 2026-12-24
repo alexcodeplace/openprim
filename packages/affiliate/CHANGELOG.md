@@ -1,5 +1,14 @@
 # @openprim/affiliate
 
+## 0.4.3
+
+### Patch Changes
+
+- Updated dependencies [a6134be]
+  - @openprim/util@0.7.0
+  - @openprim/billing@0.6.2
+  - @openprim/db@0.5.2
+
 ## 0.4.2
 
 ### Patch Changes

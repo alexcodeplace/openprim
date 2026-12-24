@@ -1,5 +1,12 @@
 # @openprim/query-react
 
+## 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [a6134be]
+  - @openprim/util@0.7.0
+
 ## 0.3.0
 
 ### Minor Changes
