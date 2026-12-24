@@ -89,8 +89,8 @@ export async function previewImport(db: ContentDb, actor: Actor, file: ContentAr
     : { plan: await inTransaction(db, (reader) => engine.planContentImport(reader, actor, authorization, bundle, input)), tooBig: undefined }
   const content = { counts, conflicts, ...(tooBig ? { tooBig } : {}) }
   if (!fields) return content
-  const input = { file: fields.file, onConflict, types: [fields.recordType], keepRecords: await keptEntries(db, mappings, fields, onConflict), remap: remapOf(mappings, fields) }
-  return { ...content, fields: await previewFieldsImport(fieldsOf(db), actor, input, fields.options) }
+  const fieldsInput = { file: fields.file, onConflict, types: [fields.recordType], keepRecords: await keptEntries(db, mappings, fields, onConflict), remap: remapOf(mappings, fields) }
+  return { ...content, fields: await previewFieldsImport(fieldsOf(db), actor, fieldsInput, fields.options) }
 }
 
 /**
