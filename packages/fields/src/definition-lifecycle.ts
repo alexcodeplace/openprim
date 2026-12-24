@@ -2173,14 +2173,59 @@ export async function prepareRestoreFieldGroupBackupD1(db: Pick<D1Client, 'execu
   return contribute(result, authority, [immutable, update, d1AssertPreviousChanges(1).getSQL(), ...data, record], [...audit, ...outbox])
 }
 
+/** What your code defines. A backup does not replace it. */
+export interface BackupRestoreSources {
+  readonly codeGroups?: readonly CodeFieldGroup[]
+  readonly codeBlocks?: readonly CodeFieldBlock[]
+  readonly codePages?: readonly CodeOptionsPage[]
+}
+
+/** The rights to restore this definition on PostgreSQL, the same as on D1. One that code owns is refused. */
+export async function assertMayRestoreDefinition(tx: FieldsLifecycleReader, kind: 'group' | 'block' | 'optionsPage', key: string, sources: BackupRestoreSources, context: FieldsContext): Promise<void> {
+  if (kind === 'group') {
+    await assertFieldsAuthorized(context, 'manageDefinitions', groupDefinitionRef(key))
+    assertGroupKeyWritable(key, sources)
+    if ((await finalGroupRow(tx, key))?.origin === 'code') throw new FieldsLifecycleError('not-found', 'field group restore is unavailable')
+    return
+  }
+  if (kind === 'block') {
+    await assertFieldsAuthorized(context, 'manageDefinitions', { entityType: 'fields-block-definition', entityId: key })
+    const { __fieldBlockLifecycleInternals: blocks } = await import('./blocks.js')
+    if (sources.codeBlocks?.some((block) => block.key === key) || (await blocks.readCurrentBlock(tx, key))?.row.origin === 'code') {
+      throw new FieldsLifecycleError('validation', 'effective block key is owned by code', key)
+    }
+    return
+  }
+  const authorized = await assertFieldsAuthorized(context, 'manageDefinitions', { entityType: 'fields-options-definition', entityId: key })
+  await assertFieldsAuthorized(context, 'write', { entityType: 'options', entityId: key })
+  const { __optionsLifecycleInternals: options } = await import('./options.js')
+  const current = await options.readDbPage(tx, key)
+  if (current) assertCapability(authorized, current.page.manageCapability)
+  if (sources.codePages?.some((page) => page.key === key) || current?.page.origin === 'code') throw new FieldsLifecycleError('validation', 'effective key is owned by code', key)
+}
+
+/** Asks for every definition and record in the backup, before anything is written. */
+async function assertMayRestoreBackup(tx: FieldsLifecycleReader, payload: FieldsBackupPayload, sources: BackupRestoreSources, context: FieldsContext) {
+  for (const { key } of payload.groupDefinitions ?? []) await assertMayRestoreDefinition(tx, 'group', key, sources, context)
+  for (const { key } of payload.blockDefinitions ?? []) await assertMayRestoreDefinition(tx, 'block', key, sources, context)
+  for (const { key, definition } of payload.optionsDefinitions ?? []) {
+    await assertMayRestoreDefinition(tx, 'optionsPage', key, sources, context)
+    assertCapability(authorizedFieldsContext(context), definition.manageCapability)
+  }
+  const migration = await assertDefinitionMigration(context, backupPayloadEntityTypes(payload)), refs = new Map<string, EntityRef>()
+  for (const { ref } of [...(payload.values ?? []), ...(payload.blockDocuments ?? []), ...(payload.revisions ?? [])]) refs.set(restoreTargetKey(ref), ref)
+  for (const ref of refs.values()) await assertFieldsAuthorized(context, 'write', ref)
+  for (const { id } of payload.reusableBlocks ?? []) await assertFieldsAuthorized(context, 'write', { entityType: 'reusableBlock', entityId: id })
+  return migration
+}
+
 export async function previewBackupRestoreOnPostgres(
-  tx: FieldsTransaction, manifest: FieldsBackupManifest, context: FieldsContext, backups: FieldsBackupStore,
+  tx: FieldsTransaction, manifest: FieldsBackupManifest, context: FieldsContext, backups: FieldsBackupStore, sources: BackupRestoreSources = {},
 ): Promise<Omit<FieldsBackupRestoreResult, 'operationId'>> {
-  await assertFieldsAuthorized(context, 'manageDefinitions', { entityType: 'fields-definition', entityId: manifest.id })
   const snapshot = await backups.read(tx, manifest)
   if (!manifestsEqual(snapshot.manifest, manifest)) throw new FieldsLifecycleError('backup-invalid', 'backup payload manifest does not match the manifest')
   const payload = await parseFieldsBackupPayload(snapshot.payload)
-  await assertDefinitionMigration(context, backupPayloadEntityTypes(payload))
+  await assertMayRestoreBackup(tx, payload, sources, context)
   return Object.freeze({ manifestId: manifest.id, destinationCorpusHash: await fieldsBackupDestinationHash(tx, payload), restoredCounts: restoredPayloadCounts(payload) })
 }
 
@@ -2192,9 +2237,10 @@ export async function restoreFieldsBackup(
   context: FieldsContext,
   effects: FieldsDestructiveEffects,
   backups: FieldsBackupStore,
+  sources: BackupRestoreSources = {},
 ): Promise<FieldsBackupRestoreResult> {
   assertActiveFieldsTransaction(tx)
-  const authorized = await assertFieldsAuthorized(context, 'manageDefinitions', { entityType: 'fields-definition', entityId: manifest.id })
+  const authorized = authorizedFieldsContext(context)
   let verified: FieldsBackupManifest
   try {
     verified = await backups.verify(tx, manifest.id, manifest.scopeHash, manifest.corpusVersion, manifest.corpusHash, manifest.itemCounts)
@@ -2207,8 +2253,7 @@ export async function restoreFieldsBackup(
   catch { throw new FieldsLifecycleError('backup-invalid', 'backup payload could not be read') }
   if (!snapshot || !manifestsEqual(snapshot.manifest, verified)) throw new FieldsLifecycleError('backup-invalid', 'backup payload manifest does not match verified manifest')
   const payload = await parseFieldsBackupPayload(snapshot.payload)
-  const entityTypes = backupPayloadEntityTypes(payload)
-  const migration = await assertDefinitionMigration(context, entityTypes)
+  const migration = await assertMayRestoreBackup(tx, payload, sources, context)
   const requestHash = await fieldsRequestHash({ manifestId: manifest.id, destinationCorpusHash })
   const replay = await readFieldsReceipt(tx, operationId)
   if (replay) {
@@ -2222,28 +2267,20 @@ export async function restoreFieldsBackup(
   const actualDestinationHash = await fieldsBackupDestinationHash(tx,payload)
   if (actualDestinationHash !== destinationCorpusHash) throw new FieldsLifecycleError('corpus-drift', 'backup restore destination changed')
 
-  // Authorize every parent entity before the first state mutation.
-  const refs = new Map<string,EntityRef>()
-  for (const item of payload.values ?? []) refs.set(restoreTargetKey(item.ref),item.ref)
-  for (const item of payload.blockDocuments ?? []) refs.set(restoreTargetKey(item.ref),item.ref)
-  for (const item of payload.revisions ?? []) refs.set(restoreTargetKey(item.ref),item.ref)
-  for (const ref of refs.values()) await assertFieldsAuthorized(context, 'write', ref)
-  for (const item of payload.reusableBlocks ?? []) await assertFieldsAuthorized(context,'write',{entityType:'reusableBlock',entityId:item.id})
-
-  // Validate dependency identities before mutation using the destination plus payload definitions.
+  // Validate dependency identities before mutation using the destination, the code and the payload.
   const currentGroupRows = await finalGroupRows(tx)
   const availableGroups = new Set(currentGroupRows.filter((row)=>lifecycleBool(row.active)).map((row)=>row.key))
   for (const item of payload.groupDefinitions ?? []) availableGroups.add(item.key)
   const currentBlockRows = await lifecycleExecute<Record<string,unknown>>(tx,sql`SELECT key,active FROM field_block_definitions`)
   const availableBlocks = new Set(currentBlockRows.filter((row)=>lifecycleBool(row.active)).map((row)=>String(row.key)))
-  for (const item of payload.blockDefinitions ?? []) availableBlocks.add(item.key)
+  for (const item of [...(sources.codeBlocks ?? []), ...(payload.blockDefinitions ?? [])]) availableBlocks.add(item.key)
   for (const item of payload.blockDefinitions ?? []) {
     for (const groupKey of item.definition.fieldGroupKeys) if(!availableGroups.has(groupKey)) throw new FieldsLifecycleError('backup-invalid',`backup block ${item.key} references missing field group ${groupKey}`)
     for (const parent of item.definition.parent ?? []) if(!availableBlocks.has(parent)) throw new FieldsLifecycleError('backup-invalid',`backup block ${item.key} references missing parent ${parent}`)
     for (const ancestor of item.definition.ancestor ?? []) if(!availableBlocks.has(ancestor)) throw new FieldsLifecycleError('backup-invalid',`backup block ${item.key} references missing ancestor ${ancestor}`)
   }
   const currentOptionsRows = await lifecycleExecute<Record<string,unknown>>(tx,sql`SELECT key FROM field_options_definitions WHERE active=true`), availableOptions = new Set(currentOptionsRows.map((row)=>String(row.key)))
-  for (const item of payload.optionsDefinitions ?? []) availableOptions.add(item.key)
+  for (const item of [...(sources.codePages ?? []), ...(payload.optionsDefinitions ?? [])]) availableOptions.add(item.key)
   for (const item of payload.optionsDefinitions ?? []) if(item.definition.parentKey&&!availableOptions.has(item.definition.parentKey)) throw new FieldsLifecycleError('backup-invalid',`backup options page ${item.key} references missing parent ${item.definition.parentKey}`)
 
   const groupRevisions = new Map<string,number>(), blockRevisions = new Map<string,number>()
@@ -2292,7 +2329,7 @@ export async function restoreFieldsBackup(
   const persistedReusableResolver=blocksModule.createReusableBlockResolver(tx)
   const deletedReusable = new Set((payload.reusableBlocks ?? []).filter(item => item.deletedAt).map(item => item.id))
   const reusableResolver: import('./blocks.js').ReusableBlockResolver={resolve:async(id:string,ctx:FieldsContext)=>deletedReusable.has(id)?null:remappedReusable.get(id)??persistedReusableResolver.resolve(id,ctx)}
-  const registry=await blocksModule.resolveFieldBlocks(tx)
+  const registry=await blocksModule.resolveFieldBlocks(tx,{codeBlocks:sources.codeBlocks})
 
   for (const item of payload.blockDocuments ?? []) {
     const document=remapBlockDocument(item.document,groupRevisions,blockRevisions) as import('./blocks.js').BlockDocument
