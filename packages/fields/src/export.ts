@@ -26,7 +26,7 @@ import {
 } from './definition-lifecycle.js'
 import { __optionsLifecycleInternals, type FieldsReader, type OptionsPageDefinition } from './options.js'
 import { __fieldBlockLifecycleInternals, createReusableBlockResolver, parseBlockDocument, resolveFieldBlocks,
-  validateBlockDocument, DEFAULT_BLOCK_POLICY, type FieldBlockDefinition } from './blocks.js'
+  validateBlockDocument, STORED_BLOCK_POLICY, type FieldBlockDefinition } from './blocks.js'
 import { resolveFieldDefinitionVersion } from './definitions.js'
 import { FieldsImportError, type FieldsExportManifest, type FieldsRevisionExport, type FieldDefinitionVersionExport, type FieldBlockDefinitionVersionExport } from './import.js'
 import { cloneSourceKey, createPortableCloneProjector, portableClonePins, type CloneSourcePin } from './portable-clones.js'
@@ -265,7 +265,7 @@ async function readRevisionValues(
     values[key] = redactedGroupValues(group, record(value, `revision.${key}`), registry, ref, Object.freeze([key]) as FieldPath, omissions)
   }
   const block = row.blockDocument === null ? undefined
-    : parseBlockDocument(JSON.stringify(parseJson(row.blockDocument, 'revision block')), DEFAULT_BLOCK_POLICY)
+    : parseBlockDocument(JSON.stringify(parseJson(row.blockDocument, 'revision block')), STORED_BLOCK_POLICY)
   return { pinned, source, values: Object.freeze(values), block }
 }
 
@@ -347,9 +347,9 @@ async function projectBackupDocuments(db: FieldsReader, historyRows: readonly Re
   const blockRegistry = documentRows.length > 0 || historyRows.some(row => row.blockDocument !== null) ? await resolveFieldBlocks(db) : undefined
   const reusableResolver = createReusableBlockResolver(db)
   async function validatedDocument(value: unknown) {
-    const document = parseBlockDocument(JSON.stringify(parseJson(value, 'backup document')), DEFAULT_BLOCK_POLICY)
+    const document = parseBlockDocument(JSON.stringify(parseJson(value, 'backup document')), STORED_BLOCK_POLICY)
     await validateBlockDocument(document, blockRegistry!, reusableResolver, context,
-      preserveMetadata ? { ...DEFAULT_BLOCK_POLICY, allowUnknownPreserved: true } : DEFAULT_BLOCK_POLICY)
+      preserveMetadata ? { ...STORED_BLOCK_POLICY, allowUnknownPreserved: true } : STORED_BLOCK_POLICY)
     return document as unknown as FieldStorageValue
   }
   for (const row of historyRows) {
@@ -635,7 +635,7 @@ async function readFields(
     for (const entity of readable) {
       const [row] = d1 ? documentsByEntity.get(refKey(entity)) ?? [] : await readDocuments(db, oneRef(entity))
       if (row) blockDocuments.push(Object.freeze({
-        sourceRef: entity, document: parseBlockDocument(JSON.stringify(parseJson(row.document, 'block document')), DEFAULT_BLOCK_POLICY),
+        sourceRef: entity, document: parseBlockDocument(JSON.stringify(parseJson(row.document, 'block document')), STORED_BLOCK_POLICY),
         version: String(row.version), definitionVersions: definitionVersions(row.definitionVersions),
       }))
     }

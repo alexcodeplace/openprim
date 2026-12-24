@@ -27,6 +27,6 @@ The calls that prepared a part of a D1 batch are gone. Use these, or put several
 - New in `@openprim/fields`: `saveBlocks`, `recordOptions`, and `parentRevisionId` for `listFieldsRevisions`, which finds the fields that belong to one version of yours.
 - New in `@openprim/content`: `updateEntry` and `restoreRevision` take a `revisionId` of yours for the version that they keep.
 
-Somebody who may change an entry with a password, but has no `readProtected`, gets it with empty body, fields and blocks, and `textHidden: true`. `saveEntry` refuses `body` and `blocks` from them, and `updateEntry` refuses an empty `body`, so the text stays.
+Somebody who may change an entry with a password, but has no `readProtected`, gets it with empty body, fields and blocks, and `textHidden: true`. They can fill in a text, a field or blocks that are empty. A change of one that has something in it already is refused with `code: 'text-hidden'` (`CONTENT_TEXT_HIDDEN`, 422), also a list with rows, and also the `body` in `updateEntry`. Send only what they filled in.
 
 On D1, `saveEntry` keeps the fields and blocks as one version, which can have about 1.9 MB. For an entry with more, it refuses. Shorten a field with `setValues` first, which keeps no version.

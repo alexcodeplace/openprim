@@ -1,12 +1,12 @@
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
-  defineFieldBlock, isFieldValidationError, pushSchema as pushFields, registerFieldGroups, setValues,
+  DEFAULT_BLOCK_POLICY, defineFieldBlock, isFieldValidationError, pushSchema as pushFields, registerFieldGroups, setValues,
   type BlockDocument, type FieldGroup, type FieldsDb,
 } from '@openprim/fields'
 import { isPermissionDeniedError, type Actor } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
-import { listRevisions, setEntryPassword, updateEntry } from './entries.js'
+import { listRevisions, restoreRevision, setEntryPassword, updateEntry } from './entries.js'
 import type { ContentPasswordAdapter } from './model.js'
 import { registerContentTypes } from './register.js'
 import { pushSchema } from './tables.js'
@@ -19,6 +19,7 @@ const about: FieldGroup = {
     { key: 'lead', name: 'lead', label: 'Lead', type: 'text', settings: { maxLength: 20 } },
     { key: 'place', name: 'place', label: 'Place', type: 'text', settings: {} },
     { key: 'rank', name: 'rank', label: 'Rank', type: 'number', readOnly: true, settings: {} },
+    { key: 'stops', name: 'stops', label: 'Stops', type: 'repeater', settings: { fields: [{ key: 'name', name: 'name', label: 'Name', type: 'text', settings: {} }] } },
   ],
 }
 const teaser: FieldGroup = {
@@ -88,13 +89,24 @@ describe.each(await bothDatabases())('an entry with its fields on %s', (_databas
 
   it('takes an entry with many blocks, and with blocks in blocks', async () => {
     type Block = BlockDocument['roots'][number]
+    const allowing = { ...options, blockPolicy: { ...DEFAULT_BLOCK_POLICY, maxChildren: 400, maxDepth: 40 } }
     const nested = (depth: number): Block => ({ ...heroes('Inside').roots[0]!, id: `inside-${depth}`, ...(depth > 0 ? { children: [nested(depth - 1)] } : {}) } as Block)
     const blocks: BlockDocument = { version: 1, roots: [...heroes(...Array.from({ length: 60 }, (_, index) => `Hello ${index}`)).roots, nested(15)] }
     const first = await start({ blocks }), { id } = first.entry
     expect(first.blocks).toEqual(blocks)
     const second = await saveEntry(db, writer, id, { blocks: heroes('Few') }, { ...options, version: first.version })
     const [old] = await versions(id)
-    expect((await restoreEntryVersion(db, writer, id, old!.id, { ...options, version: second.version })).blocks).toEqual(blocks)
+    const back = await restoreEntryVersion(db, writer, id, old!.id, { ...options, version: second.version })
+    expect(back.blocks).toEqual(blocks)
+
+    // More than the default allows, with a policy of the app.
+    const more: BlockDocument = { version: 1, roots: [...heroes(...Array.from({ length: 300 }, (_, index) => `Hello ${index}`)).roots, nested(35)] }
+    await expect(saveEntry(db, writer, id, { blocks: more }, { ...options, version: back.version })).rejects.toMatchObject({ code: 'validation' })
+    const large = await saveEntry(db, writer, id, { blocks: more }, { ...allowing, version: back.version })
+    expect(large.blocks).toEqual(more)
+    expect(await loadEntry(db, writer, id)).toEqual(large)
+    const small = await saveEntry(db, writer, id, { title: 'Two', blocks: heroes('Few') }, { ...options, version: large.version }), [kept] = await versions(id)
+    expect((await restoreEntryVersion(db, writer, id, kept!.id, { ...options, version: small.version })).blocks).toEqual(more)
   })
 
   it('tells what somebody else saved in the meantime', async () => {
@@ -223,6 +235,11 @@ describe.each(await bothDatabases())('an entry with its fields on %s', (_databas
     const { version } = (await loadEntry(db, writer, id))!, [last] = await versions(id), again = { ...options, version, operationId: crypto.randomUUID() }
     const back = await restoreEntryVersion(db, writer, id, last!.id, again)
     expect(await restoreEntryVersion(db, writer, id, last!.id, again)).toEqual(back)
+
+    // Only the entry went back with this id, so its fields and blocks still have to.
+    const plain = { ...options, operationId: crypto.randomUUID() }, onlyEntry = await restoreRevision(db, writer, id, last!.id, { ...plain, version: back.entry.updatedAt })
+    await expect(restoreEntryVersion(db, writer, id, last!.id, { ...plain, version: back.version })).rejects.toMatchObject(reused)
+    expect(await loadEntry(db, writer, id)).toMatchObject({ entry: { updatedAt: onlyEntry.updatedAt }, fields: back.fields, blocks: back.blocks })
   })
 
   it('gives nothing to somebody who may not edit it', async () => {
@@ -233,7 +250,8 @@ describe.each(await bothDatabases())('an entry with its fields on %s', (_databas
   })
 
   it('shows the text behind a password only to who may read it', async () => {
-    const { entry: { id } } = await start({ body: 'Secret' }), hidden = { fields: {}, blocks: { version: 1, roots: [] }, textHidden: true }
+    const stops = [{ rowId: 'first', values: { name: 'Rome' } }]
+    const { entry: { id } } = await start({ body: 'Secret', fields: { about: { lead: 'First', stops } } }), hidden = { fields: {}, blocks: { version: 1, roots: [] }, textHidden: true }
     await setEntryPassword(db, writer, id, 'open', { passwords })
     const seen = (await loadEntry(db, writer, id))!
     expect(seen).toMatchObject({ entry: { title: 'One', body: '' }, ...hidden })
@@ -243,18 +261,34 @@ describe.each(await bothDatabases())('an entry with its fields on %s', (_databas
       expect(await saveEntry(db, writer, id, { fields: { about: { place: 'Oslo' } } }, onlyFields)).toMatchObject({ entry: { title: 'Two', body: '' }, ...hidden })
     }
     const empty = (await loadEntry(db, writer, id))!, back = { ...options, version: empty.version }
-    for (const change of [{ title: 'Three', body: empty.entry.body, fields: empty.fields, blocks: empty.blocks }, { blocks: heroes('Mine') }, { fields: empty.fields, body: '' }]) {
-      await expect(saveEntry(db, writer, id, change, back)).rejects.toMatchObject({ code: 'validation', field: 'blocks' in change ? 'blocks' : 'body' })
-    }
-    await expect(updateEntry(db, writer, id, { title: 'Three', body: '' }, options)).rejects.toMatchObject({ code: 'validation', field: 'body' })
+    for (const [field, change] of [
+      ['blocks', { title: 'Three', body: empty.entry.body, fields: empty.fields, blocks: empty.blocks }], ['blocks', { blocks: heroes('Mine') }], ['body', { fields: empty.fields, body: '' }],
+      ['about.stops', { fields: { about: { stops: [] } } }], ['about.stops', { fields: { about: { stops: [{ rowId: 'mine', values: { name: 'Oslo' } }] } } }],
+      ['about.place', { fields: { about: { place: 'Bergen' } } }], ['about.lead', { title: 'Three', fields: { about: { lead: null } } }],
+    ] as const) await expect(saveEntry(db, writer, id, change, back), field).rejects.toMatchObject({ code: 'text-hidden', field })
+    for (const body of ['', 'Mine']) await expect(updateEntry(db, writer, id, { title: 'Three', body }, options)).rejects.toMatchObject({ code: 'text-hidden', field: 'body' })
     await expect(updateEntry(db, { userId: 'reader', capabilities: ['article.read'] }, id, { body: '' }, options)).rejects.toMatchObject(denied)
     const reader = { ...writer, capabilities: [...writer.capabilities, 'article.readProtected'] }
     const all = (await loadEntry(db, reader, id))!
-    expect(all).toMatchObject({ entry: { title: 'Two', body: 'Secret' }, fields: { about: { lead: 'First', place: 'Oslo' } }, blocks: heroes('Hello') })
+    expect(all).toMatchObject({ entry: { title: 'Two', body: 'Secret' }, fields: { about: { lead: 'First', place: 'Oslo', stops } }, blocks: heroes('Hello') })
     expect(all).not.toHaveProperty('textHidden')
 
     const [kept] = (await versions(id)).slice(-1)
     expect(await restoreEntryVersion(db, writer, id, kept!.id, { ...options, version: all.version })).toMatchObject({ entry: { title: 'One', body: '' }, ...hidden })
-    expect(await loadEntry(db, reader, id)).toMatchObject({ entry: { title: 'One', body: 'Secret' }, fields: { about: { lead: 'First', place: 'Rome' } }, blocks: heroes('Hello') })
+    expect(await loadEntry(db, reader, id)).toMatchObject({ entry: { title: 'One', body: 'Secret' }, blocks: heroes('Hello') })
+    expect((await loadEntry(db, reader, id))!.fields).toEqual({ about: { lead: 'First', stops } })
+  })
+
+  it('lets somebody who may not read the text fill in what is empty', async () => {
+    const { entry: { id } } = await start({ fields: undefined, blocks: undefined })
+    await setEntryPassword(db, writer, id, 'open', { passwords })
+    const mine = { body: 'Mine', fields: { about: { stops: [{ rowId: 'mine', values: { name: 'Oslo' } }] } }, blocks: heroes('Mine') }
+    const once = { ...options, version: (await loadEntry(db, writer, id))!.version, operationId: crypto.randomUUID() }
+    const saved = await saveEntry(db, writer, id, mine, once)
+    expect(saved).toMatchObject({ entry: { body: '' }, fields: {}, textHidden: true })
+    expect(await saveEntry(db, writer, id, mine, once)).toEqual(saved)
+    await expect(saveEntry(db, writer, id, mine, { ...options, version: saved.version })).rejects.toMatchObject({ code: 'text-hidden' })
+    const reader = { ...writer, capabilities: [...writer.capabilities, 'article.readProtected'] }
+    expect(await loadEntry(db, reader, id)).toMatchObject({ entry: { body: 'Mine' }, fields: mine.fields, blocks: mine.blocks })
   })
 })
