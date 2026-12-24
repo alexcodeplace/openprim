@@ -494,7 +494,8 @@ import { createFirstAdmin, pushSchema } from '@openprim/auth/first-admin'
 
 await pushSchema(db) // creates the table, once
 const first = createFirstAdmin({
-  db, dialect: 'postgres', scope: 'site-setup', role: 'admin', pepper: env.PASSWORD_PEPPER,
+  db, dialect: 'postgres', scope: 'site-setup', pepper: env.PASSWORD_PEPPER,
+  roles, role: 'admin', // the list that you give to createCustomAuth, and the one role that they get
   page: 'https://app.example.com/install', // the link adds #proof=…
   mail, from: 'setup@example.com', rateLimit: env.SETUP_LIMITER,
 })
@@ -506,7 +507,7 @@ if (claim) await db.transaction((tx) => first.provisionPostgres(tx, claim, passw
 
 On D1, `dialect` is `sqlite` and `await first.prepareD1(db, claim, password)` gives you the statements for `db.batch`. Put your own first rows into the
 same transaction or batch, and a site is set up as a whole or not at all. The transaction can be at `READ COMMITTED`, which is the default, or at
-`SERIALIZABLE`. `role` has to be on the list of `roles` that you give to `createCustomAuth`.
+`SERIALIZABLE`. A `role` that is not in `roles` is an error before the first link goes out.
 
 ## Better Auth: no JWT with every session
 
