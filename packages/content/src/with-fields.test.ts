@@ -104,10 +104,10 @@ describe.each(await bothDatabases())('an entry with its fields on %s', (_databas
     expect(others).toEqual([])
 
     const back = await restoreEntryVersion(db, writer, id, old!.id, { ...options, version: second.version })
-    expect(back).toMatchObject({ entry: { title: 'One' }, fields: first.fields, blocks: first.blocks })
+    expect([back.entry.title, back.fields, back.blocks]).toEqual(['One', first.fields, first.blocks])
     const kept = (await versions(id)).find((version) => version.id !== old!.id)!
     const forward = await restoreEntryVersion(db, writer, id, kept.id, { ...options, version: back.version })
-    expect(forward).toMatchObject({ entry: { title: 'Two' }, fields: second.fields, blocks: second.blocks })
+    expect([forward.entry.title, forward.fields, forward.blocks]).toEqual(['Two', second.fields, second.blocks])
     await expect(restoreEntryVersion(db, writer, id, old!.id, { ...options, version: back.version })).rejects.toMatchObject(stale)
     await expect(restoreEntryVersion(db, onlyText, id, old!.id, { ...options, version: forward.version })).rejects.toSatisfy(isPermissionDeniedError)
     expect(await loadEntry(db, writer, id)).toEqual(forward)
