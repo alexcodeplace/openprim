@@ -213,6 +213,11 @@ describe('MenuEditor', () => {
     await waitFor(() => expect(screen.getByLabelText('Home')).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: 'Remove Home' }))
     await waitFor(() => expect(client.removeItem).toHaveBeenCalledWith('i1'))
+    // The keyboard goes on at the next entry, and after the last one at the field for a new one.
+    expect(document.activeElement).toBe(screen.getByLabelText('About'))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove About' }))
+    await waitFor(() => expect(client.removeItem).toHaveBeenCalledWith('i2'))
+    expect(document.activeElement).toBe(screen.getByLabelText('New item label'))
   })
 
   it('offers only injected availableTargets in the entity picker', async () => {

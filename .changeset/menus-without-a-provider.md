@@ -12,4 +12,6 @@
 | `useMenuTree('main', { initialData })` | `useMenuTree(client, 'main', { initialData })` |
 
 - Both hooks say with `pending` that a change is on its way.
-- A failed `createMenu`, `updateMenu` or `updateItem` is in `error`, too. Nobody has to catch what is in `error` already.
+- A failed `createMenu`, `updateMenu` or `updateItem` is in `error`, too. An error shows up once: in `error` when your screen uses it, and nobody has to catch it then. Otherwise the call throws it to your `Button` or `Form`, and to the browser when nobody waits.
+- **Make the client once,** outside your components or with `useMemo`. Another client starts again and shows nothing of the one before, so one that is new in every render ends in an error that says so. If somebody else can sign in without a new page, give the screen the user as its `key`.
+- A failed change takes back only itself, and the keyboard goes on at the next entry after one is removed.

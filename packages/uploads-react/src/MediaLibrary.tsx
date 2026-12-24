@@ -55,7 +55,7 @@ export function MediaLibrary({ client, onSelect, className, allowDelete = true }
 
       {lib.error ? <p role="alert">{lib.error.message}</p> : null}
 
-      {!lib.loading && !lib.error && lib.items.length === 0 ? (
+      {!lib.loading && !lib.error && !lib.hasMore && lib.items.length === 0 ? (
         <p>No media yet. Upload an image to begin.</p>
       ) : (
         <ul

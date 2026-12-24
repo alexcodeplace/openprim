@@ -41,7 +41,8 @@ The same calls work on Postgres and on Cloudflare D1. The example runs on PGlite
 - `setValues` keeps the fields that you leave out, and `null` removes one. With `version`, it does not overwrite what somebody else saved in the meantime.
 - `onChange` returns queries of yours, for example for an audit log. They are saved together with the values.
 - `removeValues` deletes all fields of a record that you delete.
-- A field with `readOnly` changes only when `actor` has the right `fields.editReadOnly`, or is `system` from `@openprim/util/actor`. That goes for blocks and for going back to a version, too. A new block or row can have the `defaultValue` of the field.
+- A field with `readOnly` changes only when `actor` has the right `fields.editReadOnly`, or is `system` from `@openprim/util/actor`. Without it, a save that changes one throws `FieldValidationError`. That goes for blocks and options pages, too. A new block or row can have the `defaultValue` of the field.
+- Going back to a version with `restoreFieldsRevision` keeps today's value of read-only fields for somebody without that right. In a block or row that was gone, they get their default, or nothing. `kept` in the answer names them, for example `['sale.price']`, so your page can say so.
 - Rich text needs `sanitize`, a function that cleans HTML.
 
 You check whether someone may see or change a record. `setValues` and `removeValues` only ask for the right `fields.edit`, and `getValues` asks for nothing.

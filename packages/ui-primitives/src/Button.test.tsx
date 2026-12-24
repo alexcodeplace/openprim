@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { axe } from 'vitest-axe'
 import { Button } from './Button'
+import { useCall } from '@openprim/util/react'
 import { ToastProvider } from './Toast'
 
 describe('Button', () => {
@@ -114,6 +115,40 @@ describe('Button', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Speichern' })) })
     expect(await screen.findByText('Das ging nicht.')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Schließen' })).toBeTruthy()
+  })
+
+  describe('with a hook that has the error, too', () => {
+    const refuse = async () => { throw new Error('You may not do this.') }
+    function Delete({ shows }: { shows: boolean }) {
+      const call = useCall(refuse)
+      return <><Button onClick={() => call.run()}>Delete</Button>{shows && call.error ? <p>{call.error.message}</p> : null}</>
+    }
+    const click = async () => { await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete' })) }) }
+
+    it.each([[true], [false]])('shows it once (the screen uses `error`: %s)', async (shows) => {
+      render(<ToastProvider><Delete shows={shows} /></ToastProvider>)
+      await click()
+      expect(await screen.findAllByText('You may not do this.')).toHaveLength(1)
+      expect(screen.queryAllByRole('button', { name: 'Dismiss notification' })).toHaveLength(shows ? 0 : 1)
+    })
+
+    it.each([[true, 0], [false, 1]])('without a ToastProvider the browser reports what nobody shows (the screen uses `error`: %s)', async (shows, reported) => {
+      // Vitest listens too, and would fail the run.
+      const others = process.listeners('unhandledRejection')
+      process.removeAllListeners('unhandledRejection')
+      const unhandled = vi.fn()
+      process.on('unhandledRejection', unhandled)
+      try {
+        render(<Delete shows={shows} />)
+        await click()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(unhandled).toHaveBeenCalledTimes(reported)
+        expect(screen.queryAllByText('You may not do this.')).toHaveLength(shows ? 1 : 0)
+      } finally {
+        process.removeAllListeners('unhandledRejection')
+        for (const other of others) process.on('unhandledRejection', other)
+      }
+    })
   })
 
   it('says at once that `done` needs a place for its message', () => {

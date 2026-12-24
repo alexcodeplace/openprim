@@ -12,6 +12,7 @@ The hooks of a shop take the client as their first argument, so nothing has to s
 | Before | After |
 |---|---|
 | `<CatalogProvider client={client}>`, `<OrdersProvider client={client}>`, `<ReviewsProvider client={client}>`, `<MarketplaceProvider client={client}>` | gone. Pass the client to the hook |
+| a client that is made in the component is fine | make it once, outside the component |
 | `CatalogProviderError`, `OrdersProviderError`, `ReviewsProviderError`, `MarketplaceProviderError`, and `isCatalogProviderError`, `isOrdersProviderError`, `isReviewsProviderError`, `isMarketplaceProviderError` | gone |
 | the types `MarketplaceContextValue` and `AsyncResource`, and `useReviewsClient` | gone. `Loaded` and `List` of `@openprim/util/react` are the types of what the hooks give back |
 | the old record stays while the hook loads another one, also beside an error | it goes at once. Pass `keepData: true` beside `initialData` to keep it while the new one loads |
@@ -57,4 +58,6 @@ The hooks of a shop take the client as their first argument, so nothing has to s
 | their `optimistic` and `reset()`, and the type `OptimisticVendor` | gone |
 | their `error` is `undefined` without an error | `null` |
 
-Nobody has to catch an error that is in `error` already: `onClick={() => submit(review)}` is enough. Whoever waits for the call still gets it.
+An error shows up once: in `error` when your screen uses it, and nobody has to catch it then. Otherwise the call throws it to your `Button` or `Form`, and to the browser when nobody waits.
+
+**Make the client once,** outside your components or with `useMemo`. Another client starts again and shows nothing of the one before, so one that is new in every render ends in an error that says so. If somebody else can sign in without a new page, give the screen the user as its `key`.

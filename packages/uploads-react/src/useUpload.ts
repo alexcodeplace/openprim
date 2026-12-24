@@ -1,3 +1,4 @@
+import { useCall } from '@openprim/util/react'
 import { useCallback, useRef, useState } from 'react'
 import type { MediaClient, MediaItem } from './client.js'
 import { UploadInFlightError } from './errors.js'
@@ -10,49 +11,52 @@ export interface UseUploadResult {
   progress: number
   /** The last file, once it has arrived. */
   item: MediaItem | null
-  error: Error | null
+  readonly error: Error | null
   reset(): void
 }
 
-export function useUpload(client: MediaClient): UseUploadResult {
-  const [pending, setPending] = useState(false)
-  const [progress, setProgress] = useState(0)
-  const [item, setItem] = useState<MediaItem | null>(null)
-  const [error, setError] = useState<Error | null>(null)
-  const clientRef = useRef(client)
-  clientRef.current = client
-  const inFlightRef = useRef(false)
+interface Sent {
+  /** Through whom it was sent. Another client may stand for another person. */
+  client: MediaClient
+  progress: number
+  item: MediaItem | null
+}
 
-  const reset = useCallback(() => {
-    setError(null)
-    setItem(null)
-    setProgress(0)
+export function useUpload(client: MediaClient): UseUploadResult {
+  const nothing: Sent = { client, progress: 0, item: null }
+  const [state, setState] = useState(nothing)
+  const { progress, item } = state.client === client ? state : nothing
+  const latest = useRef(client)
+  latest.current = client
+  const inFlight = useRef<MediaClient | null>(null)
+
+  const show = useCallback((from: MediaClient, next: Partial<Sent>) => {
+    if (latest.current !== from) return
+    setState((before) => ({ ...(before.client === from ? before : { progress: 0, item: null }), ...next, client: from }))
   }, [])
 
-  const upload = useCallback((file: File, opts?: { signal?: AbortSignal }): Promise<MediaItem> => {
-    const work = (async () => {
-      if (inFlightRef.current) throw new UploadInFlightError()
-      inFlightRef.current = true
-      setPending(true)
-      reset()
-      try {
-        const sent = await clientRef.current.upload(file, { signal: opts?.signal, onProgress: setProgress })
-        setProgress(1)
-        setItem(sent)
-        return sent
-      } catch (e) {
-        const err = e instanceof Error ? e : new Error(String(e))
-        setError(err)
-        throw err
-      } finally {
-        inFlightRef.current = false
-        setPending(false)
-      }
-    })()
-    // It is in `error`, too, so nobody has to catch it who does not wait.
-    work.catch(() => undefined)
-    return work
-  }, [reset])
+  const call = useCall(async (file: File, opts?: { signal?: AbortSignal }) => {
+    show(client, { progress: 0, item: null })
+    try {
+      const sent = await client.upload(file, { signal: opts?.signal, onProgress: (done) => show(client, { progress: done }) })
+      show(client, { progress: 1, item: sent })
+      return sent
+    } finally {
+      if (inFlight.current === client) inFlight.current = null
+    }
+  }, [client])
+  const { run, pending, forget } = call
 
-  return { upload, pending, progress, item, error, reset }
+  const upload = useCallback((file: File, opts?: { signal?: AbortSignal }): Promise<MediaItem> => {
+    // Nothing changes for the file that is on its way, so this is not in `error`.
+    if (inFlight.current === latest.current) return Promise.reject(new UploadInFlightError())
+    inFlight.current = latest.current
+    return run(file, opts)
+  }, [run])
+  const reset = useCallback(() => {
+    forget()
+    show(latest.current, { progress: 0, item: null })
+  }, [forget, show])
+
+  return { upload, pending, progress, item, reset, get error() { return call.error } }
 }

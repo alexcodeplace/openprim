@@ -1,12 +1,13 @@
 import { sql } from 'drizzle-orm'
 import { can, type Actor } from '@openprim/util/actor'
-import type { BlockDocument, BlockNode, InlineBlockNode } from './blocks.js'
+import type { BlockDocument, BlockFieldGroupValue, BlockNode, InlineBlockNode } from './blocks.js'
 import { fieldsRequestHash } from './definition-lifecycle.js'
 import { fieldsImportSessionIsVisible, resolveFieldDefinitionVersion } from './definitions.js'
 import { FieldValidationError } from './errors.js'
 import { rowsOf, type Reader } from './one-write.js'
 import { parseFieldGroupDefinition, type AnyFieldDefinition, type FieldGroup, type FlexibleLayout } from './schema.js'
-import type { CloneDefinitionResolver, FieldValueMap, FlexibleRow, RepeaterRow } from './values.js'
+import { createFieldTypeRegistry, type FieldsContext } from './types.js'
+import { validateFieldValue, type CloneDefinitionResolver, type FieldValueMap, type FlexibleRow, type RepeaterRow } from './values.js'
 
 type Fields = readonly AnyFieldDefinition[]
 type Clones = CloneDefinitionResolver | undefined
@@ -61,31 +62,29 @@ const mapIn = (value: unknown): FieldValueMap => typeof value === 'object' && va
 const sameRow = (rows: unknown, { rowId, layoutKey }: Row) => rowsIn(rows).find((row) => row.rowId === rowId && row.layoutKey === layoutKey)
 
 /**
- * The first read-only field that has another value than before. In something new, such as a new row or block (`before` is `null`), it can
+ * The read-only fields that have another value than before. In something new, such as a new row or block (`before` is `null`), they can
  * be empty or have the default of the field.
  */
-export async function changedReadOnly(fields: Fields, before: FieldValueMap | null, after: FieldValueMap, path: string, clones: Clones): Promise<string | null> {
+async function readOnlyChanges(fields: Fields, before: FieldValueMap | null, after: FieldValueMap, path: string, clones: Clones): Promise<string[]> {
+  const changes: string[] = []
   for (const field of fields) {
     const is = after[field.key], at = `${path}.${field.key}`
     const was = before ? before[field.key] : is === undefined ? undefined : field.defaultValue
     if (field.readOnly) {
-      if (await fieldsRequestHash(was ?? null) !== await fieldsRequestHash(is ?? null)) return at
-      continue
-    }
-    if (!HOLDS_FIELDS.has(field.type)) continue
-    if (field.type === 'group' || field.type === 'clone') {
-      const changed = await changedReadOnly(fieldsIn(field, clones), before && mapIn(was), mapIn(is), at, clones)
-      if (changed) return changed
-      continue
-    }
-    for (const [index, row] of rowsIn(is).entries()) {
-      const old = before && sameRow(was, row)
-      const changed = await changedReadOnly(fieldsIn(field, clones, row), old ? old.values : null, row.values, `${at}.${index}`, clones)
-      if (changed) return changed
+      if (await fieldsRequestHash(was ?? null) !== await fieldsRequestHash(is ?? null)) changes.push(at)
+    } else if (field.type === 'group' || field.type === 'clone') {
+      changes.push(...await readOnlyChanges(fieldsIn(field, clones), before && mapIn(was), mapIn(is), at, clones))
+    } else if (HOLDS_FIELDS.has(field.type)) {
+      for (const [index, row] of rowsIn(is).entries()) {
+        const old = before && sameRow(was, row)
+        changes.push(...await readOnlyChanges(fieldsIn(field, clones, row), old ? old.values : null, row.values, `${at}.${index}`, clones))
+      }
     }
   }
-  return null
+  return changes
 }
+
+export const changedReadOnly = async (...what: Parameters<typeof readOnlyChanges>): Promise<string | null> => (await readOnlyChanges(...what))[0] ?? null
 
 /**
  * Values can be kept with an older definition, and the one of today says what is read-only. With `missing`, the fields that the older
@@ -98,7 +97,7 @@ function asOfToday(fields: Fields, today: Fields | undefined, missing: boolean):
     if (!now) return field
     const own = field.settings as Holder, current = (now.type === field.type ? now.settings : {}) as Holder
     return {
-      ...field, readOnly: now.readOnly === true && (missing || now.type === field.type),
+      ...field, readOnly: now.readOnly === true,
       settings: {
         ...field.settings,
         ...(own.fields ? { fields: asOfToday(own.fields, current.fields, missing) } : {}),
@@ -109,40 +108,102 @@ function asOfToday(fields: Fields, today: Fields | undefined, missing: boolean):
   return missing ? [...marked, ...today.filter(({ key }) => !fields.some((field) => field.key === key))] : marked
 }
 
-/** The values of a version, with today's value in each read-only field that was empty then. */
-function withTodays(fields: Fields, values: FieldValueMap, today: FieldValueMap, clones: Clones): FieldValueMap {
-  const kept: Record<string, unknown> = { ...values }
+/** Whether a value of today can go into the field of a version: the field is still the same, or it had this value then, too. */
+const holds = (field: AnyFieldDefinition, now: AnyFieldDefinition | undefined, then: unknown, value: unknown): boolean =>
+  now?.type === field.type && (JSON.stringify(now.settings) === JSON.stringify(field.settings) || JSON.stringify(then) === JSON.stringify(value))
+
+/**
+ * The values of a version, with today's value in each read-only field. For a row or block that is gone (`today` is `null`), that is the
+ * default of the field, or nothing.
+ */
+function withTodays(fields: Fields, values: FieldValueMap, nowFields: Fields, today: FieldValueMap | null, clones: Clones): FieldValueMap {
+  const result: Record<string, unknown> = { ...values }
   for (const field of fields) {
-    const then = values[field.key], now = today[field.key]
-    if (now === undefined || now === null) continue
-    if (field.readOnly) kept[field.key] = then ?? now
-    else if (field.type === 'group' || field.type === 'clone') kept[field.key] = withTodays(fieldsIn(field, clones), mapIn(then), mapIn(now), clones)
-    else if (field.type === 'repeater' || field.type === 'flexible') {
-      kept[field.key] = rowsIn(then).map((row) => {
-        const same = sameRow(now, row)
-        return same ? { ...row, values: withTodays(fieldsIn(field, clones, row), row.values, same.values, clones) } : row
+    const { key } = field, then = values[key], nowField = nowFields.find((each) => each.key === key), now = today?.[key]
+    if (field.readOnly) {
+      const kept = today ? (holds(field, nowField, then, now) ? now : undefined) : then === undefined || then === null ? undefined : field.defaultValue
+      if (kept === undefined || kept === null) delete result[key]
+      else result[key] = kept
+    } else if (field.type === 'group' || field.type === 'clone') {
+      const inside = withTodays(fieldsIn(field, clones), mapIn(then), nowField ? fieldsIn(nowField, clones) : [], today && mapIn(now), clones)
+      if (then !== undefined || Object.keys(inside).length > 0) result[key] = inside
+    } else if (HOLDS_FIELDS.has(field.type) && Array.isArray(then)) {
+      result[key] = rowsIn(then).map((row) => {
+        const same = today && sameRow(now, row)
+        return { ...row, values: withTodays(fieldsIn(field, clones, row), row.values, nowField ? fieldsIn(nowField, clones, row) : [], same ? same.values : null, clones) }
       })
     }
   }
-  return kept
+  return result
+}
+
+type Checks = Pick<FieldsContext, 'cloneResolver' | 'sanitizer' | 'fieldTypeRegistry'>
+
+/** Values that were saved with older fields, as far as they fit into these. */
+async function movedInto(fields: Fields, values: FieldValueMap, older: Fields, context: Checks): Promise<FieldValueMap> {
+  const clones = context.cloneResolver, result: Record<string, unknown> = {}
+  for (const field of fields) {
+    const value = values[field.key], before = older.find(({ key }) => key === field.key)
+    if (value === undefined || value === null || !before) continue
+    if (before.type !== field.type) {
+      try {
+        result[field.key] = await validateFieldValue(field, value, context.fieldTypeRegistry ?? createFieldTypeRegistry(), { sanitizer: context.sanitizer, cloneResolver: clones })
+      } catch (error) {
+        if (!(error instanceof FieldValidationError)) throw error
+      }
+    } else if (field.type === 'group' || field.type === 'clone') {
+      result[field.key] = await movedInto(fieldsIn(field, clones), mapIn(value), fieldsIn(before, clones), context)
+    } else if (HOLDS_FIELDS.has(field.type)) {
+      const { layouts } = field.settings as Holder, rows = rowsIn(value).filter(({ layoutKey }) => !layouts || layouts.some(({ key }) => key === layoutKey))
+      result[field.key] = await Promise.all(rows.map(async (row) => ({ ...row, values: await movedInto(fieldsIn(field, clones, row), row.values, fieldsIn(before, clones, row), context) })))
+    } else result[field.key] = value
+  }
+  return result
+}
+
+export interface SavedValues { readonly fields: Fields; readonly values: FieldValueMap }
+export interface RestoredValues {
+  readonly values: FieldValueMap
+  /** The read-only fields that do not have the value of the version. */
+  readonly kept: readonly string[]
+  /** The values are for the definition that is in use now, because the one of the version has no place for today's read-only values. */
+  readonly inUse: boolean
 }
 
 /**
- * For going back to a version without the right `fields.editReadOnly`: a read-only field that was empty then keeps today's value, and
- * another value than today's is refused, as in `setValues`.
+ * For going back to a version without the right `fields.editReadOnly`: every read-only field keeps the value that it has now. `now` is
+ * `null` for a block that is gone, and then its read-only fields get their default, or nothing.
  */
-export async function restorable(
-  group: { key: string; fields: Fields; today: Fields | undefined }, values: FieldValueMap, now: { fields: Fields; values: FieldValueMap } | undefined, clones: Clones,
-): Promise<FieldValueMap> {
-  const current = now ? withoutEmpty(now.fields, now.values, clones) : {}
-  const kept = withTodays(asOfToday(group.fields, group.today, false), values, current, clones), all = asOfToday(group.fields, group.today, true)
-  const changed = await changedReadOnly(all, current, withoutEmpty(all, kept, clones), group.key, clones)
-  if (changed) throw new FieldValidationError(changed, 'is read-only')
-  return kept
+export async function restoreAround(version: SavedValues, now: SavedValues | null, today: Fields | undefined, path: string, context: Checks): Promise<RestoredValues> {
+  const clones = context.cloneResolver, marked = (fields: Fields) => asOfToday(fields, today, false), all = (fields: Fields) => asOfToday(fields, today, true)
+  const nowFields = marked(now?.fields ?? []), current = now && withoutEmpty(now.fields, now.values, clones)
+  let { fields } = version, values = withTodays(marked(fields), version.values, nowFields, current, clones)
+  const inUse = now !== null && await changedReadOnly(all(fields), current, withoutEmpty(all(fields), values, clones), path, clones) !== null
+  if (inUse) {
+    values = withTodays(nowFields, await movedInto(now.fields, version.values, fields, context), nowFields, current, clones)
+    fields = now.fields
+  }
+  const kept = await readOnlyChanges(all(fields), withoutEmpty(version.fields, version.values, clones), withoutEmpty(all(fields), values, clones), path, clones)
+  return { values, kept, inUse }
 }
 
 export const inlineBlocks = (nodes: readonly BlockNode[], path = 'roots'): { block: InlineBlockNode; at: string }[] => nodes.flatMap((node, index) =>
   node.kind === 'inline' ? [{ block: node, at: `${path}.${index}` }, ...inlineBlocks(node.children ?? [], `${path}.${index}.children`)] : [])
+
+/** The fields of each version of a group that blocks use, and the groups as they are today. */
+async function groupsOf(db: Reader, blocks: readonly { block: InlineBlockNode }[]) {
+  const today = await currentGroups(db, [...new Set(blocks.flatMap(({ block }) => block.fieldGroups.map(({ groupKey }) => groupKey)))])
+  const known = new Map<string, Fields>()
+  return {
+    today: (key: string): Fields | undefined => today.get(key)?.definition.fields,
+    async fieldsOf(key: string, revision: number): Promise<Fields> {
+      const name = `${key}@${revision}`, fields = known.get(name) ?? (await resolveFieldDefinitionVersion(db, key, revision)).definition.fields
+      known.set(name, fields)
+      return fields
+    },
+  }
+}
+const byId = (document: BlockDocument | undefined) => new Map(inlineBlocks(document?.roots ?? []).map(({ block }) => [block.id, block]))
 
 /**
  * The same rule as in `setValues`, for the blocks of a record and the blocks in them. A block can be moved and removed, and a new one
@@ -150,22 +211,55 @@ export const inlineBlocks = (nodes: readonly BlockNode[], path = 'roots'): { blo
  */
 export async function assertReadOnlyBlocks(db: Reader, actor: Actor, next: BlockDocument, stored: BlockDocument | undefined, clones: Clones): Promise<void> {
   if (can(actor, 'fields.editReadOnly')) return
-  const before = new Map(inlineBlocks(stored?.roots ?? []).map(({ block }) => [block.id, block])), blocks = inlineBlocks(next.roots)
-  const today = await currentGroups(db, [...new Set(blocks.flatMap(({ block }) => block.fieldGroups.map(({ groupKey }) => groupKey)))])
-  const known = new Map<string, Fields>()
-  const fieldsOf = async (key: string, revision: number): Promise<Fields> => {
-    const name = `${key}@${revision}`, fields = known.get(name) ?? (await resolveFieldDefinitionVersion(db, key, revision)).definition.fields
-    known.set(name, fields)
-    return fields
-  }
+  const before = byId(stored), blocks = inlineBlocks(next.roots), { today, fieldsOf } = await groupsOf(db, blocks)
   for (const { block, at } of blocks) {
     const same = before.get(block.id), old = same?.type === block.type ? same : undefined
     for (const { groupKey, definitionRevision, values } of block.fieldGroups) {
       const was = old?.fieldGroups.find((group) => group.groupKey === groupKey)
-      const fields = asOfToday(await fieldsOf(groupKey, definitionRevision), today.get(groupKey)?.definition.fields, true)
+      const fields = asOfToday(await fieldsOf(groupKey, definitionRevision), today(groupKey), true)
       const stays = was ? withoutEmpty(await fieldsOf(groupKey, was.definitionRevision), was.values, clones) : null
       const changed = await changedReadOnly(fields, stays, withoutEmpty(fields, values, clones), `${at}.fieldGroups.${groupKey}`, clones)
       if (changed) throw new FieldValidationError(changed, 'is read-only')
     }
   }
+}
+
+/** `restoreAround` for the blocks of a version. A block is still there when one with its id and type is, wherever it is on the page. */
+export async function restoreBlocksAround(db: Reader, version: BlockDocument, stored: BlockDocument | undefined, context: Checks): Promise<{ document: BlockDocument; kept: readonly string[] }> {
+  const now = byId(stored), kept: string[] = []
+  const { today, fieldsOf } = await groupsOf(db, [...inlineBlocks(version.roots), ...inlineBlocks(stored?.roots ?? [])])
+  const saved = async ({ groupKey, definitionRevision, values }: BlockFieldGroupValue): Promise<SavedValues> => ({ fields: await fieldsOf(groupKey, definitionRevision), values })
+
+  const restore = async (node: BlockNode, at: string): Promise<BlockNode> => {
+    if (node.kind !== 'inline') return node
+    const same = now.get(node.id), old = same?.type === node.type ? same : undefined
+    const fieldGroups: BlockFieldGroupValue[] = []
+    for (const group of node.fieldGroups) {
+      const { groupKey } = group, current = old?.fieldGroups.find((each) => each.groupKey === groupKey)
+      const result = await restoreAround(await saved(group), current ? await saved(current) : old ? { fields: [], values: {} } : null, today(groupKey), `${at}.fieldGroups.${groupKey}`, context)
+      kept.push(...result.kept)
+      fieldGroups.push({ groupKey, definitionRevision: result.inUse && current ? current.definitionRevision : group.definitionRevision, values: result.values })
+    }
+    // Groups that the block has got since. When a read-only field in them has a value, the block stays with the definition that has them.
+    const added: BlockFieldGroupValue[] = [], names: string[] = []
+    for (const group of old?.fieldGroups.filter(({ groupKey }) => !node.fieldGroups.some((each) => each.groupKey === groupKey)) ?? []) {
+      const current = await saved(group), result = await restoreAround({ fields: current.fields, values: {} }, current, today(group.groupKey), `${at}.fieldGroups.${group.groupKey}`, context)
+      names.push(...result.kept)
+      added.push({ ...group, values: result.values })
+    }
+    kept.push(...names)
+    const children = node.children && await restoreAll(node.children, `${at}.children`)
+    return {
+      ...node, ...(children ? { children } : {}),
+      ...(old && names.length > 0
+        ? { blockDefinitionRevision: old.blockDefinitionRevision, fieldGroups: [...fieldGroups.filter(({ groupKey }) => old.fieldGroups.some((each) => each.groupKey === groupKey)), ...added] }
+        : { fieldGroups }),
+    }
+  }
+  const restoreAll = async (nodes: readonly BlockNode[], path: string): Promise<BlockNode[]> => {
+    const restored: BlockNode[] = []
+    for (const [index, node] of nodes.entries()) restored.push(await restore(node, `${path}.${index}`))
+    return restored
+  }
+  return { document: { version: 1, roots: await restoreAll(version.roots, 'roots') }, kept }
 }

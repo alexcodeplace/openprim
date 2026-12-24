@@ -128,6 +128,7 @@ describe('useMenus', () => {
     } as unknown as MenuClient
     const { result } = renderHook(() => useMenus(client))
     await waitFor(() => expect(result.current.items.length).toBe(2))
+    expect(result.current.error).toBeNull()
     act(() => { void result.current.deleteMenu('m1') })
     await act(async () => { await result.current.createMenu({ key: 'sidebar', label: 'Sidebar' }) })
     await act(async () => refuse(new Error('net')))
@@ -165,6 +166,7 @@ describe('useMenus', () => {
   it('says why a new menu could not be saved, and nobody has to catch it', async () => {
     const client = { listMenus: async () => [], createMenu: async () => { throw new Error('There is one with this name.') } } as unknown as MenuClient
     const { result } = renderHook(() => useMenus(client, { initialData: [menuRow('m1', 'primary')] }))
+    expect(result.current.error).toBeNull()
     await act(async () => { void result.current.createMenu({ key: 'primary', label: 'Primary' }) })
     expect(result.current).toMatchObject({ pending: false, items: [menuRow('m1', 'primary')] })
     expect(result.current.error?.message).toBe('There is one with this name.')
@@ -212,6 +214,21 @@ describe('useMenuTree', () => {
     expect(rejected).toBe(true)
     expect(result.current.error).not.toBeNull()
     expect(result.current.tree!.items.map((i) => i.id)).toEqual(beforeIds)
+  })
+
+  it('takes back only the change that failed', async () => {
+    let refuse!: (reason: Error) => void
+    const removeItem = vi.fn((id: string) => (id === 'i1' ? new Promise<void>((_resolve, reject) => { refuse = reject }) : Promise.resolve()))
+    const client = { getMenuTree: async () => treeFixture('primary'), removeItem } as unknown as MenuClient
+    const { result } = renderHook(() => useMenuTree(client, 'primary'))
+    await waitFor(() => expect(result.current.tree?.items.length).toBe(2))
+    expect(result.current.error).toBeNull()
+    act(() => { void result.current.removeItem('i1') })
+    await act(async () => { await result.current.removeItem('i2') })
+    expect(result.current.tree?.items).toEqual([])
+    await act(async () => refuse(new Error('net')))
+    expect(result.current.tree?.items.map((i) => i.id)).toEqual(['i1'])
+    expect(result.current.error?.message).toBe('net')
   })
 
   it('addItem reloads the tree after success', async () => {
@@ -332,6 +349,7 @@ describe('useMenuTree', () => {
     const client = { getMenuTree: async () => treeFixture('primary'), removeItem: async () => { throw new Error('net') } } as unknown as MenuClient
     const { result } = renderHook(() => useMenuTree(client, 'primary'))
     await waitFor(() => expect(result.current.tree).not.toBeNull())
+    expect(result.current.error).toBeNull()
     await act(async () => { void result.current.removeItem('i1') })
     expect(result.current.error?.message).toBe('net')
     act(() => result.current.reload())

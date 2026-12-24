@@ -1,12 +1,16 @@
 import * as React from 'react'
 import { Slot } from '@radix-ui/react-slot'
+import { isOnScreen } from '@openprim/util/react'
 import { cn } from './cva'
 import { errorText, wasStopped } from './error-text'
 import { FormContext } from './form-context'
 import { useDoneToast } from './toast-context'
 
 export interface ButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'> {
-  /** When it gives back a promise, the button waits for it: it is busy, and ignores more clicks. A failure shows as a message. */
+  /**
+   * When it gives back a promise, the button waits for it: it is busy, and ignores more clicks. A failure shows as a message, unless it stands in
+   * the `error` of one of our hooks that your screen uses.
+   */
   onClick?(event: React.MouseEvent<HTMLButtonElement>): unknown
   /** The message when it has worked, such as "Entry moved to the trash". For `type="submit"` the `Form` has it. */
   done?: string
@@ -55,7 +59,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         await work
         if (done !== undefined) toasts?.toast({ title: done, tone: 'success' })
       } catch (error) {
-        if (wasStopped(error)) return
+        if (wasStopped(error) || isOnScreen(error)) return
         // Nobody would see it. So the browser reports it, as it does without a button.
         if (!toasts) throw error
         toasts.toast({ title: errorText(error, failed), tone: 'danger' })

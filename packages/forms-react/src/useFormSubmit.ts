@@ -13,13 +13,19 @@ export type FieldErrors = HttpError['fields']
 export function useFormSubmit(submit: SubmitFn) {
   const [wrong, setWrong] = useState<FieldErrors>([])
   const last = useRef(0)
-  const { run, pending, error } = useCall(async (...form: Parameters<SubmitFn>) => {
+  const call = useCall(async (...form: Parameters<SubmitFn>) => {
     const turn = ++last.current
     setWrong([])
-    const result = await submit(...form)
     // A late answer to what was sent before says nothing about the form of now.
-    if (!result.ok && turn === last.current) setWrong(result.errors)
-    return result
+    const say = (errors: FieldErrors) => { if (turn === last.current) setWrong(errors) }
+    try {
+      const result = await submit(...form)
+      if (!result.ok) say(result.errors)
+      return result
+    } catch (reason: unknown) {
+      if (isHttpError(reason)) say(reason.fields)
+      throw reason
+    }
   })
-  return { submit: run, pending, error, fieldErrors: isHttpError(error) ? error.fields : wrong }
+  return { submit: call.run, pending: call.pending, fieldErrors: wrong, get error() { return call.error } }
 }

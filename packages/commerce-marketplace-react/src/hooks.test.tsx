@@ -30,7 +30,8 @@ const client = (calls: Partial<MarketplaceClient>): MarketplaceClient => ({
 describe('useVendorProfile', () => {
   it('has null before there is a shop, and the shop after that', async () => {
     const getVendorProfile = vi.fn<() => Promise<unknown>>().mockResolvedValueOnce(null).mockResolvedValueOnce(shop()).mockResolvedValueOnce({ error: { code: 'INTERNAL' } })
-    const { result } = renderHook(() => useVendorProfile(client({ getVendorProfile })))
+    const api = client({ getVendorProfile })
+    const { result } = renderHook(() => useVendorProfile(api))
     await waitFor(() => expect(result.current).toMatchObject({ data: null, loading: false, error: null }))
     act(() => result.current.reload())
     await waitFor(() => expect(result.current.data?.createdAt).toEqual(new Date('2026-06-01T12:00:00Z')))
@@ -40,7 +41,8 @@ describe('useVendorProfile', () => {
 
   it('takes what the server has loaded', () => {
     const getVendorProfile = vi.fn()
-    const { result } = renderHook(() => useVendorProfile(client({ getVendorProfile }), { initialData: null }))
+    const api = client({ getVendorProfile })
+    const { result } = renderHook(() => useVendorProfile(api, { initialData: null }))
     expect(result.current).toMatchObject({ data: null, loading: false })
     expect(getVendorProfile).not.toHaveBeenCalled()
   })
@@ -49,7 +51,8 @@ describe('useVendorProfile', () => {
 describe('useVendorOrders', () => {
   it('loads the sales page by page, and starts again with another filter', async () => {
     const getVendorOrders = vi.fn(async (filter?: OrderListFilter) => (filter?.cursor ? { items: [sale('b')], nextCursor: null } : { items: [sale('a')], nextCursor: 'after-a' }))
-    const { result, rerender } = renderHook(({ filter }) => useVendorOrders(client({ getVendorOrders }), filter), { initialProps: { filter: undefined as OrderListFilter | undefined } })
+    const api = client({ getVendorOrders })
+    const { result, rerender } = renderHook(({ filter }) => useVendorOrders(api, filter), { initialProps: { filter: undefined as OrderListFilter | undefined } })
     await waitFor(() => expect(result.current.items[0]?.total).toBe(1090n))
     await act(() => result.current.loadMore())
     expect(result.current.items.map(({ id }) => id)).toEqual(['a', 'b'])
@@ -77,7 +80,8 @@ describe('what a seller changes', () => {
   it('waits, throws and says why, and nobody has to catch it', async () => {
     let refuse!: (error: Error) => void
     const applyAsVendor = vi.fn(() => new Promise((_resolve, reject) => { refuse = reject }))
-    const { result } = renderHook(() => useApplyAsVendor(client({ applyAsVendor })))
+    const api = client({ applyAsVendor })
+    const { result } = renderHook(() => useApplyAsVendor(api))
     act(() => { void result.current.apply({ name: 'Acme' }) })
     expect(result.current).toMatchObject({ pending: true, error: null })
     await act(async () => refuse(new Error('You have a shop already.')))

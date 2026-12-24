@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
-import { StrictMode } from 'react'
+import { act, cleanup, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { Component, StrictMode, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { useCall, useList, useLoad, type ListRequest, type Page } from './react.js'
+import { isOnScreen, useCall, useList, useLoad, type ListRequest, type Page } from './react.js'
 
 afterEach(cleanup)
 
@@ -84,6 +84,32 @@ describe('useLoad', () => {
     rerender({ id: 'a' })
     await waitFor(() => expect(result.current).toMatchObject({ data: 'order a', loading: false }))
     expect(load.mock.calls).toEqual([['a'], ['b'], ['a']])
+  })
+
+  it('starts again for another client, and shows nothing of the one before, also with keepData', async () => {
+    const { result, rerender } = renderHook(({ client }) => useLoad(client.load, [], { client, keepData: true }), { initialProps: { client: { load: async () => 'of Ann' } } })
+    await waitFor(() => expect(result.current.data).toBe('of Ann'))
+    rerender({ client: { load: async () => 'of Bob' } })
+    expect(result.current).toMatchObject({ data: undefined, loading: true })
+    await waitFor(() => expect(result.current.data).toBe('of Bob'))
+  })
+
+  it('says that a client is new in every render, and does not load for ever', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const load = vi.fn(async () => 'orders')
+    class Boundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+      override state = { error: null as Error | null }
+      static getDerivedStateFromError(error: Error) { return { error } }
+      override render() { return this.state.error ? <p role="alert">{this.state.error.message}</p> : this.props.children }
+    }
+    function Screen() {
+      useLoad(load, [], { client: {} })
+      return null
+    }
+    render(<Boundary><Screen /></Boundary>)
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('new in every render'))
+    expect(load.mock.calls.length).toBeLessThan(50)
+    log.mockRestore()
   })
 
   it('does not ask for what the server has loaded, also when React runs effects twice', async () => {
@@ -174,6 +200,28 @@ describe('useList', () => {
     expect(result.current).toMatchObject({ items: ['a', 'b'], loading: true, loadingMore: false })
   })
 
+  it('starts again also when the client gives the same page object', async () => {
+    const load = loads()
+    const { result } = renderHook(() => useList(load))
+    await waitFor(() => expect(result.current.hasMore).toBe(true))
+    await act(() => result.current.loadMore())
+    act(() => result.current.reload())
+    await waitFor(() => expect(result.current).toMatchObject({ items: ['a', 'b'], loading: false, hasMore: true }))
+  })
+
+  it('does not bring back what somebody took out while the list was loading', async () => {
+    const answers: Array<(page: Page<string>) => void> = []
+    const load = vi.fn(() => new Promise<Page<string>>((resolve) => { answers.push(resolve) }))
+    const { result } = renderHook(() => useList(load))
+    await act(async () => answers[0]!({ items: ['a', 'b'], nextCursor: null }))
+    act(() => result.current.reload())
+    act(() => result.current.setItems((items) => items.filter((item) => item !== 'a')))
+    await act(async () => answers[1]!({ items: ['a', 'b'], nextCursor: null }))
+    expect(result.current).toMatchObject({ items: ['b'], loading: true })
+    await act(async () => answers[2]!({ items: ['b'], nextCursor: null }))
+    expect(result.current).toMatchObject({ items: ['b'], loading: false })
+  })
+
   it('takes a change of the items, and the first page from the server', async () => {
     const load = loads()
     const { result } = renderHook(() => useList(load, [], { initialData: PAGES['first'] }))
@@ -203,25 +251,60 @@ describe('useCall', () => {
     expect(result.current.error?.message).toBe('no name')
   })
 
-  it('runs until the last one is done, and leaves out the late error of an older one', async () => {
+  it('runs until the last one is done, and says when an older one fails', async () => {
     const ends: Array<{ resolve(): void; reject(reason: Error): void }> = []
     const { result } = renderHook(() => useCall(() => new Promise<void>((resolve, reject) => { ends.push({ resolve, reject }) })))
+    expect(result.current.error).toBeNull()
     act(() => { void result.current.run() })
     act(() => { void result.current.run() })
     await act(async () => ends[1]!.resolve())
     expect(result.current).toMatchObject({ pending: true, error: null })
-    await act(async () => ends[0]!.reject(new Error('too late')))
-    expect(result.current).toMatchObject({ pending: false, error: null })
+    await act(async () => ends[0]!.reject(new Error('late')))
+    expect(result.current.pending).toBe(false)
+    expect(result.current.error?.message).toBe('late')
   })
 
-  it('needs nobody to catch the error', async () => {
+  it.each([
+    ['in `error` when the screen uses it', true, 0],
+    ['to the browser when nobody uses it or waits', false, 1],
+  ])('reports an error once: %s', async (_where, uses, reported) => {
+    // Vitest listens too, and would fail the run.
+    const others = process.listeners('unhandledRejection')
+    process.removeAllListeners('unhandledRejection')
     const unhandled = vi.fn()
     process.on('unhandledRejection', unhandled)
-    const { result } = renderHook(() => useCall(async () => { throw new Error('refused') }))
-    await act(async () => { void result.current.run() })
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    process.off('unhandledRejection', unhandled)
-    expect(result.current.error?.message).toBe('refused')
-    expect(unhandled).not.toHaveBeenCalled()
+    try {
+      const { result } = renderHook(() => useCall(async () => { throw new Error('refused') }))
+      if (uses) expect(result.current.error).toBeNull()
+      await act(async () => { void result.current.run() })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(unhandled).toHaveBeenCalledTimes(reported)
+      expect(result.current.error?.message).toBe('refused')
+    } finally {
+      process.removeAllListeners('unhandledRejection')
+      for (const other of others) process.on('unhandledRejection', other)
+    }
+  })
+
+  it('keeps the error of another client, or of a screen that is gone, for whoever waits', async () => {
+    const refuse: Array<(reason: Error) => void> = []
+    const { result, rerender, unmount } = renderHook(({ client }) => useCall(() => new Promise<void>((_resolve, reject) => { refuse.push(reject) }), [client]), { initialProps: { client: 'a' } })
+    expect(result.current.error).toBeNull()
+    const start = () => {
+      let failure!: Promise<unknown>
+      act(() => { failure = result.current.run().catch((error: unknown) => error) })
+      return failure
+    }
+    const first = start()
+    rerender({ client: 'b' })
+    expect(result.current.pending).toBe(false)
+    await act(async () => { refuse[0]!(new Error('of a')); expect(isOnScreen(await first)).toBe(false) })
+    expect(result.current.error).toBeNull()
+    const second = start()
+    await act(async () => { refuse[1]!(new Error('of b')); expect(isOnScreen(await second)).toBe(true) })
+    const third = start()
+    unmount()
+    refuse[2]!(new Error('gone'))
+    expect(isOnScreen(await third)).toBe(false)
   })
 })

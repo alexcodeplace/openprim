@@ -11,11 +11,11 @@ export function useOrder(client: OrdersClient, id: string, options?: LoadOptions
       return order === null ? null : reviveOrder(order)
     },
     [id],
-    options,
+    { ...options, client },
   )
 }
 
 /** Orders, page by page. Another `filter` starts again with the first page. */
 export function useOrderList(client: OrdersClient, filter: OrderListFilter = {}, options?: LoadOptions<Page<OrderView>>): List<OrderView> {
-  return useList(async ({ cursor }) => reviveOrderPage(await client.listOrders(cursor ? { ...filter, cursor } : filter)), [JSON.stringify(filter)], options)
+  return useList(async ({ cursor }) => reviveOrderPage(await client.listOrders(cursor ? { ...filter, cursor } : filter)), [JSON.stringify(filter)], { ...options, client })
 }

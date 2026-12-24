@@ -4,10 +4,10 @@ import { useAuthContext } from './AuthProvider.js'
 
 export function useSignIn() {
   const { client, setUser } = useAuthContext('useSignIn')
-  const { run: signIn, pending, error } = useCall(async (creds: SignInCredentials): Promise<Principal> => {
+  const call = useCall(async (creds: SignInCredentials): Promise<Principal> => {
     const principal = await client.signIn(creds)
     setUser(principal)
     return principal
   })
-  return { signIn, pending, error }
+  return { signIn: call.run, pending: call.pending, get error() { return call.error } }
 }

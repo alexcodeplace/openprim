@@ -10,5 +10,5 @@ Save, wait and ask without code of your own around it.
 
 **What you may have to look at**
 
-- A `Button` now waits for every `onClick` that gives back a promise, and with a `ToastProvider` it shows its error. If you show the error yourself, give nothing back: `onClick={() => void save()}`.
+- A `Button` now waits for every `onClick` that gives back a promise, and with a `ToastProvider` it shows its error. The error of one of our hooks it leaves to you when your screen uses `error`. For an error of your own that you show yourself, give nothing back: `onClick={() => void save()}`. The README says who shows what.
 - Messages that you make with `toast()` are a little wider at the end, so that the text leaves room for the button that closes them.

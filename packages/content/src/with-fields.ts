@@ -33,6 +33,14 @@ export interface LoadedEntry {
   textHidden?: true
 }
 
+export interface RestoredEntry extends LoadedEntry {
+  /**
+   * The read-only fields that did not go back, because this person may not change them, such as `about.rank` or
+   * `roots.0.fieldGroups.teaser.rating`. It is only there when there are any.
+   */
+  kept?: readonly string[]
+}
+
 export interface EntryFields {
   /** Values by group, as in `setValues`: a field that you leave out keeps its value, and `null` removes it. */
   fields?: GroupedValues
@@ -114,31 +122,39 @@ export async function saveEntry(
 
 /**
  * Makes an entry with its fields and blocks what it was in this version of `listRevisions`. What it is now is kept as a version, so you can
- * go back. A version that was made without `saveEntry` has no fields, and then they stay as they are.
+ * go back. A version that was made without `saveEntry` has no fields, and then they stay as they are. Without the right
+ * `fields.editReadOnly`, read-only fields keep the value that they have now, and `kept` names them.
  */
-export async function restoreEntryVersion(db: ContentDb, actor: Actor, id: string, revisionId: string, options: ChangeEntryOptions): Promise<LoadedEntry> {
+export async function restoreEntryVersion(db: ContentDb, actor: Actor, id: string, revisionId: string, options: ChangeEntryOptions): Promise<RestoredEntry> {
   const seen = versionsOf(options.version), { operationId } = options, kept = await idFor(operationId)
+  const restoring = await idFor(operationId === undefined ? undefined : restored(operationId))
 
   const now = await oneChange(db, async (client) => {
     const { done } = await startChange(client, actor, id, operationId)
     const entry = await restoreRevision(client, actor, id, revisionId, { ...contentOptions(options), operationId, version: seen.entry, revisionId: kept })
     if (done) {
       await assertSavedBefore(client as Reader, [operationId && restored(operationId)])
-      return entry
+      return { entry, readOnly: await keptBefore(client as Reader, restoring) }
     }
 
     const record = fieldsOf(client), ref = recordOf(id, options), calling = recordOptions(recordRules(options))
     const { items: [then] } = await listFieldsRevisions(record, actor, { ref, limit: 1, parentRevisionId: revisionId }, calling)
     const command = { ref, expectedVersion: seen.fields, operationId: operationId === undefined ? crypto.randomUUID() : restored(operationId), parentRevisionId: kept }
     await captureFieldsRevision(record, actor, command, calling)
-    if (then) {
-      assertCan(actor, 'fields.edit')
-      // The restored fields are written down once more. That gets an id of its own, so that `kept` stays what was there before.
-      await restoreFieldsRevision(record, actor, { ...command, operationId: crypto.randomUUID(), parentRevisionId: crypto.randomUUID(), revisionId: then.id }, calling)
-    }
-    return entry
+    if (!then) return { entry, readOnly: [] }
+    assertCan(actor, 'fields.edit')
+    // The restored fields are written down once more. That gets an id of its own, so that `kept` stays what was there before.
+    const { kept: readOnly } = await restoreFieldsRevision(record, actor, { ...command, operationId: restoring, parentRevisionId: crypto.randomUUID(), revisionId: then.id }, calling)
+    return { entry, readOnly }
   })
-  return withFields(db, actor, now, options)
+  return { ...await withFields(db, actor, now.entry, options), ...(now.readOnly.length > 0 ? { kept: now.readOnly } : {}) }
+}
+
+/** What the same call answered the first time. */
+async function keptBefore(reader: Reader, operationId: string): Promise<readonly string[]> {
+  const [saved] = await reader.execute<{ result: unknown }>(sql`SELECT result FROM fields_operation_receipts WHERE operation_id = ${operationId}`)
+  const result = (typeof saved?.result === 'string' ? JSON.parse(saved.result) : saved?.result) as { kept?: readonly string[] } | undefined
+  return result?.kept ?? []
 }
 
 /** By this, a repeated call knows that the fields came back too, and not only the entry with `restoreRevision`. */

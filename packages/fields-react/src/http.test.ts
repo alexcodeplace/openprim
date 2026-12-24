@@ -132,7 +132,8 @@ it('keep what a record was, compare it and bring it back', async () => {
   await expect(client.listRevisions(table, { cursor: 'x' })).rejects.toMatchObject({ code: 'INVALID_INPUT', fields: [{ field: 'cursor' }] })
   await expect(client.listRevisions(table, { cursor: `+275760-01-01T00:00:00.000Z ${kept.id}` })).rejects.toMatchObject({ code: 'INVALID_INPUT', fields: [{ field: 'cursor' }] })
 
-  const { version } = await client.restoreRevision(table, kept.id, { version: second.version })
+  const { version, kept: stayed } = await client.restoreRevision(table, kept.id, { version: second.version })
+  expect(stayed).toEqual([])
   expect(await client.getValues(table)).toMatchObject({ values: { specs: { weight: 1 } }, version })
 })
 

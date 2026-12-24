@@ -19,7 +19,8 @@ function fakeClient(over: Partial<NotificationClient> = {}): NotificationClient 
 
 describe('useNotifications', () => {
   it('loads items + unread on mount', async () => {
-    const { result } = renderHook(() => useNotifications(fakeClient()))
+    const api = fakeClient()
+    const { result } = renderHook(() => useNotifications(api))
     await waitFor(() => expect(result.current.loading).toBe(false))
     expect(result.current.items.map((i) => i.id)).toEqual(['a', 'b'])
     expect(result.current.unread).toBe(2)
@@ -28,7 +29,8 @@ describe('useNotifications', () => {
 
   it('captures list error WITHOUT rejecting; reload retries', async () => {
     const list = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValue({ items: [rec('a')], nextCursor: null })
-    const { result } = renderHook(() => useNotifications(fakeClient({ list, unreadCount: vi.fn(async () => 0) })))
+    const api = fakeClient({ list, unreadCount: vi.fn(async () => 0) })
+    const { result } = renderHook(() => useNotifications(api))
     await waitFor(() => expect(result.current.error).not.toBeNull())
     expect(result.current.loading).toBe(false)
     act(() => result.current.reload())
@@ -41,7 +43,8 @@ describe('useNotifications', () => {
     const list = vi.fn()
       .mockResolvedValueOnce({ items: [rec('a')], nextCursor: 'c1' })
       .mockResolvedValueOnce({ items: [rec('b')], nextCursor: null })
-    const { result } = renderHook(() => useNotifications(fakeClient({ list })))
+    const api = fakeClient({ list })
+    const { result } = renderHook(() => useNotifications(api))
     await waitFor(() => expect(result.current.items.length).toBe(1))
     await act(async () => { await result.current.loadMore() })
     expect(result.current.items.map((i) => i.id)).toEqual(['a', 'b'])
@@ -53,7 +56,8 @@ describe('useNotifications', () => {
       .mockResolvedValueOnce({ items: [rec('a')], nextCursor: 'c1' })
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce({ items: [rec('b')], nextCursor: null })
-    const { result } = renderHook(() => useNotifications(fakeClient({ list })))
+    const api = fakeClient({ list })
+    const { result } = renderHook(() => useNotifications(api))
     await waitFor(() => expect(result.current.hasMore).toBe(true))
     await act(async () => { await expect(result.current.loadMore()).rejects.toThrow('offline') })
     expect(result.current).toMatchObject({ items: [{ id: 'a' }], hasMore: true, loadingMore: false })
@@ -66,21 +70,24 @@ describe('useNotifications', () => {
     const list = vi.fn()
       .mockResolvedValueOnce({ items: [rec('a')], nextCursor: 'c1' })
       .mockResolvedValueOnce({ items: [rec('b')], nextCursor: null })
-    const { result } = renderHook(() => useNotifications(fakeClient({ list })))
+    const api = fakeClient({ list })
+    const { result } = renderHook(() => useNotifications(api))
     await waitFor(() => expect(result.current.hasMore).toBe(true))
     await act(async () => { await result.current.loadMore() })
     expect(result.current.hasMore).toBe(false)
   })
 
   it('hasMore is false when the first page has no cursor', async () => {
-    const { result } = renderHook(() => useNotifications(fakeClient()))
+    const api = fakeClient()
+    const { result } = renderHook(() => useNotifications(api))
     await waitFor(() => expect(result.current.loading).toBe(false))
     expect(result.current.hasMore).toBe(false)
   })
 
   it('markRead is optimistic and rolls back on rejection (awaitable reject)', async () => {
     const markRead = vi.fn().mockRejectedValue(new Error('net'))
-    const { result } = renderHook(() => useNotifications(fakeClient({ markRead })))
+    const api = fakeClient({ markRead })
+    const { result } = renderHook(() => useNotifications(api))
     await waitFor(() => expect(result.current.unread).toBe(2))
     let rejected = false
     await act(async () => {
@@ -102,11 +109,26 @@ describe('useNotifications', () => {
     })
     const { result } = renderHook(() => useNotifications(client))
     await waitFor(() => expect(result.current.hasMore).toBe(true))
+    expect(result.current.error).toBeNull()
     act(() => { void result.current.markRead(['a']) })
     await act(() => result.current.loadMore())
     await act(async () => refuse(new Error('net')))
     expect(result.current.items.map(({ id, readAt }) => [id, readAt])).toEqual([['a', null], ['b', null]])
     expect(result.current.error?.message).toBe('net')
+  })
+
+  it('shows nothing of the client before, also when it answers later', async () => {
+    let late!: (count: number) => void
+    const before = fakeClient(), after = fakeClient({ list: async () => ({ items: [rec('c')], nextCursor: null }), unreadCount: async () => 1 })
+    const { result, rerender } = renderHook(({ client }) => useNotifications(client), { initialProps: { client: before } })
+    await waitFor(() => expect(result.current.unread).toBe(2))
+    vi.mocked(before.unreadCount).mockImplementationOnce(() => new Promise<number>((resolve) => { late = resolve }))
+    act(() => result.current.reload())
+    rerender({ client: after })
+    expect(result.current).toMatchObject({ items: [], unread: 0, loading: true })
+    await waitFor(() => expect(result.current).toMatchObject({ items: [{ id: 'c' }], unread: 1 }))
+    await act(async () => late(9))
+    expect(result.current.unread).toBe(1)
   })
 
   it('counts a notification once in StrictMode', async () => {
@@ -130,7 +152,8 @@ describe('useNotifications', () => {
   })
 
   it('markRead all zeroes unread optimistically on success', async () => {
-    const { result } = renderHook(() => useNotifications(fakeClient()))
+    const api = fakeClient()
+    const { result } = renderHook(() => useNotifications(api))
     await waitFor(() => expect(result.current.unread).toBe(2))
     await act(async () => { await result.current.markRead('all') })
     expect(result.current.unread).toBe(0)

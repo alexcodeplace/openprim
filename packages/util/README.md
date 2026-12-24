@@ -141,10 +141,12 @@ function Orders() {
 - **`useLoad(load, deps)`** loads again when one of `deps` changes, and drops a late answer for the old ones. `data` stays while you
   `reload()`, also when that fails. For other `deps` it goes at once, so nobody sees the old order below the new number. `{ keepData: true }` keeps
   it while the new one loads, for example for a list below a search field.
+- **`{ client }`** as third argument of both says who answers. With another client the old data goes at once, also with `keepData`. Make it once, outside
+  your components: one that is new in every render ends in an error that says so.
 - **`useList(load, deps)`** wants pages of `{ items, nextCursor }`, with `null` at the end. Other `deps` start with an empty list. `setItems` changes them in the browser, for example
   after a delete.
-- **`useCall(call)`** runs something, and says that it runs and what went wrong. When it runs twice at once, that is the last one. The error is also thrown, for code that waits. If you don't
-  wait, there is nothing to catch.
+- **`useCall(call)`** runs something, and says that it runs and what went wrong. An error shows up once: in `error` when your screen uses it, and nobody
+  has to catch it then. Otherwise it goes to whoever waits for the call, and to the browser when nobody does. `useCall(call, [id])` starts anew for another `id`.
 - **`{ initialData }`** is what your server has loaded already. Then the browser asks only after `reload()`.
 
 `QueryBoundary` and `DataTable` of `@openprim/ui-primitives` take what `useLoad` and `useList` give back.

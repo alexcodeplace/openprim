@@ -247,7 +247,7 @@ describe('headless purchase provider', () => {
     let state!: ReturnType<typeof usePurchase>
     function Attempt({ changed }: { changed: boolean }) {
       state = usePurchase()
-      useLayoutEffect(() => { if (changed) void state.commit() }, [changed])
+      useLayoutEffect(() => { if (changed) state.commit().catch(() => undefined) }, [changed])
       return <p role="status">{state.needsReload ? 'refresh-required' : state.purchase?.state}</p>
     }
     const root = render(<PurchaseProvider client={old} buyerUserId={BUYER} scopeKey="same" initialData={response()}><Attempt changed={false} /></PurchaseProvider>)
