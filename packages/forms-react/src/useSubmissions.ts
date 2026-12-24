@@ -24,7 +24,7 @@ export function useSubmissions(client: SubmissionClient, formId: string, opts?: 
 
   const clientRef = useRef(client)
   clientRef.current = client
-  const nextCursorRef = useRef<string | undefined>(undefined)
+  const nextCursorRef = useRef<string | null>(null)
   const optsKey = JSON.stringify(opts ?? {})
 
   const reload = useCallback(() => {
@@ -35,7 +35,7 @@ export function useSubmissions(client: SubmissionClient, formId: string, opts?: 
     let cancelled = false
     setLoading(true)
     setError(null)
-    nextCursorRef.current = undefined
+    nextCursorRef.current = null
 
     void clientRef.current
       .list(formId, opts)
