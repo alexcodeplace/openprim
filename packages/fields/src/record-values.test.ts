@@ -228,6 +228,20 @@ describe.each(await bothDatabases())('values of a record on %s', (_name, { db, t
     expect((await setValues(db, editor, ref, { sale: next })).values).toEqual({ sale: next })
   })
 
+  it('needs a cloneResolver to save a clone field, and finds the read-only fields in it', async () => {
+    const ref = { type: 'bundle', id: 'c1' }, price = { key: 'price', name: 'price', label: 'Price', type: 'number', readOnly: true, settings: {} } as const
+    const note = { key: 'note', name: 'note', label: 'Note', type: 'text', settings: {} } as const, cloneResolver = { resolve: () => [price, note] }
+    await registerFieldGroups(db, [{
+      key: 'bundle', title: 'Bundle', active: true, location: [[{ parameter: 'entityType', operator: 'eq', value: 'bundle' }]],
+      fields: [{ key: 'copy', name: 'copy', label: 'Copy', type: 'clone', settings: { sourceGroupKeys: ['sale'] } }],
+    }])
+    await expect(setValues(db, editor, ref, { bundle: { copy: { price: 5 } } })).rejects.toMatchObject({ code: 'capability-unavailable', field: 'bundle.copy' })
+    await setValues(db, system, ref, { bundle: { copy: { price: 5 } } }, { cloneResolver })
+    await expect(setValues(db, editor, ref, { bundle: { copy: { price: 6 } } }, { cloneResolver })).rejects.toMatchObject({ field: 'bundle.copy.price', detail: 'is read-only' })
+    const { values } = await setValues(db, editor, ref, { bundle: { copy: { price: 5, note: 'x' } } }, { cloneResolver })
+    expect(values).toEqual({ bundle: { copy: { price: 5, note: 'x' } } })
+  })
+
   it('goes back to a version with the read-only values of today', async () => {
     const ref = { type: 'order', id: 'o2' }, next = async () => ({ ref, expectedVersion: (await getValues(db, ref)).version, operationId: crypto.randomUUID(), parentRevisionId: 'p' })
     const keep = async () => (await captureFieldsRevision(db, editor, await next(), recordOptions())).id

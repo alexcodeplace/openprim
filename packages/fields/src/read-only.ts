@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { can, type Actor } from '@openprim/util/actor'
 import type { BlockDocument, BlockFieldGroupValue, BlockNode, InlineBlockNode } from './blocks.js'
-import { fieldsRequestHash } from './definition-lifecycle.js'
+import { FieldsLifecycleError, fieldsRequestHash } from './definition-lifecycle.js'
 import { fieldsImportSessionIsVisible, resolveFieldDefinitionVersion } from './definitions.js'
 import { FieldValidationError } from './errors.js'
 import { rowsOf, type Reader } from './one-write.js'
@@ -16,6 +16,9 @@ type Holder = { fields?: Fields; layouts?: readonly FlexibleLayout[] }
 
 const HOLDS_FIELDS: ReadonlySet<string> = new Set(['group', 'clone', 'repeater', 'flexible'])
 
+/** Only a `cloneResolver` knows the fields of a clone. Without one, its value is compared as a whole. */
+const isClosed = (field: AnyFieldDefinition, clones: Clones): boolean => field.type === 'clone' && !clones
+
 /** The fields that a field consists of. In a flexible one, that depends on the layout of the row. */
 function fieldsIn(field: AnyFieldDefinition, clones: Clones, row?: Row): Fields {
   if (field.type === 'clone') return clones?.resolve(field as never) ?? []
@@ -26,6 +29,7 @@ function fieldsIn(field: AnyFieldDefinition, clones: Clones, row?: Row): Fields 
 /** Every field has a node, also when nobody filled it in. Those read as `null`, or as a group or list with nothing in it. */
 export function withoutEmpty(fields: Fields, values: FieldValueMap, clones: Clones): FieldValueMap {
   const filled = (field: AnyFieldDefinition, value: unknown): unknown => {
+    if (isClosed(field, clones)) return value
     if (field.type === 'group' || field.type === 'clone') return withoutEmpty(fieldsIn(field, clones), value as FieldValueMap, clones)
     if (field.type !== 'repeater' && field.type !== 'flexible') return value
     return (value as readonly Row[]).map((row) => ({ ...row, values: withoutEmpty(fieldsIn(field, clones, row), row.values, clones) }))
@@ -59,11 +63,13 @@ export async function currentGroups(reader: Reader, keys: readonly string[]): Pr
 
 const rowsIn = (value: unknown): readonly Row[] => Array.isArray(value) ? value as readonly Row[] : []
 const mapIn = (value: unknown): FieldValueMap => typeof value === 'object' && value !== null && !Array.isArray(value) ? value as FieldValueMap : {}
+const isSame = async (left: unknown, right: unknown) => await fieldsRequestHash(left ?? null) === await fieldsRequestHash(right ?? null)
 const sameRow = (rows: unknown, { rowId, layoutKey }: Row) => rowsIn(rows).find((row) => row.rowId === rowId && row.layoutKey === layoutKey)
 
 /**
  * The read-only fields that have another value than before. In something new, such as a new row or block (`before` is `null`), they can
- * be empty or have the default of the field.
+ * be empty or have the default of the field. Throws `capability-unavailable` for a clone with another value when there is no
+ * `cloneResolver` to look into it.
  */
 async function readOnlyChanges(fields: Fields, before: FieldValueMap | null, after: FieldValueMap, path: string, clones: Clones): Promise<string[]> {
   const changes: string[] = []
@@ -71,7 +77,9 @@ async function readOnlyChanges(fields: Fields, before: FieldValueMap | null, aft
     const is = after[field.key], at = `${path}.${field.key}`
     const was = before ? before[field.key] : is === undefined ? undefined : field.defaultValue
     if (field.readOnly) {
-      if (await fieldsRequestHash(was ?? null) !== await fieldsRequestHash(is ?? null)) changes.push(at)
+      if (!await isSame(was, is)) changes.push(at)
+    } else if (isClosed(field, clones)) {
+      if (!await isSame(was, is)) throw new FieldsLifecycleError('capability-unavailable', 'clone resolver is required to check for read-only fields', at)
     } else if (field.type === 'group' || field.type === 'clone') {
       changes.push(...await readOnlyChanges(fieldsIn(field, clones), before && mapIn(was), mapIn(is), at, clones))
     } else if (HOLDS_FIELDS.has(field.type)) {
@@ -114,7 +122,7 @@ const holds = (field: AnyFieldDefinition, now: AnyFieldDefinition | undefined, t
 
 /**
  * The values of a version, with today's value in each read-only field. For a row or block that is gone (`today` is `null`), that is the
- * default of the field, or nothing.
+ * default of the field, or nothing. A clone that nobody can look into stays as it was, and `readOnlyChanges` says whether it may.
  */
 function withTodays(fields: Fields, values: FieldValueMap, nowFields: Fields, today: FieldValueMap | null, clones: Clones): FieldValueMap {
   const result: Record<string, unknown> = { ...values }
@@ -124,6 +132,8 @@ function withTodays(fields: Fields, values: FieldValueMap, nowFields: Fields, to
       const kept = today ? (holds(field, nowField, then, now) ? now : undefined) : then === undefined || then === null ? undefined : field.defaultValue
       if (kept === undefined || kept === null) delete result[key]
       else result[key] = kept
+    } else if (isClosed(field, clones)) {
+      continue
     } else if (field.type === 'group' || field.type === 'clone') {
       const inside = withTodays(fieldsIn(field, clones), mapIn(then), nowField ? fieldsIn(nowField, clones) : [], today && mapIn(now), clones)
       if (then !== undefined || Object.keys(inside).length > 0) result[key] = inside
@@ -151,6 +161,8 @@ async function movedInto(fields: Fields, values: FieldValueMap, older: Fields, c
       } catch (error) {
         if (!(error instanceof FieldValidationError)) throw error
       }
+    } else if (isClosed(field, clones)) {
+      result[field.key] = value
     } else if (field.type === 'group' || field.type === 'clone') {
       result[field.key] = await movedInto(fieldsIn(field, clones), mapIn(value), fieldsIn(before, clones), context)
     } else if (HOLDS_FIELDS.has(field.type)) {
@@ -177,11 +189,13 @@ export interface RestoredValues {
 export async function restoreAround(version: SavedValues, now: SavedValues | null, today: Fields | undefined, path: string, context: Checks): Promise<RestoredValues> {
   const clones = context.cloneResolver, marked = (fields: Fields) => asOfToday(fields, today, false), all = (fields: Fields) => asOfToday(fields, today, true)
   const nowFields = marked(now?.fields ?? []), current = now && withoutEmpty(now.fields, now.values, clones)
-  let { fields } = version, values = withTodays(marked(fields), version.values, nowFields, current, clones)
-  const inUse = now !== null && await changedReadOnly(all(fields), current, withoutEmpty(all(fields), values, clones), path, clones) !== null
-  if (inUse) {
+  let { fields } = version, values = withTodays(marked(fields), version.values, nowFields, current, clones), inUse = false
+  const changed = () => changedReadOnly(all(fields), current, withoutEmpty(all(fields), values, clones), path, clones)
+  if (await changed() !== null && now) {
     values = withTodays(nowFields, await movedInto(now.fields, version.values, fields, context), nowFields, current, clones)
     fields = now.fields
+    inUse = true
+    await changed() // also here, a clone can have another value
   }
   const kept = await readOnlyChanges(all(fields), withoutEmpty(version.fields, version.values, clones), withoutEmpty(all(fields), values, clones), path, clones)
   return { values, kept, inUse }
