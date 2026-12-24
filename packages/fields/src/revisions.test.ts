@@ -5,7 +5,7 @@ import { getTransactionIdentity, type TransactionIdentity } from '@openprim/db'
 import { createD1Client, isD1BatchError } from '@openprim/db/sqlite/d1'
 import { makePgHarness } from './pg-harness.js'
 import { canonicalFieldGroupHash, type FieldGroup } from './schema.js'
-import { fieldsMigrationSql, fieldsRecursiveEavForwardMigrationSql } from './migrate.js'
+import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRequestHash, FieldsLifecycleError } from './definition-lifecycle.js'
 import {
   captureFieldsRevision,
@@ -44,7 +44,6 @@ afterEach(async () => { await teardown?.(); teardown = undefined })
 async function fixture() {
   const harness = await makePgHarness()
   teardown = harness.teardown
-  for (const statement of fieldsMigrationSql().split(';').map((item) => item.trim()).filter(Boolean)) await harness.db.execute(sql.raw(statement))
   for (const statement of fieldsRecursiveEavForwardMigrationSql('postgres')) await harness.db.execute(sql.raw(statement))
   for (const statement of fieldsRuntimeMigrationSql('postgres')) await harness.db.execute(sql.raw(statement))
   const hash = await canonicalFieldGroupHash(group)

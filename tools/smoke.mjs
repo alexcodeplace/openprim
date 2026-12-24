@@ -2824,10 +2824,9 @@ console.log(
   'SMOKE PASS: commerce-marketplace multi-vendor spine IDOR guard + splits integrity + single-seller additive',
 )
 
-// @openprim/fields — headless core define/validate + migration SQL (packaged dist)
+// @openprim/fields — define a group + migration SQL (packaged dist)
 import {
   defineFieldGroup as defineFieldsGroup,
-  validateValues as validateFieldValues,
   fieldsMigrationSql,
 } from '@openprim/fields'
 
@@ -2838,10 +2837,10 @@ const fieldsSmokeGroup = defineFieldsGroup({
   fields: [{ type: 'text', key: 'material', label: 'Material' }],
 })
 assert.equal(fieldsSmokeGroup.origin, 'code')
-validateFieldValues(fieldsSmokeGroup, { material: 'leather' })
-assert.ok(fieldsMigrationSql().length > 0)
+assert.equal(fieldsSmokeGroup.fields[0]?.type, 'text')
+assert.ok(fieldsMigrationSql('postgres').length > 0)
 console.log(
-  'SMOKE PASS: fields defineFieldGroup + validateValues + fieldsMigrationSql non-empty via package import',
+  'SMOKE PASS: fields defineFieldGroup + fieldsMigrationSql non-empty via package import',
 )
 
 // @openprim/i18n-content — headless EAV content store smoke

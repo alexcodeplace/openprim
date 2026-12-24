@@ -654,4 +654,3 @@ async function readFields(
   })
 }
 
-export async function fieldsExportManifestHash(manifest:FieldsExportManifest):Promise<string>{return fieldsRequestHash(manifest)}

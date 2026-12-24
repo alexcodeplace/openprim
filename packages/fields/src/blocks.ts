@@ -908,10 +908,6 @@ export function serializeBlockDocument(document: ValidatedBlockDocument): string
   if (!isValidatedDocument(document)) throw new FieldsLifecycleError('validation', 'block document has not passed validation')
   return JSON.stringify({ version: 1, roots: document.roots })
 }
-export async function validateBlockPublication(document: ValidatedBlockDocument, registry: ResolvedFieldBlockRegistry, resolver: ReusableBlockResolver, context: FieldsContext, policy: BlockPolicy): Promise<void> {
-  if (!isValidatedDocument(document)) throw new FieldsLifecycleError('validation', 'block document has not passed validation')
-  await validateBlockDocument(parseBlockDocument(serializeBlockDocument(document), policy), registry, resolver, context, { ...policy, allowUnknownPreserved: false })
-}
 export async function renderBlockDocument<R>(document: ValidatedBlockDocument, registry: ResolvedFieldBlockRegistry, resolver: ReusableBlockResolver, renderer: BlockRenderer<R>, context: FieldsContext): Promise<R[]> {
   if (!isValidatedDocument(document)) throw new FieldsLifecycleError('validation', 'block document has not passed validation')
   const output: R[] = []

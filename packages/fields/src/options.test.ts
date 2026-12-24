@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm'
 import { fieldsRequestHash } from './definition-lifecycle.js'
 import { makePgHarness } from './pg-harness.js'
 import { canonicalFieldGroupHash, type FieldGroup } from './schema.js'
-import { fieldsMigrationSql, fieldsRecursiveEavForwardMigrationSql } from './migrate.js'
+import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
 import {
   createOptionsPage,
@@ -40,7 +40,6 @@ function context(capabilities: readonly string[] = ['options.read','options.writ
 }
 async function fixture() {
   const harness = await makePgHarness(); teardown = harness.teardown
-  for (const statement of fieldsMigrationSql().split(';').map((item) => item.trim()).filter(Boolean)) await harness.db.execute(sql.raw(statement))
   for (const statement of fieldsRecursiveEavForwardMigrationSql('postgres')) await harness.db.execute(sql.raw(statement))
   for (const statement of fieldsRuntimeMigrationSql('postgres')) await harness.db.execute(sql.raw(statement))
   const hash = await canonicalFieldGroupHash(group)

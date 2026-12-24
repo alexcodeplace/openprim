@@ -1,45 +1,28 @@
-export type {
-  EntityType,
-  EntityId,
-  EntityRef,
-  LocationRule,
-  FieldType as LegacyFieldType,
-  MediaRef,
-  RelRef,
-  ScalarValue,
-  FieldValue,
-  FieldValueMap,
-  BaseField,
-  TextField,
-  TextAreaField,
-  NumberField,
-  BooleanField,
-  SelectField,
-  DateField,
-  ColorField,
-  UrlField,
-  EmailField,
-  MediaField,
-  RelationshipField,
-  FieldDefinition as LegacyFieldDefinition,
-  FieldGroup as LegacyFieldGroup,
-  FieldOrigin,
-  ResolvedFieldGroup,
-  Actor,
-  Facet,
-  RelRefResolver,
-} from './model.js'
-export { FIELD_TYPES, FIELD_KEY_RE, isMultipleCapable } from './model.js'
+export { registerFieldGroups } from './groups.js'
+export {
+  getValues,
+  setValues,
+  removeValues,
+  type RecordRef,
+  type GroupedValues,
+  type StoredValues,
+  type SetValuesOptions,
+  type FieldsChange,
+} from './record-values.js'
+export { queryEntities } from './query.js'
+export { pushSchema, fieldsMigrationSql, moveOldFields, type MovedFields } from './migrate.js'
+export { canonicalFieldsMigrationHash, escapeFieldPathSegment, fieldPath } from './migrations/recursive-eav.js'
+export type { Actor, FieldsRight } from './actor.js'
+export type { FieldsDb } from './one-write.js'
+export type { EntityRef, EntityType, Facet, SimpleFieldDefinition, SimpleFieldGroup } from './model.js'
 
 export {
   FieldValidationError,
-  FieldGroupConflictError,
   FieldAuthorizationError,
-  FieldStoreError,
+  FieldValuesChangedError,
   isFieldValidationError,
-  isFieldGroupConflictError,
   isFieldAuthorizationError,
-  isFieldStoreError,
+  isFieldValuesChangedError,
 } from './errors.js'
 
 export {
@@ -65,7 +48,6 @@ export {
   parseFieldDefinitionVersion,
   parseFieldGroupDefinition,
   canonicalFieldGroupHash,
-  FieldDefinitionVersionError,
   isFieldDefinitionVersionError,
   type FieldsSchema,
   type FieldStorageValue,
@@ -123,100 +105,76 @@ export {
   type FlexibleLayout,
   type CloneSettings,
 } from './schema.js'
-export {
-  fieldsMigrationSql,
-  FIELDS_RECURSIVE_EAV_MIGRATION_ID,
-  canonicalFieldsMigrationHash,
-  snapshotFlatFieldsCorpus,
-  escapeFieldPathSegment,
-  fieldPath,
-  planFieldsRecursiveEavMigration,
-  fieldsRecursiveEavForwardMigrationSql,
-  fieldsRecursiveEavReverseMigrationSql,
-  fieldDefinitionRefsForPlan,
-  parseLegacyMultipleValueJson,
-  type FieldsMigrationCorpusCheckpoint,
-  type MigratedFieldValueNode,
-  type FieldsRecursiveEavMigrationPlan,
-} from './migrate.js'
-
-export { assertCanEditFields, assertCanManageGroups } from './authz.js'
-export { validateValues } from './validate.js'
 
 export {
-  defineFieldGroup,
-  resolveGroups,
-  typedValues,
-  assertNoCrossGroupFieldKeyConflict,
-  assertNoCodeKeyShadow,
-  type CodeFieldGroup,
-  type InferValues,
-} from './registry.js'
-
-export {
-  readFlatFieldValues,
   assertFieldsTransactionIdentity,
-  FieldsStoreContractError,
-  isFieldsStoreContractError,
-  type FieldsAdapterKind,
-  type FieldsFlatCorpusReader,
-  type FieldsStoreErrorCode,
-  getEntityValues,
-  setEntityValues,
-  deleteEntityValues,
-  createGroup,
-  updateGroup,
-  deleteGroup,
-  listGroups,
 } from './store.js'
 
 export {
-  legacyFieldToFinalDefinition,
-  legacyFieldGroupToFinalDefinition,
-  materializeLegacyFieldDefinitionVersion,
   resolveFieldDefinitionVersion,
-  referencedFieldDefinitionVersions,
-  FieldDefinitionIntegrityError,
   isFieldDefinitionIntegrityError,
   type FieldDefinitionIntegrityErrorCode,
   type FieldDefinitionReference,
 } from './definitions.js'
 
-export { queryEntities } from './query.js'
-
 export {
-  createFieldTypeRegistry, defineCustomField, isSanitizedFieldHtml, sanitizeFieldHtml,
-  assertSerializableFieldPresentation, FIELD_DEFINITION_LIMITS, FIELD_VALUE_LIMITS,
-  type DefinitionLimits, type ValueLimits, type FieldHeadlessSchema, type RevisionFieldValue,
-  type SanitizedFieldHtml, type FieldPresentation, type FieldsContext, type FieldsPrincipal, type FieldsAuthorization, type FieldsAction, type AuthorizedFieldsContext,
-  type ResolvedAnyFieldDefinition, type RuntimeFieldTypeDescriptor, type CustomFieldTypeDescriptor,
-  type TypedCustomFieldDefinition, type ResolvedFieldDefinition, type FieldTypeRegistry,
+  createFieldTypeRegistry,
+  defineCustomField,
+  type DefinitionLimits,
+  type ValueLimits,
+  type FieldHeadlessSchema,
+  type RevisionFieldValue,
+  type SanitizedFieldHtml,
+  type FieldPresentation,
+  type FieldsContext,
+  type FieldsPrincipal,
+  type FieldsAuthorization,
+  type FieldsAction,
+  type AuthorizedFieldsContext,
+  type ResolvedAnyFieldDefinition,
+  type RuntimeFieldTypeDescriptor,
+  type CustomFieldTypeDescriptor,
+  type TypedCustomFieldDefinition,
+  type ResolvedFieldDefinition,
+  type FieldTypeRegistry,
 } from './types.js'
 export {
-  validateFieldValue, formatFieldValue, serializeFieldValue, deserializeFieldValue,
-  redactFieldValueForRevision, authorizeRelationshipReplacement, encodeFieldValueNodes,
-  decodeFieldValueNodes, isCanonicalFieldValuePath, repeaterRows, flexibleRows,
-  type MediaFieldRef, type EntityFieldRef, type TermFieldRef, type UserFieldRef,
-  type MapValue, type LinkValue, type PasswordWrite, type PasswordRead,
-  type FieldValueMap as RuntimeFieldValueMap, type RepeaterRow, type FlexibleRow,
-  type FieldValueAuthorization, type FieldMediaMetadata, type FieldMediaMetadataResolver,
-  type FieldProjectionResolvers, type CloneDefinitionResolver, type FieldValueContext,
-  type EncodeFieldNodesOptions, type DecodeFieldNodesOptions,
+  validateFieldValue,
+  formatFieldValue,
+  redactFieldValueForRevision,
+  authorizeRelationshipReplacement,
+  encodeFieldValueNodes,
+  decodeFieldValueNodes,
+  type MediaFieldRef,
+  type EntityFieldRef,
+  type TermFieldRef,
+  type UserFieldRef,
+  type MapValue,
+  type LinkValue,
+  type PasswordWrite,
+  type PasswordRead,
+  type FieldValueMap as RuntimeFieldValueMap,
+  type RepeaterRow,
+  type FlexibleRow,
+  type FieldValueAuthorization,
+  type FieldMediaMetadata,
+  type FieldMediaMetadataResolver,
+  type FieldProjectionResolvers,
+  type CloneDefinitionResolver,
+  type FieldValueContext,
+  type EncodeFieldNodesOptions,
+  type DecodeFieldNodesOptions,
 } from './values.js'
 export {
-  BUILTIN_LOCATION_RESOLVERS, createLocationResolverRegistry,
-  type LocationContext, type LocationParameterResolver, type LocationResolverRegistry,
+  BUILTIN_LOCATION_RESOLVERS,
+  createLocationResolverRegistry,
+  type LocationContext,
+  type LocationParameterResolver,
+  type LocationResolverRegistry,
 } from './location.js'
 export {
-  resolveConditionalPath, evaluateConditionalRule, evaluateConditionalLogic,
-  validateConditionalDependencies,
+  evaluateConditionalLogic,
 } from './conditional.js'
-export {
-  queryFieldEntities, validateFieldsEntityQuery, resolveQueryFieldPath,
-  type FieldPredicate, type FieldsEntityQuery, type FieldsAuthorizedQueryScope,
-  type FieldsEntityQueryAdapter,
-} from './query.js'
-
 
 export {
   defineOptionsPage,
@@ -258,7 +216,6 @@ export {
   validateBlockDocument,
   parseBlockDocument,
   serializeBlockDocument,
-  validateBlockPublication,
   renderBlockDocument,
   getBlockDocument,
   setBlockDocument,
@@ -306,17 +263,14 @@ export {
 } from './blocks.js'
 
 export {
-  fieldsRuntimeMigrationSql,
   captureFieldsRevision,
   prepareCaptureFieldsRevisionD1,
   prepareRestoreFieldsRevisionD1,
   isFieldsLifecycleError,
-  createFieldsAutosave,
   getFieldsRevision,
   listFieldsRevisions,
   diffFieldsRevisions,
   restoreFieldsRevision,
-  pruneFieldsAutosaves,
   type FieldsRevision,
   type FieldsLifecycleErrorShape,
   type FieldsRevisionCursor,
@@ -326,13 +280,12 @@ export {
   type D1FieldsRestoreMutation,
   type D1FieldsRestoreResult,
   type FieldsAutosaveMutation,
-  type FieldsAutosaveRetentionPolicy,
 } from './revisions.js'
 
 export {
   FieldsLifecycleError,
-  defineFinalFieldGroup,
-  resolveFinalFieldGroups,
+  defineFieldGroup,
+  resolveFieldGroups,
   createFieldGroup,
   prepareCreateFieldGroupD1,
   type D1FieldGroupCreateInput,
@@ -345,8 +298,6 @@ export {
   type D1FieldGroupChangeStrategy,
   type FieldsGroupMigrationEvent,
   type FieldsGroupMigrationEffects,
-  previewFieldsCodeReconciliation,
-  applyFieldsCodeReconciliation,
   fieldsBackupDestinationHash,
   restoreFieldsBackup,
   previewOptionsPageBackupRestoreD1,
@@ -361,8 +312,6 @@ export {
   type D1OptionsPageBackupRestoreInput,
   type D1OptionsPageBackupRestorePreview,
   type FieldsLifecycleErrorCode,
-  type FieldsDefinitionEvent,
-  type FieldsDefinitionEffects,
   type FieldsBackupManifest,
   type FieldsBackupSnapshot,
   type FieldsBackupStore,
@@ -373,14 +322,13 @@ export {
   type FieldsDestructiveDependencies,
   type FieldsBackupRestoreResult,
   type FieldsLifecycleReader,
-  type CodeFinalFieldGroup,
-  type ResolvedFinalFieldGroup,
+  type CodeFieldGroup,
+  type ResolvedFieldGroup,
   type FieldPathMapping,
   type FieldGroupChangeStrategy,
   type FieldGroupPatch,
   type FieldDefinitionImpact,
   type CodeFieldsRegistrySnapshot,
-  type FieldsCodeReconciliationPlan,
   type FieldsBackupGroupDefinitionSnapshot,
   type FieldsBackupOptionsDefinitionSnapshot,
   type FieldsBackupBlockDefinitionSnapshot,
@@ -391,9 +339,7 @@ export {
   type FieldsBackupPayload,
 } from './definition-lifecycle.js'
 
-
 export {
-  FieldsImportError,
   isFieldsImportError,
   parseFieldsImport,
   planFieldsImport,
@@ -402,7 +348,6 @@ export {
   prepareStartFieldsImportD1,
   prepareResumeFieldsImportD1,
   prepareStagedFieldsImportGuardD1,
-  predictPublishedFieldsImportCorpus,
   preparePublishFieldsImportD1,
   prepareRollbackFieldsImportD1,
   estimateRollbackFieldsImportD1,
@@ -442,14 +387,11 @@ export {
   exportFields,
   exportFieldsD1,
   exportOptionsPageBackup,
-  fieldsExportManifestHash,
   type FieldsExportSelection,
 } from './export.js'
 
 export {
   generateFieldsHeadlessSchema,
-  FieldsHeadlessError,
-  isFieldsHeadlessError,
   type FieldsHeadlessFieldSchema,
   type FieldsHeadlessGroupSchema,
   type FieldsHeadlessOptionsSchema,

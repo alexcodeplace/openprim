@@ -1,25 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import {
-  FieldValidationError, FieldGroupConflictError, FieldAuthorizationError, FieldStoreError,
-  isFieldValidationError, isFieldGroupConflictError, isFieldAuthorizationError, isFieldStoreError,
+  FieldAuthorizationError, FieldValidationError, FieldValuesChangedError,
+  isFieldAuthorizationError, isFieldValidationError, isFieldValuesChangedError,
 } from './errors.js'
 
 describe('errors', () => {
-  it('carry contextful fields + name', () => {
-    const v = new FieldValidationError('material', 'required')
-    expect(v.name).toBe('FieldValidationError'); expect(v.field).toBe('material'); expect(v.detail).toBe('required')
-    const c = new FieldGroupConflictError('attrs', 'shadows code key')
-    expect(c.key).toBe('attrs')
-    const a = new FieldAuthorizationError('u1', 'editFields')
-    expect(a.actorId).toBe('u1'); expect(a.action).toBe('editFields')
-    expect(new FieldStoreError('check violation').detail).toBe('check violation')
+  it('say what went wrong, and to whom', () => {
+    expect(new FieldValidationError('attrs.material', 'is required')).toMatchObject({ field: 'attrs.material', detail: 'is required', publicError: { status: 422 } })
+    expect(new FieldAuthorizationError('u1', 'fields.edit')).toMatchObject({ actorId: 'u1', action: 'fields.edit', publicError: { status: 403 } })
+    expect(new FieldValuesChangedError({ type: 'product', id: 'p1' })).toMatchObject({ record: { type: 'product', id: 'p1' }, publicError: { status: 409 } })
   })
-  it('structural guards match by shape, not instanceof', () => {
-    expect(isFieldValidationError(new FieldValidationError('k', 'd'))).toBe(true)
+  it('are known by their shape, also when the package is installed twice', () => {
     expect(isFieldValidationError({ name: 'FieldValidationError', field: 'k', detail: 'd' })).toBe(true)
     expect(isFieldValidationError(new Error('x'))).toBe(false)
-    expect(isFieldGroupConflictError(new FieldGroupConflictError('k', 'd'))).toBe(true)
     expect(isFieldAuthorizationError(new FieldAuthorizationError('u', 'a'))).toBe(true)
-    expect(isFieldStoreError(new FieldStoreError('d'))).toBe(true)
+    expect(isFieldValuesChangedError(new FieldValuesChangedError({ type: 'a', id: 'b' }))).toBe(true)
   })
 })

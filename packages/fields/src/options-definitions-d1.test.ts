@@ -21,7 +21,7 @@ import {
   type OptionsPageDefinition,
 } from './index.js'
 import { fieldsRequestHash } from './definition-lifecycle.js'
-import { fieldsRecursiveEavForwardMigrationSql } from './migrate.js'
+import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
 
 const definition: OptionsPageDefinition = {

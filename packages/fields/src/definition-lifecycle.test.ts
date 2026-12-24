@@ -1,24 +1,21 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { makePgHarness } from './pg-harness.js'
-import { fieldsMigrationSql, fieldsRecursiveEavForwardMigrationSql } from './migrate.js'
+import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
 import { encodeFieldValueNodes } from './values.js'
 import type { FieldGroup, FieldValueNodeRow } from './schema.js'
 import type { FieldsAuthorization, FieldsContext, FieldsPrincipal } from './types.js'
 import {
   applyFieldGroupChange,
-  applyFieldsCodeReconciliation,
   createFieldGroup,
-  defineFinalFieldGroup,
+  defineFieldGroup,
   fieldsRequestHash,
   previewFieldGroupChange,
-  previewFieldsCodeReconciliation,
-  resolveFinalFieldGroups,
+  resolveFieldGroups,
   restoreFieldsBackup,
   fieldsBackupDestinationHash,
   type CodeFieldsRegistrySnapshot,
-  type FieldsDefinitionEffects,
   type FieldsBackupManifest,
   type FieldsBackupPayload,
   type FieldsBackupStore,
@@ -53,7 +50,6 @@ function context(): FieldsContext {
 }
 async function fixture() {
   const harness = await makePgHarness(); teardown = harness.teardown
-  for (const statement of fieldsMigrationSql().split(';').map((item) => item.trim()).filter(Boolean)) await harness.db.execute(sql.raw(statement))
   for (const statement of fieldsRecursiveEavForwardMigrationSql('postgres')) await harness.db.execute(sql.raw(statement))
   for (const statement of fieldsRuntimeMigrationSql('postgres')) await harness.db.execute(sql.raw(statement))
   return harness
@@ -72,7 +68,7 @@ async function insertNodes(db: Awaited<ReturnType<typeof makePgHarness>>['db'], 
   `)
 }
 async function emptyCodeVersion() { return fieldsRequestHash({ groups: [], options: [], blocks: [] }) }
-async function snapshot(version: string, groups: readonly ReturnType<typeof defineFinalFieldGroup>[]): Promise<CodeFieldsRegistrySnapshot> {
+async function snapshot(version: string, groups: readonly ReturnType<typeof defineFieldGroup>[]): Promise<CodeFieldsRegistrySnapshot> {
   const optionsPages = Object.freeze([])
   const blocks = Object.freeze([])
   const canonicalHash = await fieldsRequestHash({ version, groups, optionsPages, blocks })
@@ -96,34 +92,6 @@ describe('final field definition lifecycle', () => {
     expect(nodes).toEqual([expect.objectContaining({ fieldKey: 'headline', definitionRevision: 2, valueText: 'Old title' })])
     const revisions = await db.transaction((tx) => tx.execute<{ definitionVersions: unknown; values: unknown }>(sql`SELECT definition_versions AS "definitionVersions",values FROM field_revisions WHERE entity_type='content' AND entity_id='entry-1'`))
     expect(revisions[0]).toMatchObject({ definitionVersions: { profile: 1 }, values: historicalValues })
-  })
-
-  it('reconciles a DB-owned key to code, preserves the shadowed revision, replays exactly, and rolls back failed effects', async () => {
-    const { db } = await fixture()
-    await db.transaction((tx) => createFieldGroup(tx, baseGroup, context(), { operationId: 'group:create' }))
-    const code = defineFinalFieldGroup(baseGroup)
-    const next = await snapshot('deploy-1', [code])
-    const effectsSeen: string[] = []
-    const effects: FieldsDefinitionEffects = { audit: async (_tx, event) => { effectsSeen.push(`audit:${event.kind}`) }, enqueue: async (_tx, event) => { effectsSeen.push(`outbox:${event.kind}`) } }
-    const plan = await previewFieldsCodeReconciliation(db, context(), { expectedCurrentVersion: await emptyCodeVersion(), next, groupStrategies: {}, optionsStrategies: {}, blockStrategies: {} })
-    expect(plan.groupImpacts).toHaveLength(1)
-    const applied = await db.transaction((tx) => applyFieldsCodeReconciliation(tx, context(), { planToken: plan.token, operationId: 'code:apply', next, groupStrategies: {}, optionsStrategies: {}, blockStrategies: {} }, effects))
-    const replay = await db.transaction((tx) => applyFieldsCodeReconciliation(tx, context(), { planToken: plan.token, operationId: 'code:apply', next, groupStrategies: {}, optionsStrategies: {}, blockStrategies: {} }, effects))
-    expect(applied).toEqual(next)
-    expect(replay).toEqual(next)
-    expect(effectsSeen).toEqual(['audit:codeRegistryReconciled','outbox:codeRegistryReconciled'])
-    expect(await resolveFinalFieldGroups(db)).toEqual([expect.objectContaining({ key: 'profile', origin: 'code', version: 2, revision: 2, shadowedDbVersion: 1 })])
-    const versions = await db.transaction((tx) => tx.execute<{ revision: number; origin: string }>(sql`SELECT revision,origin FROM field_definition_versions WHERE group_key='profile' ORDER BY revision`))
-    expect(versions).toEqual([{ revision: 1, origin: 'db' }, { revision: 2, origin: 'code' }])
-
-    const prior = await snapshot('deploy-2', [])
-    const removePlan = await previewFieldsCodeReconciliation(db, context(), { expectedCurrentVersion: await fieldsRequestHash({ groups: [{ key: 'profile', version: 2, revision: 2, hash: await fieldsRequestHash(baseGroup), active: true }], options: [], blocks: [] }), next: prior, groupStrategies: {}, optionsStrategies: {}, blockStrategies: {} })
-    expect(removePlan.groupImpacts).toHaveLength(1)
-
-    const failingNext = await snapshot('deploy-failing', [defineFinalFieldGroup({ ...baseGroup, title: 'Changed by code' })])
-    const failingPlan = await previewFieldsCodeReconciliation(db, context(), { expectedCurrentVersion: removePlan.fromVersion, next: failingNext, groupStrategies: {}, optionsStrategies: {}, blockStrategies: {} })
-    await expect(db.transaction((tx) => applyFieldsCodeReconciliation(tx, context(), { planToken: failingPlan.token, operationId: 'code:fail', next: failingNext, groupStrategies: {}, optionsStrategies: {}, blockStrategies: {} }, { audit: async () => undefined, enqueue: async () => { throw new Error('outbox down') } }))).rejects.toThrow('outbox down')
-    expect(await resolveFinalFieldGroups(db)).toEqual([expect.objectContaining({ title: 'Profile', version: 2, revision: 2 })])
   })
 })
 
@@ -160,7 +128,7 @@ describe('fields backup restore', () => {
     expect(replay).toEqual(restored)
     expect(restored).toMatchObject({ operationId: 'restore:apply', manifestId: manifest.id, destinationCorpusHash: destinationHash })
     expect(events).toEqual(['audit:backupRestored','outbox:backupRestored'])
-    expect(await resolveFinalFieldGroups(db)).toEqual([expect.objectContaining({ key: 'profile', version: 2, revision: 2 })])
+    expect(await resolveFieldGroups(db)).toEqual([expect.objectContaining({ key: 'profile', version: 2, revision: 2 })])
     const nodes = await db.transaction((tx) => tx.execute<{ definitionRevision: number; fieldKey: string; valueText: string }>(sql`SELECT definition_revision AS "definitionRevision",field_key AS "fieldKey",value_text AS "valueText" FROM field_value_nodes WHERE entity_type='content' AND entity_id='entry-restore' ORDER BY path`))
     expect(nodes).toEqual([expect.objectContaining({ definitionRevision: 2, fieldKey: 'title', valueText: 'Recovered title' })])
   })
@@ -186,7 +154,7 @@ describe('fields backup restore', () => {
       audit: { record: async () => undefined },
       outbox: { enqueue: async () => { throw new Error('restore outbox down') } },
     }, backups))).rejects.toThrow('restore outbox down')
-    expect(await resolveFinalFieldGroups(db)).toEqual([expect.objectContaining({ key: 'profile', title: 'Profile', version: 1, revision: 1 })])
+    expect(await resolveFieldGroups(db)).toEqual([expect.objectContaining({ key: 'profile', title: 'Profile', version: 1, revision: 1 })])
     const nodes = await db.transaction((tx) => tx.execute<{ count: number }>(sql`SELECT COUNT(*)::int AS count FROM field_value_nodes WHERE entity_type='content' AND entity_id='entry-fail'`))
     expect(nodes[0]?.count).toBe(0)
     const receipts = await db.transaction((tx) => tx.execute<{ count: number }>(sql`SELECT COUNT(*)::int AS count FROM fields_operation_receipts WHERE operation_id='restore:rollback'`))

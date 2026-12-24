@@ -1,4 +1,4 @@
-import type { FieldDefinition as LegacyFieldDefinition, FieldGroup as LegacyFieldGroup } from '../model.js'
+import type { SimpleFieldDefinition, SimpleFieldGroup } from '../model.js'
 import {
   materializeLegacyFieldDefinitionVersion,
   type FieldDefinitionReference,
@@ -107,8 +107,8 @@ async function deterministicUuid(seed: string): Promise<string> {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
-function legacyFieldMap(groups: readonly LegacyFieldGroup[]): ReadonlyMap<string, LegacyFieldDefinition> {
-  const map = new Map<string, LegacyFieldDefinition>()
+function legacyFieldMap(groups: readonly SimpleFieldGroup[]): ReadonlyMap<string, SimpleFieldDefinition> {
+  const map = new Map<string, SimpleFieldDefinition>()
   for (const group of groups) {
     for (const field of group.fields) map.set(`${group.key}\u0000${field.key}`, field)
   }
@@ -134,7 +134,7 @@ function oneLane(row: FlatFieldValue):
   throw new TypeError(`flat field value ${row.id} does not contain exactly one legacy lane`)
 }
 
-function isLegacyMultiple(field: LegacyFieldDefinition | undefined): boolean {
+function isLegacyMultiple(field: SimpleFieldDefinition | undefined): boolean {
   if (!field) return false
   return (field.type === 'select' || field.type === 'media' || field.type === 'relationship') && field.multiple === true
 }
@@ -154,7 +154,7 @@ function valueJsonForRows(rows: readonly FlatFieldValue[]): string {
 async function projectNode(
   rows: readonly FlatFieldValue[],
   siblingOrdinal: number,
-  field: LegacyFieldDefinition | undefined,
+  field: SimpleFieldDefinition | undefined,
 ): Promise<MigratedFieldValueNode> {
   const first = rows[0]
   if (!first) throw new TypeError('cannot project an empty field-value group')
@@ -213,7 +213,7 @@ async function projectNode(
 }
 
 function assertCompleteLegacyGroups(
-  groups: readonly LegacyFieldGroup[],
+  groups: readonly SimpleFieldGroup[],
   values: readonly FlatFieldValue[],
 ): void {
   const groupFields = new Map(groups.map((group) => [
@@ -233,7 +233,7 @@ function assertCompleteLegacyGroups(
 
 export async function planFieldsRecursiveEavMigration(
   values: readonly FlatFieldValue[],
-  groups: readonly LegacyFieldGroup[],
+  groups: readonly SimpleFieldGroup[],
 ): Promise<FieldsRecursiveEavMigrationPlan> {
   assertCompleteLegacyGroups(groups, values)
   const source = await snapshotFlatFieldsCorpus(values)
@@ -419,32 +419,7 @@ function postgresForwardSql(): readonly string[] {
       seq bigserial PRIMARY KEY, migration_id text NOT NULL, operation text NOT NULL, value_id text NOT NULL,
       before_value jsonb, after_value jsonb, created_at timestamptz(3) NOT NULL DEFAULT NOW()
     )`,
-    `CREATE OR REPLACE FUNCTION fields_recursive_eav_journal_fn() RETURNS trigger AS $$
-      BEGIN
-        INSERT INTO fields_migration_write_journal (migration_id, operation, value_id, before_value, after_value)
-        VALUES (
-          '${FIELDS_RECURSIVE_EAV_MIGRATION_ID}', lower(TG_OP),
-          CASE WHEN TG_OP = 'DELETE' THEN OLD.id::text ELSE NEW.id::text END,
-          CASE WHEN TG_OP = 'INSERT' THEN NULL ELSE to_jsonb(OLD) END,
-          CASE WHEN TG_OP = 'DELETE' THEN NULL ELSE to_jsonb(NEW) END
-        );
-        RETURN NULL;
-      END;
-    $$ LANGUAGE plpgsql`,
-    `DROP TRIGGER IF EXISTS fields_recursive_eav_write_trigger ON field_values`,
-    `CREATE TRIGGER fields_recursive_eav_write_trigger AFTER INSERT OR UPDATE OR DELETE ON field_values
-      FOR EACH ROW EXECUTE FUNCTION fields_recursive_eav_journal_fn()`,
   ])
-}
-
-function d1JsonRow(prefix: 'OLD' | 'NEW'): string {
-  return `json_object(
-    'id', ${prefix}.id, 'entity_type', ${prefix}.entity_type, 'entity_id', ${prefix}.entity_id,
-    'group_id', ${prefix}.group_id, 'field_key', ${prefix}.field_key, 'ordinal', ${prefix}.ordinal,
-    'value_text', ${prefix}.value_text, 'value_num', ${prefix}.value_num, 'value_bool', ${prefix}.value_bool,
-    'value_date', ${prefix}.value_date, 'ref_type', ${prefix}.ref_type, 'ref_id', ${prefix}.ref_id,
-    'ref_meta', ${prefix}.ref_meta, 'created_at', ${prefix}.created_at, 'updated_at', ${prefix}.updated_at
-  )`
 }
 
 function d1ForwardSql(): readonly string[] {
@@ -504,79 +479,9 @@ function d1ForwardSql(): readonly string[] {
       seq INTEGER PRIMARY KEY AUTOINCREMENT, migration_id TEXT NOT NULL, operation TEXT NOT NULL, value_id TEXT NOT NULL,
       before_value TEXT, after_value TEXT, created_at TEXT NOT NULL DEFAULT (${now})
     )`,
-    `DROP TRIGGER IF EXISTS fields_recursive_eav_write_insert`,
-    `DROP TRIGGER IF EXISTS fields_recursive_eav_write_update`,
-    `DROP TRIGGER IF EXISTS fields_recursive_eav_write_delete`,
-    `CREATE TRIGGER fields_recursive_eav_write_insert AFTER INSERT ON field_values BEGIN
-      INSERT INTO fields_migration_write_journal (migration_id, operation, value_id, before_value, after_value)
-      VALUES ('${FIELDS_RECURSIVE_EAV_MIGRATION_ID}', 'insert', NEW.id, NULL, ${d1JsonRow('NEW')});
-    END`,
-    `CREATE TRIGGER fields_recursive_eav_write_update AFTER UPDATE ON field_values BEGIN
-      INSERT INTO fields_migration_write_journal (migration_id, operation, value_id, before_value, after_value)
-      VALUES ('${FIELDS_RECURSIVE_EAV_MIGRATION_ID}', 'update', NEW.id, ${d1JsonRow('OLD')}, ${d1JsonRow('NEW')});
-    END`,
-    `CREATE TRIGGER fields_recursive_eav_write_delete AFTER DELETE ON field_values BEGIN
-      INSERT INTO fields_migration_write_journal (migration_id, operation, value_id, before_value, after_value)
-      VALUES ('${FIELDS_RECURSIVE_EAV_MIGRATION_ID}', 'delete', OLD.id, ${d1JsonRow('OLD')}, NULL);
-    END`,
   ])
 }
 
 export function fieldsRecursiveEavForwardMigrationSql(adapter: FieldsMigrationAdapter): readonly string[] {
   return adapter === 'postgres' ? postgresForwardSql() : d1ForwardSql()
-}
-
-export function fieldsRecursiveEavReverseMigrationSql(adapter: FieldsMigrationAdapter): readonly string[] {
-  const triggers = adapter === 'postgres'
-    ? [
-        `DROP TRIGGER IF EXISTS fields_recursive_eav_write_trigger ON field_values`,
-        `DROP FUNCTION IF EXISTS fields_recursive_eav_journal_fn()`,
-      ]
-    : [
-        `DROP TRIGGER IF EXISTS fields_recursive_eav_write_insert`,
-        `DROP TRIGGER IF EXISTS fields_recursive_eav_write_update`,
-        `DROP TRIGGER IF EXISTS fields_recursive_eav_write_delete`,
-      ]
-
-  return Object.freeze([
-    ...triggers,
-    `DROP TABLE IF EXISTS field_value_nodes`,
-    `DROP TABLE IF EXISTS fields_import_staging`,
-    `DROP TABLE IF EXISTS fields_import_journal`,
-    `DROP TABLE IF EXISTS fields_migration_checkpoints`,
-  ])
-}
-
-/** Public migration metadata intentionally excludes transient adapter journal bytes. */
-export function fieldDefinitionRefsForPlan(
-  plan: FieldsRecursiveEavMigrationPlan,
-): readonly FieldDefinitionReference[] {
-  return plan.definitionRefs
-}
-
-/** Parses a migration JSON leaf without interpreting it as an arbitrary recursive field object. */
-export function parseLegacyMultipleValueJson(valueJson: string): readonly FieldStorageValue[] {
-  const parsed = JSON.parse(valueJson) as unknown
-  if (!Array.isArray(parsed)) throw new TypeError('legacy multiple value JSON must be an array')
-  return Object.freeze(parsed.map((item) => {
-    if (typeof item !== 'object' || item === null || Array.isArray(item)) {
-      throw new TypeError('legacy multiple value JSON contains an invalid item')
-    }
-    const record = item as Record<string, unknown>
-    if (
-      typeof record.legacyId !== 'string'
-      || typeof record.ordinal !== 'number'
-      || typeof record.lane !== 'string'
-      || !['text', 'number', 'boolean', 'dateTime', 'ref'].includes(record.lane)
-      || !(typeof record.value === 'string' || typeof record.value === 'boolean')
-    ) {
-      throw new TypeError('legacy multiple value JSON contains an invalid item')
-    }
-    return Object.freeze({
-      legacyId: record.legacyId,
-      ordinal: record.ordinal,
-      lane: record.lane,
-      value: record.value,
-    }) as FieldStorageValue
-  }))
 }
