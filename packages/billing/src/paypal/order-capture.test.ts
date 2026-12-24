@@ -385,7 +385,7 @@ describe('PaypalProvider.captureOrder', () => {
       expect(calls).toHaveLength(0)
     })
 
-    it.each([0, -1250, 12.5])('refuses the amount %d before calling PayPal', async (amount) => {
+    it.each([0n, -1250n, 1250 as unknown as bigint])('refuses the amount %s before calling PayPal', async (amount) => {
       const { provider, calls } = paypal(order('APPROVED'))
       expect(await failure(provider.captureOrder({ ...asked, amount }))).toBeInstanceOf(PaypalPayloadError)
       expect(calls).toHaveLength(0)
