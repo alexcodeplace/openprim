@@ -1,12 +1,13 @@
-import type { Querier } from '@openprim/db'
+import type { Querier, Schema } from '@openprim/db'
 import { supportsPostgresTransactions } from '@openprim/db/locking'
 import { and, eq, gte, inArray, or, sql } from 'drizzle-orm'
 import { LedgerIsolationError } from './errors.js'
 import { ledgerEntries } from './schema.js'
 import type { LedgerSchema } from './schema.js'
-import type { AppendEntryInput, AppendEntryResult, SameEntry } from './types.js'
+import type { AppendEntryInput, AppendEntryResult, Ledger, SameEntry } from './types.js'
 
-async function append<S extends LedgerSchema>(
+/** Saves an entry, once per key. */
+export async function appendEntry<S extends LedgerSchema>(
   tx: Querier<S>,
   input: AppendEntryInput,
 ): Promise<AppendEntryResult> {
@@ -27,10 +28,13 @@ async function append<S extends LedgerSchema>(
 }
 
 /**
- * Saves an entry once per key. `knowsSameAs` tells `@openprim/billing` that this version looks at every field of `sameAs`. An earlier
- * one ignores what it doesn't know, so billing doesn't book with it.
+ * The ledger in this database, as one value: `@openprim/billing` books payments and refunds with it. Pass a transaction, and what it
+ * books is saved together with your own changes, or not at all.
  */
-export const appendEntry = /* @__PURE__ */ Object.assign(append, { knowsSameAs: true as const })
+export function dbLedger<S extends Schema>(db: Querier<S>): Ledger {
+  // Your client can know other tables than the ledger's, and each package names only its own.
+  return { append: (entry) => appendEntry(db as unknown as Querier<LedgerSchema>, entry) }
+}
 
 async function insertEntry<S extends LedgerSchema>(tx: Querier<S>, input: AppendEntryInput): Promise<AppendEntryResult> {
   const rows = await tx

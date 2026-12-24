@@ -17,6 +17,7 @@ import {
 } from '@openprim/commerce-orders'
 import { settleCharge, type ChargeResult } from '@openprim/billing'
 import type { Querier, PostgresTransaction } from '@openprim/db'
+import { dbLedger } from '@openprim/ledger'
 import { system } from '@openprim/util/actor'
 import {
   EU_VAT_SCHEDULES,
@@ -442,7 +443,7 @@ export async function startCheckoutWith<S extends OrdersSchema>(
         amount: order.total,
         currency: order.currency,
       },
-      deps,
+      { ...deps, ledger: dbLedger(deps.db) },
     )
   } catch (e) {
     if (isChargeIntentPendingError(e)) {

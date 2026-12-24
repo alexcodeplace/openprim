@@ -2,7 +2,7 @@ import type { Database } from '@openprim/db'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { settleCharge, type LedgerSeam, type PaymentProvider } from '../index.js'
+import { settleCharge, type PaymentProvider } from '../index.js'
 import { billingSchema, chargeIntents, dbIntents, dbWebhookEvents, pushSchema, reconcileOpenCharges, webhookEvents, type ReconcileOpenChargesDeps } from './index.js'
 
 const db = createPgliteClient({ schema: billingSchema })
@@ -109,7 +109,7 @@ describe('dbIntents', () => {
   it('never calls another amount or currency paid', async () => {
     const ask = vi.fn()
     const settle = (request: { amount: bigint; currency: string }) => settleCharge({ chargeKey: 'order-1', ...request }, {
-      provider: { charge: ask } as unknown as PaymentProvider, ledger: {} as LedgerSeam, db, intentStore: store,
+      provider: { charge: ask } as unknown as PaymentProvider, ledger: { append: vi.fn() }, intentStore: store,
     })
     await store.claimIntent('order-1', charge)
     const others = [{ amount: 1251n, currency: 'EUR' }, { amount: 1250n, currency: 'USD' }]
@@ -166,7 +166,7 @@ describe('dbIntents', () => {
 describe('reconcileOpenCharges', () => {
   const store = dbIntents(db)
   const booked: string[] = []
-  const ledger: LedgerSeam = { appendEntry: async (_db, { key }) => { booked.push(key); return { appended: true } as never } }
+  const ledger = { append: async ({ key }: { key: string }) => { booked.push(key); return { inserted: true, id: null } } }
   const asked: string[] = []
   const run = (resolve: (chargeKey: string) => ReturnType<ReconcileOpenChargesDeps<typeof billingSchema>['resolveChargeOutcome']>, options?: { limit?: number }, onError?: (error: unknown) => void) => {
     asked.length = 0
@@ -196,7 +196,7 @@ describe('reconcileOpenCharges', () => {
     await open('order-1')
     await run(async () => ({ ...paid, amount: 1000n }))
     const settle = (amount: bigint) => settleCharge({ chargeKey: 'order-1', amount, currency: 'EUR' }, {
-      provider: { charge: vi.fn() } as unknown as PaymentProvider, ledger, db, intentStore: store,
+      provider: { charge: vi.fn() } as unknown as PaymentProvider, ledger, intentStore: store,
     })
     await expect(settle(1250n)).rejects.toMatchObject({ code: 'CHARGE_CONFLICT', context: { chargeKey: 'order-1', amount: 1000n, currency: 'EUR' } })
     expect(await settle(1000n)).toMatchObject({ kind: 'settled', amount: 1000n, providerRef: 'pi_1' })
@@ -295,7 +295,7 @@ describe('tables that exist already', () => {
     for (const status of ['failed', 'succeeded', 'SETTLED', '']) {
       await db.execute(sql`INSERT INTO charge_intents (charge_key, amount, currency, status) VALUES (${'order ' + status}, 1250, 'EUR', ${status})`)
       const again = settleCharge({ chargeKey: 'order ' + status, amount: 1250n, currency: 'EUR' }, {
-        provider: { charge } as unknown as PaymentProvider, ledger: {} as LedgerSeam, db, intentStore: dbIntents(db),
+        provider: { charge } as unknown as PaymentProvider, ledger: { append: vi.fn() }, intentStore: dbIntents(db),
       })
       await expect(again).rejects.toMatchObject({ code: 'CHARGE_INTENT_PENDING' })
     }

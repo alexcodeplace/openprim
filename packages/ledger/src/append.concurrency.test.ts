@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import postgres from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { appendEntry } from './append.js'
+import { appendEntry, dbLedger } from './append.js'
 import { isLedgerIsolationError } from './errors.js'
 import { startPg } from './pg-harness.js'
 import { countLedgerRows, testSchema } from './test-fixture.js'
@@ -20,6 +20,36 @@ const untilOneWaits = () => vi.waitFor(async () => {
   const waiting = await pg.pool.query("SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock'")
   expect(waiting.rows).toHaveLength(1)
 }, { timeout: 30_000 })
+
+describe('dbLedger', () => {
+  it('books in the transaction that it gets, and a second caller waits for it and books nothing', async () => {
+    let commit!: () => void
+    const held = new Promise<void>((resolve) => { commit = resolve })
+    let saved!: () => void
+    const inside = new Promise<void>((resolve) => { saved = resolve })
+    const one = pg.db.transaction(async (tx) => {
+      const result = await dbLedger(tx).append(entry(keys[0]!))
+      saved()
+      await held
+      return result
+    })
+    await inside
+    expect(await countLedgerRows(pg.db)).toBe(0)
+    const two = dbLedger(pg.db).append(entry(keys[1]!))
+    await untilOneWaits()
+    commit()
+    expect([(await one).inserted, (await two).inserted, await countLedgerRows(pg.db)]).toEqual([true, false, 1])
+  })
+
+  it('forgets what it booked in a transaction that is undone', async () => {
+    await expect(pg.db.transaction(async (tx) => {
+      await dbLedger(tx).append(entry(keys[0]!))
+      throw new Error('undo')
+    })).rejects.toThrow('undo')
+    expect(await countLedgerRows(pg.db)).toBe(0)
+    expect(await dbLedger(pg.db).append(entry(keys[0]!))).toMatchObject({ inserted: true })
+  })
+})
 
 describe('one entry that two callers save under different keys at the same time', () => {
   it.each([keys, [...keys].reverse()])('is saved once when %s comes before %s', async (first, second) => {

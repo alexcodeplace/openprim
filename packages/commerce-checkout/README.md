@@ -156,14 +156,16 @@ import { confirmRefund, ingestWebhook } from '@openprim/billing'
 import { parseOrderId } from '@openprim/commerce-checkout'
 import { makeSettlementDispatch } from '@openprim/commerce-checkout/webhook'
 import { getOrderById } from '@openprim/commerce-orders'
+import { dbLedger } from '@openprim/ledger'
 import { system } from '@openprim/util/actor'
 
+const ledger = dbLedger(deps.db)
 const paymentWebhook = (request: Request) => ingestWebhook(request, {
-  provider: deps.provider, ledger: deps.ledger, db: deps.db, dedupStore,
+  provider: deps.provider, ledger, dedupStore,
   dispatch: async (event) => {
     await makeSettlementDispatch(deps)(event)
     // Books what went back, also of a payment that came too late. A refund that you book after `executeRefund` counts once.
-    if (event.kind === 'refund') await confirmRefund(event.refundKey, event, { ledger: deps.ledger, db: deps.db })
+    if (event.kind === 'refund') await confirmRefund(event.refundKey, event, { ledger })
   },
   settlementPreflight: async (event) => {
     const order = await getOrderById(deps.db, system, parseOrderId(event.chargeKey))
@@ -185,7 +187,7 @@ be paid. The browser can't prevent that, so tell your server to:
 const payments = stripe({ secretKey, webhookSecret })
 
 const deps: CheckoutDeps = {
-  provider: payments, ledger, db, intentStore, fulfillment,
+  provider: payments, db, intentStore, fulfillment,
   onePerCart: payments,
   // Money for an order that had ended. Nothing is delivered for it, so send it back.
   onLatePayment: async ({ providerRef, amount, currency }) => {
@@ -220,7 +222,7 @@ Subscribe your Stripe webhook to `payment_intent.payment_failed` for this, and g
 
 ```ts
 const deps: CheckoutDeps = {
-  provider, ledger, db, intentStore, fulfillment,
+  provider, db, intentStore, fulfillment,
   // Runs once per order, in the transaction that marks it failed.
   onFail: async (tx, order) => {
     await releaseStock(tx, order)
@@ -234,11 +236,12 @@ const deps: CheckoutDeps = {
 - At Stripe the payment can still be tried again until it's cancelled. The timer in the
   [README of billing](https://openprim.net/packages/billing) cancels it when the charge is open for a day. Money that comes for a
   failed order before that goes to `onLatePayment` or `onProblem`, see above.
-- **That timer also finds buyers who never paid.** End their orders there, so that `onFail` gives back what you held:
+- **That timer also finds buyers who never paid.** End their orders there, so that `onFail` gives back what you held. Return `ended()` in
+  both places where the timer returns `'failed'`:
 
   ```ts
-  if (payment ? payment.status === 'canceled' : old) {
+  const ended = async () => {
     await failCheckout(deps, parseOrderId(chargeKey), 'abandoned')
-    return 'failed'
+    return 'failed' as const
   }
   ```

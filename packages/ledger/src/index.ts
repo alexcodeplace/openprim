@@ -1,7 +1,7 @@
 /**
  * `@openprim/ledger` — append-only signed-delta ledger + atomic mutation primitives.
  */
-export { appendEntry } from './append.js'
+export { appendEntry, dbLedger } from './append.js'
 export { getBalance } from './balance.js'
 export { debit } from './debit.js'
 export { debitWithRead } from './debit-with-read.js'
@@ -20,6 +20,7 @@ export type {
   DebitWithReadLock,
   DebitWithReadPlan,
   DebitWithReadResult,
+  Ledger,
   LedgerEntry,
   LedgerRef,
   SameEntry,

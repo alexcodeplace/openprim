@@ -5,12 +5,19 @@ More on the package page: [openprim.net/packages/billing](https://openprim.net/p
 ## What to install
 
 `npm install @openprim/billing` is enough to run it, and `/stripe` also needs `npm install stripe`. The examples below import
-`@openprim/ledger`, `@openprim/db` and `drizzle-orm` too, so install the ones you use, and update `ledger` together with `billing`. The type of the database you pass in
-comes from Drizzle: without `drizzle-orm`, TypeScript can't check it.
+`@openprim/ledger`, `@openprim/db` and `drizzle-orm` too, so install the ones you use, and update `ledger` together with `billing`.
 
-**`LedgerOutdatedError`?** Your `ledger` is too old to see that a payment or refund is booked already, so nothing was booked. Update it
-with `npm install @openprim/ledger@latest`. If you pass a function of your own instead of `appendEntry`, let it hand over all fields
-and say so: `Object.assign(yours, { knowsSameAs: appendEntry.knowsSameAs })`.
+## The ledger
+
+Payments and refunds are booked in your ledger, each one once. It knows its database, so the calls here take only `ledger`:
+
+```ts
+import { dbLedger } from '@openprim/ledger'
+
+const ledger = dbLedger(db) // in a transaction of yours: dbLedger(tx)
+```
+
+A ledger of your own has `append(entry)`. Hand over all fields to `appendEntry`: `sameAs` says where the same money may be booked already.
 
 ## Amounts
 
@@ -42,7 +49,7 @@ database to the stores, not a transaction: what they save has to stay when somet
 ### Charges that stayed open
 
 After a crash or a lost answer nobody knows whether a charge was paid, so it stays open. Some buyers also never finish. A timer asks
-the provider and settles it. With Stripe, for example, where `ledger` is `{ appendEntry }` from `@openprim/ledger`:
+the provider and settles it. With Stripe, for example:
 
 ```ts
 import { reconcileOpenCharges } from '@openprim/billing/store-db'
@@ -115,9 +122,7 @@ A PayPal payment has two steps. The buyer approves it on PayPal's site, then you
 
 ```ts
 import { PaypalProvider } from '@openprim/billing/paypal'
-import { appendEntry } from '@openprim/ledger'
 
-const ledger = { appendEntry }
 const paypal = new PaypalProvider({
   clientId, clientSecret, webhookId,
   merchantId, // Set this. Without it, a payment to another account can count as paid.
@@ -125,7 +130,7 @@ const paypal = new PaypalProvider({
 ```
 
 Here's the whole flow with Drizzle, from the button to the paid order. Your `orders` table needs an `id`, a `total`
-(1250 is 12.50), a `currency` and a `status` that says `waiting` until the order is paid. `db` is your `@openprim/db`
+(`1250n` is 12.50), a `currency` and a `status` that says `waiting` until the order is paid. `db` is your `@openprim/db`
 database, and `dedupStore` is `dbWebhookEvents(db)` from above.
 
 ```ts
@@ -133,6 +138,7 @@ import { and, eq, getTableColumns, inArray, isNotNull, sql, type SQL } from 'dri
 import { bigint, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
 import { confirmRefund, confirmSettlement, ingestWebhook, isChargeFailedError } from '@openprim/billing'
 import { paypalOrderId, type PaypalWebhookEvent } from '@openprim/billing/paypal'
+import { dbLedger } from '@openprim/ledger'
 
 // One row for each time a buyer starts to pay. `review` means that a person has to look at it: the money came for an order
 // that had changed, or was paid or cancelled already.
@@ -195,7 +201,7 @@ async function finishOrder(orderId: string) {
 // 3. The webhook does the same when the buyer closes the tab, or when PayPal completes the payment later. Money can come
 //    for a payment that had failed, so it looks at those too.
 const paypalWebhook = (request: Request) => ingestWebhook(request, {
-  provider: paypal, dedupStore, ledger, db,
+  provider: paypal, dedupStore, ledger: dbLedger(db),
   dispatch: async (event) => {
     const paypalId = paypalOrderId(event)
     const [payment] = paypalId ? await findPayments(eq(payments.paypalId, paypalId)) : []
@@ -237,9 +243,9 @@ async function finishPayment({ key, orderId, paypalId, amount, currency, wanted 
     const [news] = await tx.update(payments).set({ status: 'paid' })
       .where(and(eq(payments.key, key), inArray(payments.status, ['waiting', 'failed']))).returning()
     if (!news) return
-    await confirmSettlement(key, result, { ledger, db: tx })
+    await confirmSettlement(key, result, { ledger: dbLedger(tx) })
     if (result.refundedAmount) {
-      await confirmRefund(`refund:${key}`, { chargeKey: key, amount: result.refundedAmount, currency }, { ledger, db: tx })
+      await confirmRefund(`refund:${key}`, { chargeKey: key, amount: result.refundedAmount, currency }, { ledger: dbLedger(tx) })
     }
     const [paid] = await tx.update(orders).set({ status: 'paid' })
       .where(and(eq(orders.id, orderId), eq(orders.status, 'waiting'), eq(orders.total, amount), eq(orders.currency, currency))).returning()
@@ -309,7 +315,7 @@ you book the refunds:
 ```ts
 dispatch: async (event) => {
   if (event.kind === 'settlement') await extendAccess(event.subscriptionId, event.paidAt)
-  if (event.kind === 'refund') await confirmRefund(event.refundKey, event, { ledger, db })
+  if (event.kind === 'refund') await confirmRefund(event.refundKey, event, { ledger })
 }
 ```
 
@@ -328,7 +334,7 @@ dispatch: async (event) => {
     await confirmRefund(result.refundKey!, {
       chargeKey, amount: result.amountMinor, currency: result.currency,
       providerRef: result.providerRefundId, providerChargeId, requestKey,
-    }, { ledger, db })
+    }, { ledger })
   }
   ```
 
@@ -363,7 +369,7 @@ const onProblem = ({ message }: PaymentProblem) => tellStaff(message)
 const sendBack = ({ providerRef, amount, currency }: PaymentProblem) =>
   payments.refund({ refundKey: `back-${providerRef}`, providerChargeId: providerRef, amount, currency })
 
-const webhook = (request: Request) => ingestWebhook(request, { provider: payments, dedupStore, ledger, db, dispatch, onProblem })
+const webhook = (request: Request) => ingestWebhook(request, { provider: payments, dedupStore, ledger, dispatch, onProblem })
 ```
 
 - `dispatch` doesn't get that payment then. Without `onProblem` it is written to `console.error`, and `dispatch` gets it like any other.
@@ -380,7 +386,7 @@ then, and the buyer still waits for it. Subscribe your webhook to `refund.failed
 
 ```ts
 if (event.kind === 'refund_failed') {
-  await db.transaction((tx) => confirmRefundFailed(event.refundKey, event, { ledger, db: tx }))
+  await db.transaction((tx) => confirmRefundFailed(event.refundKey, event, { ledger: dbLedger(tx) }))
 }
 ```
 
@@ -406,7 +412,7 @@ async function hold(orderId: string, amount: bigint, currency: string): Promise<
 async function take(ref: HoldRef, amount: bigint): Promise<boolean> {
   const taken = await holds.captureHold(ref, amount)
   if (taken.kind !== 'captured') return false
-  await confirmSettlement(ref.chargeKey, { amount: taken.amount, currency: taken.currency }, { ledger, db })
+  await confirmSettlement(ref.chargeKey, { amount: taken.amount, currency: taken.currency }, { ledger })
   return true
 }
 
@@ -487,7 +493,7 @@ async function finish(ref: SaveRef): Promise<SavedMethod | null> {
 
 // 3. Later, without the buyer. Call it again after an error and while it's `pending`: it takes the money once and books it once.
 function pay(chargeKey: string, amount: bigint, currency: string, { customerRef, methodRef }: SavedMethod) {
-  return settleSavedCharge({ chargeKey, amount, currency, customerRef, methodRef }, { saved, intentStore, ledger, db })
+  return settleSavedCharge({ chargeKey, amount, currency, customerRef, methodRef }, { saved, intentStore, ledger })
 }
 ```
 

@@ -1,6 +1,6 @@
 import { and, eq, gt, inArray, isNotNull, like, lt, sql } from 'drizzle-orm'
 import {
-  type ChargeRequest, confirmRefund, confirmRefundFailed, confirmSettlement, ingestWebhook, type LedgerSeam, type PaymentProvider, type RefundRequest,
+  type ChargeRequest, confirmRefund, confirmRefundFailed, confirmSettlement, ingestWebhook, type PaymentProvider, type RefundRequest,
 } from '@openprim/billing'
 import type { FulfillmentPorts, FulfillmentResult } from '@openprim/commerce-fulfillment'
 import {
@@ -8,7 +8,7 @@ import {
 } from '@openprim/commerce-orders'
 import { executeRefund, MADE_ELSEWHERE, recordRefund, recordRefundFailed, type RefundLine } from '@openprim/commerce-orders/returns'
 import type { PostgresTransaction, Querier, Transaction, TransactionalDatabase } from '@openprim/db'
-import { appendEntry, ledgerEntries } from '@openprim/ledger'
+import { dbLedger, ledgerEntries } from '@openprim/ledger'
 import { type Actor, can, system } from '@openprim/util/actor'
 import { buildChargeKey, parseOrderId } from './charge-key.js'
 import { CheckoutRequestConflictError, CheckoutSetupError } from './errors.js'
@@ -118,8 +118,6 @@ function orderFor(user: Actor, orderId: string): string {
   return orderId.toLowerCase()
 }
 
-const ledger: LedgerSeam = { appendEntry }
-
 /** The checkouts of each database. PayPal and Stripe share the carts of a shop, so one has to find a payment of the other. */
 const shops = new WeakMap<object, Map<string, Shop>>()
 type Shop = {
@@ -175,7 +173,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     cancelCharge: async (payment) => ({ kind: kindOf(await (await shopOf(parseOrderId(payment.chargeKey))).gateway.giveUp(payment)) }),
   }
   const startDeps: CheckoutDeps<PaymentsDbSchema> = {
-    db, provider, ledger,
+    db, provider,
     // The provider makes one payment per key, so nothing has to stop a second request.
     intentStore: { claimIntent: async () => 'won' as const, recordProviderRef: async () => {}, markIntentSettled: async () => {}, listUnsettledIntents: async () => [] },
     // Only a payment that needs no approval is delivered there, and these always need one.
@@ -223,7 +221,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
 
   /** Your webhook route. The provider sends an event again after any answer that isn't 2xx. */
   const webhook = (request: Request): Promise<Response> => ingestWebhook(request, {
-    provider, ledger, db,
+    provider, ledger: dbLedger(db),
     // Every event only starts a new look at the provider, so a repeated one does no harm.
     dedupStore: { claim: async () => 'won', markProcessed: async () => {} },
     dispatch: async (event) => {
@@ -413,7 +411,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     let back = 0n
 
     if (money) {
-      await confirmSettlement(chargeKey, money, { ledger, db: tx })
+      await confirmSettlement(chargeKey, money, { ledger: dbLedger(tx) })
       if (before.status === 'charging') {
         await markPaid(tx, orderId, money.providerRef)
         await tellHost(tx, orderId, onSettle)
@@ -451,7 +449,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
         }
         back += refund.amount
         // The refunds of an order that was never paid are only in the ledger.
-        if (lost) await confirmRefund(`refund:${chargeKey}:${refund.id}`, { chargeKey, amount: refund.amount, currency: refund.currency }, { ledger, db: tx })
+        if (lost) await confirmRefund(`refund:${chargeKey}:${refund.id}`, { chargeKey, amount: refund.amount, currency: refund.currency }, { ledger: dbLedger(tx) })
         else await recordRefund(tx, { orderId, providerRef: refund.id, amount: refund.amount, ...(intentId ? { intentId } : {}) })
       }
     }
@@ -464,7 +462,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     for (const { status, refundKey, resultKey, amount } of refunded) {
       if (status !== 'executed') continue
       known += amount
-      await confirmRefund(resultKey ?? refundKey, { chargeKey, amount, currency: before.currency }, { ledger, db: tx })
+      await confirmRefund(resultKey ?? refundKey, { chargeKey, amount, currency: before.currency }, { ledger: dbLedger(tx) })
     }
     if (money?.kind === 'refunded' && !refundsOpen && known < money.amount) {
       throw new Error(`all of its money went back, but ${name} lists only ${inWords(known, money.currency)}`)
@@ -525,7 +523,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
       : await tx.select({ key: sql<string>`coalesce(${refundIntent.resultKey}, ${refundIntent.refundKey})` }).from(refundIntent)
           .where(and(eq(refundIntent.orderId, orderId), eq(refundIntent.providerRef, id), inArray(refundIntent.status, ['executed', 'failed'])))
     if (!made) return false
-    await confirmRefundFailed(made.key, { chargeKey, amount, currency }, { ledger, db: tx })
+    await confirmRefundFailed(made.key, { chargeKey, amount, currency }, { ledger: dbLedger(tx) })
     if (!lost) await recordRefundFailed(tx, { orderId, providerRef: id, amount })
     return true
   }

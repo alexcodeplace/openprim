@@ -1,10 +1,10 @@
 // Runs the timer of the README on a database, against a Stripe that knows some payments.
 import { readFileSync } from 'node:fs'
 import { createPgliteClient } from '@openprim/db/pglite'
+import type { Ledger } from '@openprim/ledger'
 import { sql } from 'drizzle-orm'
 import type Stripe from 'stripe'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { LedgerSeam } from '../index.js'
 import { stripe as stripePayments } from '../stripe.js'
 import { billingSchema, chargeIntents, dbIntents, dbWebhookEvents, pushSchema } from './index.js'
 import { stripeShop } from './readme-example.js'
@@ -44,7 +44,7 @@ describe('the timer of the README', () => {
       },
     } } as unknown as Stripe
     const booked: unknown[] = []
-    const ledger: LedgerSeam = { appendEntry: async (_db, { key, delta, currency }) => { booked.push([key, delta, currency]); return {} as never } }
+    const ledger: Ledger = { append: async ({ key, delta, currency }) => { booked.push([key, delta, currency]); return { inserted: true, id: null } } }
 
     const old = ['paid long ago', 'left', 'bank transfer', 'voucher', 'left at the bank', 'never sent']
     for (const key of [...Object.keys(status), 'never sent', 'crashed']) {

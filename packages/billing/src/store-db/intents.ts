@@ -1,6 +1,6 @@
 import { and, desc, eq, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
 import { InvalidRequestError } from '../errors.js'
-import { reconcileCharge, type IntentStore, type LedgerSeam, type ResolveChargeOutcome } from '../index.js'
+import { reconcileCharge, type IntentStore, type LedgerDeps, type ResolveChargeOutcome } from '../index.js'
 import { before, now } from './clock.js'
 import type { StoreDatabase } from './database.js'
 import { chargeIntents, type BillingSchema } from './schema.js'
@@ -57,7 +57,7 @@ export type OpenCharge = { chargeKey: string; amount: bigint; currency: string; 
 
 export type ReconcileOpenChargesDeps<S extends BillingSchema> = {
   db: StoreDatabase<S>
-  ledger: LedgerSeam
+  ledger: LedgerDeps['ledger']
   /**
    * Asks the provider how the charge ended. `'failed'` closes it for good, so say that only when nobody can pay it any more. On null
    * it stays open.
@@ -90,7 +90,7 @@ export async function reconcileOpenCharges<S extends BillingSchema>(
           const { amount, currency, providerRef } = outcome
           await db.update(chargeIntents).set({ amount, currency, providerRef }).where(eq(key, charge.chargeKey))
         }
-        await reconcileCharge(charge.chargeKey, { intentStore, ledger, db, resolveChargeOutcome: async () => outcome })
+        await reconcileCharge(charge.chargeKey, { intentStore, ledger, resolveChargeOutcome: async () => outcome })
       }
     } catch (error) {
       await onError(error, charge)

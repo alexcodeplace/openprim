@@ -432,11 +432,9 @@
         "@openprim/commerce-fulfillment",
         "@openprim/commerce-orders",
         "@openprim/db",
+        "@openprim/ledger",
         "@openprim/tax",
         "@openprim/util"
-      ],
-      "optional_deps": [
-        "@openprim/ledger"
       ],
       "peer": [
         "@cloudflare/workers-types",

@@ -151,11 +151,12 @@ A bank can send a refund back days after your provider made it. Then you have th
 
 ```ts
 import { recordRefundFailed } from '@openprim/commerce-orders/returns'
+import { dbLedger } from '@openprim/ledger'
 
 // In the `dispatch` of your webhook.
 if (event.kind === 'refund_failed') {
   await db.transaction(async (tx) => {
-    await confirmRefundFailed(event.refundKey, event, { ledger, db: tx })
+    await confirmRefundFailed(event.refundKey, event, { ledger: dbLedger(tx) })
     await recordRefundFailed(tx, { orderId, providerRef: event.providerRef, amount: event.amount })
   })
 }
@@ -198,11 +199,13 @@ If you keep a ledger, book each refund with `confirmRefund` from `@openprim/bill
 Stripe webhook, or in both. It counts once:
 
 ```ts
+const ledger = dbLedger(db) // from @openprim/ledger
+
 const result = await executeRefund(db, user, orderId, lines, payments.refund, { operationId })
-if (result.kind === 'refunded') await confirmRefund(result.refundKey, result, { ledger, db })
+if (result.kind === 'refunded') await confirmRefund(result.refundKey, result, { ledger })
 
 // In the `dispatch` of `ingestWebhook`
-if (event.kind === 'refund') await confirmRefund(event.refundKey, event, { ledger, db })
+if (event.kind === 'refund') await confirmRefund(event.refundKey, event, { ledger })
 ```
 
 Pass the whole result and the whole event, as above. PayPal's webhook doesn't report refunds of orders this way, and Morning has no
@@ -238,13 +241,13 @@ HAVING count(*) > 1
 - Two different things: your app also books a seller's share under a key of its own, like `refund:seller-a:re_…`. The query shows it
   when the share is as high as the whole refund, or as another share. Such a row is right, so leave it.
 
-Book such shares with `appendEntry`. `confirmRefund` is for the refund itself, and takes a share as high as the whole refund for it.
+Book such shares with `ledger.append`. `confirmRefund` is for the refund itself, and takes a share as high as the whole refund for it.
 
 Update first. Then add the amount back for each row that is wrong and that you haven't corrected some other way. Don't delete
 entries, because a ledger has to show what happened:
 
 ```ts
-await appendEntry(db, {
+await ledger.append({
   key: `correction:${row.refund}:${row.amount}`,
   delta: BigInt(row.too_much),
   currency: row.currency,
