@@ -17,7 +17,7 @@ import {
   type FieldTypeRegistry,
   type ResolvedAnyFieldDefinition,
 } from './types.js'
-import type { EntityRef } from './model.js'
+import type { EntityRef, RecordRef } from './model.js'
 import type { EntityFieldValueMap, OptionsPageDefinition, FieldsReader } from './options.js'
 import { __optionsLifecycleInternals } from './options.js'
 import type { BlockDocument, BlockNode, FieldBlockDefinition, FieldBlockDefinitionVersion, ResolvedFieldBlockRegistry } from './blocks.js'
@@ -578,7 +578,7 @@ async function readValueCorpus(db: FieldsReader, scope: FieldsImportScope, compa
 async function hashValueCorpus(snapshot:FieldsValueCorpusSnapshot):Promise<string>{return fieldsRequestHash(snapshot)}
 async function valueCorpusVersion(db:FieldsReader,scope:FieldsImportScope):Promise<string>{return hashValueCorpus(await readValueCorpus(db,scope))}
 
-export async function planFieldsImport(db:FieldsReader,scopeInput:FieldsImportScope,parsed:ParsedFieldsImport,policy:FieldsImportConflictPolicy,remappers:FieldsImportRemappers,registry:FieldTypeRegistry,codeRegistry:CodeFieldsRegistrySnapshot,context:FieldsContext):Promise<FieldsImportPlan>{
+export async function planFieldsImport(db:FieldsReader,scopeInput:FieldsImportScope,parsed:ParsedFieldsImport,policy:FieldsImportConflictPolicy,remappers:FieldsImportRemappers,registry:FieldTypeRegistry,codeRegistry:CodeFieldsRegistrySnapshot,context:FieldsContext,keepRecords:readonly RecordRef[]=[]):Promise<FieldsImportPlan>{
   const scope=normalizeScope(scopeInput)
   if(!['reject','preserveDestination','replaceMapped'].includes(policy))fail('validation','invalid import conflict policy')
   const authorizationPolicyVersion=await assertScopeAuthorized(context,scope)
@@ -586,6 +586,14 @@ export async function planFieldsImport(db:FieldsReader,scopeInput:FieldsImportSc
   await assertCodeRegistry(codeRegistry)
   const mappings:Record<string,string>={},conflicts:FieldsImportConflict[]=[]
   const projectClones = createPortableCloneProjector(parsed.manifest.definitions.versions)
+  // A record that is kept stays as it is, with its blocks and its versions.
+  const keep=new Set(keepRecords.map(({type,id})=>`${type}:${id}`)),recordsHere=new Map<string,Promise<boolean>>()
+  const isKept=async(record:EntityRef):Promise<boolean>=>{
+    if(policy!=='preserveDestination')return false
+    const at=sourceKey(record),ofRecord=sql`entity_type=${record.entityType} AND entity_id=${record.entityId}`;if(keep.has(at))return true
+    const found=recordsHere.get(at)??execRows(db,sql`SELECT 1 AS present WHERE EXISTS (SELECT 1 FROM field_value_nodes WHERE ${ofRecord}) OR EXISTS (SELECT 1 FROM field_block_documents WHERE ${ofRecord}) OR EXISTS (SELECT 1 FROM field_revisions WHERE ${ofRecord})`).then((rows)=>rows.length>0)
+    recordsHere.set(at,found);return found
+  }
   const entityOut:NonNullable<FieldsExportManifest['entities']>[number][]=[]
   for(const item of parsed.manifest.entities??[]){
     if(!scope.entityTypes.includes(item.sourceRef.entityType))fail('access-denied','import scope is unavailable')
@@ -593,6 +601,7 @@ export async function planFieldsImport(db:FieldsReader,scopeInput:FieldsImportSc
     if(!scope.entityTypes.includes(mapped.entityType))fail('access-denied','mapped entity falls outside import scope')
     await assertFieldsAuthorized(context,'write',mapped)
     mappings[mappingKey('entity',sourceKey(item.sourceRef))]=sourceKey(mapped)
+    if(await isKept(mapped)){conflicts.push(Object.freeze({section:'entities',sourceKey:sourceKey(mapped),kind:'exists'}));continue}
     entityOut.push(Object.freeze({sourceRef:mapped,values:await remapEntityValues(item.values,item.definitionVersions,parsed.manifest,remappers,mappings,conflicts,sourceKey(item.sourceRef),projectClones,true),definitionVersions:item.definitionVersions}))
   }
   const revisionOut:FieldsRevisionExport[]=[]
@@ -604,6 +613,7 @@ export async function planFieldsImport(db:FieldsReader,scopeInput:FieldsImportSc
     if (!mapped) { missing(); continue }
     if (!scope.entityTypes.includes(mapped.entityType)) fail('access-denied', 'mapped revision falls outside import scope')
     await assertFieldsAuthorized(context, 'write', mapped)
+    if (await isKept(mapped)) continue
     const user = await remappers.user(item.createdBySourceId)
     const parent = remappers.parentRevision
       ? await remappers.parentRevision(item.parentRevisionKey, item.sourceRef)
@@ -620,7 +630,7 @@ export async function planFieldsImport(db:FieldsReader,scopeInput:FieldsImportSc
   const optionOut:NonNullable<FieldsExportManifest['options']>[number][]=[]
   for(const item of parsed.manifest.options??[]){await assertFieldsAuthorized(context,'write',{entityType:'options',entityId:item.pageKey});optionOut.push(Object.freeze({...item,values:await remapEntityValues(item.values,item.definitionVersions,parsed.manifest,remappers,mappings,conflicts,`options:${item.pageKey}`,projectClones,true)}))}
   const blockOut:NonNullable<FieldsExportManifest['blockDocuments']>[number][]=[]
-  for(const item of parsed.manifest.blockDocuments??[]){const mapped=await remappers.entity(item.sourceRef);if(!mapped){conflicts.push(Object.freeze({section:'blockDocuments',sourceKey:sourceKey(item.sourceRef),kind:'missingDependency'}));continue}if(!scope.entityTypes.includes(mapped.entityType))fail('access-denied','mapped block document falls outside import scope');await assertFieldsAuthorized(context,'write',mapped);blockOut.push(Object.freeze({...item,sourceRef:mapped,document:await remapBlockReusableIds(item.document,remappers,mappings,conflicts,sourceKey(item.sourceRef))}))}
+  for(const item of parsed.manifest.blockDocuments??[]){const mapped=await remappers.entity(item.sourceRef);if(!mapped){conflicts.push(Object.freeze({section:'blockDocuments',sourceKey:sourceKey(item.sourceRef),kind:'missingDependency'}));continue}if(!scope.entityTypes.includes(mapped.entityType))fail('access-denied','mapped block document falls outside import scope');await assertFieldsAuthorized(context,'write',mapped);if(await isKept(mapped)){conflicts.push(Object.freeze({section:'blockDocuments',sourceKey:sourceKey(mapped),kind:'exists'}));continue}blockOut.push(Object.freeze({...item,sourceRef:mapped,document:await remapBlockReusableIds(item.document,remappers,mappings,conflicts,sourceKey(item.sourceRef))}))}
 
   await authorizeImportedDefinitions(db,{manifest:parsed.manifest,policy},codeRegistry.optionsPages,context)
 
@@ -629,11 +639,17 @@ export async function planFieldsImport(db:FieldsReader,scopeInput:FieldsImportSc
   for(const key of codeGroupKeys)mappings[mappingKey('code-group',key)]='1'
   for(const key of codeOptionKeys)mappings[mappingKey('code-options',key)]='1'
   for(const key of codeBlockKeys)mappings[mappingKey('code-block',key)]='1'
-  const groupRows=await execRows<Record<string,unknown>>(db,sql`SELECT key,origin,current_revision AS "currentRevision" FROM field_group_definitions`),destGroups=new Set(groupRows.map((row)=>String(row.key)))
-  const optionRows=await execRows<Record<string,unknown>>(db,sql`SELECT key,origin,current_revision AS "currentRevision" FROM field_options_definitions`),destOptions=new Set(optionRows.map((row)=>String(row.key)))
-  const blockRows=await execRows<Record<string,unknown>>(db,sql`SELECT key,origin,current_revision AS "currentRevision" FROM field_block_definitions`),destBlocks=new Set(blockRows.map((row)=>String(row.key)))
+  const groupRows=await execRows<Record<string,unknown>>(db,sql`SELECT key,origin,current_revision AS "currentRevision",canonical_hash AS "canonicalHash",active FROM field_group_definitions`),destGroups=new Set(groupRows.map((row)=>String(row.key)))
+  const optionRows=await execRows<Record<string,unknown>>(db,sql`SELECT key,origin,current_revision AS "currentRevision",canonical_hash AS "canonicalHash",active FROM field_options_definitions`),destOptions=new Set(optionRows.map((row)=>String(row.key)))
+  const blockRows=await execRows<Record<string,unknown>>(db,sql`SELECT key,origin,current_revision AS "currentRevision",canonical_hash AS "canonicalHash",active FROM field_block_definitions`),destBlocks=new Set(blockRows.map((row)=>String(row.key)))
   const destinationGroupVersions=await execRows<Record<string,unknown>>(db,sql`SELECT group_key AS "groupKey",revision,canonical_hash AS "canonicalHash" FROM field_definition_versions ORDER BY group_key,revision`)
   const activeGroupKeys = new Set(parsed.manifest.definitions.groups.map(group => group.key))
+  // A definition that is the same here is no conflict.
+  const sameGroups = new Set<string>()
+  for (const group of parsed.manifest.definitions.groups) {
+    const row = groupRows.find(({ key }) => String(key) === group.key)
+    if (row && String(row.canonicalHash) === await canonicalFieldGroupHash(group) && Boolean(row.active) === group.active) sameGroups.add(group.key)
+  }
   const versionGroupKeys = new Set(parsed.manifest.definitions.versions.map(version => version.groupKey))
   for (const key of versionGroupKeys) {
     const existing = groupRows.find(row => String(row.key) === key)
@@ -641,18 +657,17 @@ export async function planFieldsImport(db:FieldsReader,scopeInput:FieldsImportSc
     const destination = destinationGroupVersions.filter(row => String(row.groupKey) === key)
     const maxRevision = Math.max(0, ...destination.map(row => Number(row.revision)))
     let allocated = 0
+    const isActive = activeGroupKeys.has(key), kept = isActive && existing !== undefined && policy === 'preserveDestination' && !codeGroupKeys.has(key), same = sameGroups.has(key)
+    const matchOf = ({ canonicalHash }: { canonicalHash: string }) => destination.find(row => String(row.canonicalHash) === canonicalHash)
+    // The same group with an older version that is missing here gets all versions anew, and the last one is the current one again.
+    const reuses = !isActive || (policy !== 'replaceMapped' && (same ? sourceVersions.every(matchOf) : kept))
     for (const sourceVersion of sourceVersions) {
-      const match = destination.find(row => String(row.canonicalHash) === sourceVersion.canonicalHash)
+      const match = matchOf(sourceVersion)
       const sourceKey = `${key}@${sourceVersion.revision}`
       const mapping = mappingKey('grouprev', sourceKey)
-      if (!activeGroupKeys.has(key) && match) {
-        mappings[mapping] = String(Number(match.revision))
-      } else if (activeGroupKeys.has(key) && existing && policy === 'preserveDestination' && !codeGroupKeys.has(key)) {
-        if (match) mappings[mapping] = String(Number(match.revision))
-        else conflicts.push(Object.freeze({ section: 'definitions', sourceKey, kind: 'incompatibleVersion' }))
-      } else {
-        mappings[mapping] = String(maxRevision + ++allocated)
-      }
+      if (reuses && match) mappings[mapping] = String(Number(match.revision))
+      else if (kept && !same) conflicts.push(Object.freeze({ section: 'definitions', sourceKey, kind: 'incompatibleVersion' }))
+      else mappings[mapping] = String(maxRevision + ++allocated)
     }
   }
   const destinationBlockVersions=await execRows<Record<string,unknown>>(db,sql`SELECT block_key AS "blockKey",revision,canonical_hash AS "canonicalHash" FROM field_block_definition_versions ORDER BY block_key,revision`)
@@ -664,14 +679,32 @@ export async function planFieldsImport(db:FieldsReader,scopeInput:FieldsImportSc
   ])
   const usedBlocks = new Set([...pins.blocks.values()].map(({ key }) => key))
   const blockVersions = parsed.manifest.definitions.blockVersions.filter(({ blockKey }) => currentBlocks.has(blockKey) || usedBlocks.has(blockKey))
+  const codeBlockRevision = (key: string) => { const row = blockRows.find((block) => String(block.key) === key); return row?.origin === 'code' ? Number(row.currentRevision) : 1 }
+  /** A template names versions, too. It is the same here only when they have the same numbers. */
+  const samePins = (template: readonly BlockNode[] | undefined) => {
+    const used = versionsInUse(template ?? [])
+    return [...used.groups].every(([at, { revision }]) => mappings[mappingKey('grouprev', at)] === String(revision)) && [...used.blocks.values()].every(({ key, revision }) => {
+      const source = blockVersions.find((version) => version.blockKey === key && version.revision === revision)
+      return source ? destinationBlockVersions.some((row) => String(row.blockKey) === key && Number(row.revision) === revision && String(row.canonicalHash) === source.canonicalHash)
+        : codeBlockKeys.has(key) && codeBlockRevision(key) === revision
+    })
+  }
+  const sameBlocks = new Set<string>()
+  for (const block of parsed.manifest.definitions.blocks) {
+    const row = blockRows.find(({ key }) => String(key) === block.key)
+    if (row && String(row.canonicalHash) === await fieldsRequestHash(block) && Boolean(row.active) && samePins(block.template)) sameBlocks.add(block.key)
+  }
   for (const key of new Set(blockVersions.map(({ blockKey }) => blockKey))) {
     const destination = destinationBlockVersions.filter((row) => String(row.blockKey) === key), maxRevision = Math.max(0, ...destination.map((row) => Number(row.revision)))
-    const keep = currentBlocks.has(key) && destBlocks.has(key) && policy === 'preserveDestination' && !codeBlockKeys.has(key)
+    const isActive = currentBlocks.has(key), kept = isActive && destBlocks.has(key) && policy === 'preserveDestination' && !codeBlockKeys.has(key), same = sameBlocks.has(key)
+    const matchOf = ({ canonicalHash, definition }: FieldBlockDefinitionVersionExport) => destination.find((row) => String(row.canonicalHash) === canonicalHash && samePins(definition.template))
+    const sources = blockVersions.filter(({ blockKey }) => blockKey === key).sort((a, b) => a.revision - b.revision)
+    const reuses = !isActive || (policy !== 'replaceMapped' && (same ? sources.every(matchOf) : kept))
     let allocated = 0
-    for (const version of blockVersions.filter(({ blockKey }) => blockKey === key).sort((a, b) => a.revision - b.revision)) {
-      const at = `${key}@${version.revision}`, match = destination.find((row) => String(row.canonicalHash) === version.canonicalHash)
-      if (match && (keep || !currentBlocks.has(key))) mappings[mappingKey('blockrev', at)] = String(Number(match.revision))
-      else if (keep) conflicts.push(Object.freeze({ section: 'definitions', sourceKey: `block:${at}`, kind: 'incompatibleVersion' }))
+    for (const version of sources) {
+      const at = `${key}@${version.revision}`, match = matchOf(version)
+      if (reuses && match) mappings[mappingKey('blockrev', at)] = String(Number(match.revision))
+      else if (kept && !same) conflicts.push(Object.freeze({ section: 'definitions', sourceKey: `block:${at}`, kind: 'incompatibleVersion' }))
       else mappings[mappingKey('blockrev', at)] = String(maxRevision + ++allocated)
     }
   }
@@ -679,18 +712,22 @@ export async function planFieldsImport(db:FieldsReader,scopeInput:FieldsImportSc
   // The file does not have the blocks that are in the code there. When they are in the code here, too, this one counts.
   for (const [at, { key, revision }] of pins.blocks) {
     if (blockVersions.some((version) => version.blockKey === key && version.revision === revision)) continue
-    const row = blockRows.find((block) => String(block.key) === key)
-    if (codeBlockKeys.has(key)) mappings[mappingKey('blockrev', at)] = String(row?.origin === 'code' ? Number(row.currentRevision) : 1)
+    if (codeBlockKeys.has(key)) mappings[mappingKey('blockrev', at)] = String(codeBlockRevision(key))
     else missing(`block:${at}`)
   }
   for (const [at, { key, revision }] of pins.groups) if (!parsed.manifest.definitions.versions.some((version) => version.groupKey === key && version.revision === revision)) missing(at)
-  for(const page of parsed.manifest.definitions.optionsPages){const existing=optionRows.find((row)=>String(row.key)===page.key),isCodeCollision=codeOptionKeys.has(page.key);if(existing&&policy==='preserveDestination'&&!isCodeCollision)mappings[mappingKey('optionsrev',page.key)]=String(Number(existing.currentRevision));else mappings[mappingKey('optionsrev',page.key)]=String(Number(existing?.currentRevision??0)+1)}
-  for(const group of parsed.manifest.definitions.groups)if(destGroups.has(group.key)||codeGroupKeys.has(group.key))conflicts.push(Object.freeze({section:'definitions',sourceKey:group.key,kind:'exists'}))
-  for(const page of parsed.manifest.definitions.optionsPages)if(destOptions.has(page.key)||codeOptionKeys.has(page.key))conflicts.push(Object.freeze({section:'definitions',sourceKey:`options:${page.key}`,kind:'exists'}))
-  for(const block of parsed.manifest.definitions.blocks)if(destBlocks.has(block.key)||codeBlockKeys.has(block.key))conflicts.push(Object.freeze({section:'definitions',sourceKey:`block:${block.key}`,kind:'exists'}))
+  const samePages=new Set<string>()
+  for(const page of parsed.manifest.definitions.optionsPages){
+    const existing=optionRows.find((row)=>String(row.key)===page.key);if(existing&&String(existing.canonicalHash)===await fieldsRequestHash(__optionsLifecycleInternals.normalizeOptionsPage(page))&&Boolean(existing.active))samePages.add(page.key)
+    const stays=existing!==undefined&&policy!=='replaceMapped'&&(samePages.has(page.key)||(policy==='preserveDestination'&&!codeOptionKeys.has(page.key)))
+    mappings[mappingKey('optionsrev',page.key)]=String(Number(existing?.currentRevision??0)+(stays?0:1))
+  }
+  for(const group of parsed.manifest.definitions.groups)if(!sameGroups.has(group.key)&&(destGroups.has(group.key)||codeGroupKeys.has(group.key)))conflicts.push(Object.freeze({section:'definitions',sourceKey:group.key,kind:'exists'}))
+  for(const page of parsed.manifest.definitions.optionsPages)if(!samePages.has(page.key)&&(destOptions.has(page.key)||codeOptionKeys.has(page.key)))conflicts.push(Object.freeze({section:'definitions',sourceKey:`options:${page.key}`,kind:'exists'}))
+  for(const block of parsed.manifest.definitions.blocks)if(!sameBlocks.has(block.key)&&(destBlocks.has(block.key)||codeBlockKeys.has(block.key)))conflicts.push(Object.freeze({section:'definitions',sourceKey:`block:${block.key}`,kind:'exists'}))
+  for(const item of optionOut){const found=await execRows<Record<string,unknown>>(db,sql`SELECT 1 AS present FROM field_value_nodes WHERE entity_type='options' AND entity_id=${item.pageKey} LIMIT 1`);if(found.length)conflicts.push(Object.freeze({section:'options',sourceKey:item.pageKey,kind:'exists'}))}
   for(const item of entityOut){const found=await execRows<Record<string,unknown>>(db,sql`SELECT 1 AS present FROM field_value_nodes WHERE entity_type=${item.sourceRef.entityType} AND entity_id=${item.sourceRef.entityId} LIMIT 1`);if(found.length)conflicts.push(Object.freeze({section:'entities',sourceKey:sourceKey(item.sourceRef),kind:'exists'}))}
   for(const item of blockOut){const found=await execRows<Record<string,unknown>>(db,sql`SELECT 1 AS present FROM field_block_documents WHERE entity_type=${item.sourceRef.entityType} AND entity_id=${item.sourceRef.entityId} LIMIT 1`);if(found.length)conflicts.push(Object.freeze({section:'blockDocuments',sourceKey:sourceKey(item.sourceRef),kind:'exists'}))}
-  if(policy==='reject'&&conflicts.length)fail('validation',`something of the file is here already, or needs something that is not here: ${describeConflicts(conflicts)}`,'file')
   const transformed:FieldsExportManifest=Object.freeze({...parsed.manifest,definitions:Object.freeze({...parsed.manifest.definitions,blockVersions:Object.freeze(blockVersions)}),...(entityOut.length?{entities:Object.freeze(entityOut)}:{entities:undefined}),...(revisionOut.length?{revisions:Object.freeze(revisionOut)}:{revisions:undefined}),...(optionOut.length?{options:Object.freeze(optionOut)}:{options:undefined}),...(blockOut.length?{blockDocuments:Object.freeze(blockOut)}:{blockDocuments:undefined})})
   const valueCorpus=await valueCorpusVersion(db,scope)
   for(const item of revisionOut)mappings[mappingKey('revision',item.sourceRevisionKey)]=await deterministicRevisionId(await fieldsRequestHash({manifestHash:parsed.manifestHash,valueCorpus,scope}),item.sourceRevisionKey)
@@ -711,7 +748,7 @@ function parsePersistedPayload(value:unknown):PersistedImportPayload{const raw=t
 function journalFromRow(row:ImportJournalRow,payload:PersistedImportPayload):FieldsImportJournal{return Object.freeze({importId:String(row.importId),version:String(row.version),planId:payload.plan.planId,manifestHash:String(row.manifestHash),codeRegistryVersion:payload.plan.codeRegistryVersion,codeRegistryHash:payload.plan.codeRegistryHash,staging:Object.freeze({hostSessionId:String(row.hostSessionId),visibility:'hiddenUntilPublish' as const}),scope:payload.plan.scope,authorizationPolicyVersion:payload.plan.authorizationPolicyVersion,state:row.state,nextSection:row.nextSection as FieldsImportSection|null,nextOffset:Number(row.nextOffset??0)})}
 export async function readJournal(db:FieldsReader,importId:string):Promise<{row:ImportJournalRow;payload:PersistedImportPayload;journal:FieldsImportJournal}|null>{const rows=await execRows<ImportJournalRow>(db,sql`SELECT import_id AS "importId",host_session_id AS "hostSessionId",manifest_hash AS "manifestHash",plan_hash AS "planHash",state,version,next_section AS "nextSection",next_offset AS "nextOffset",high_water_mark AS "highWaterMark",payload FROM fields_import_journal WHERE import_id=${importId} LIMIT 1`),row=rows[0];if(!row)return null;const payload=parsePersistedPayload(row.payload);return {row,payload,journal:journalFromRow(row,payload)}}
 function commandVersion(value:string|null,field:string):number|null{if(value===null)return null;const n=Number(value);if(!Number.isSafeInteger(n)||n<0)fail('validation',`${field} must be a nonnegative integer string`);return n}
-export async function planFieldsImportD1(db:FieldsReader,scopeInput:FieldsImportScope,parsed:ParsedFieldsImport,policy:FieldsImportConflictPolicy,remappers:FieldsImportRemappers,registry:FieldTypeRegistry,codeRegistry:CodeFieldsRegistrySnapshot,context:FieldsContext):Promise<FieldsImportPlan>{assertD1Scope(scopeInput);return planFieldsImport(db,scopeInput,parsed,policy,remappers,registry,codeRegistry,context)}
+export async function planFieldsImportD1(db:FieldsReader,scopeInput:FieldsImportScope,parsed:ParsedFieldsImport,policy:FieldsImportConflictPolicy,remappers:FieldsImportRemappers,registry:FieldTypeRegistry,codeRegistry:CodeFieldsRegistrySnapshot,context:FieldsContext,keepRecords:readonly RecordRef[]=[]):Promise<FieldsImportPlan>{assertD1Scope(scopeInput);return planFieldsImport(db,scopeInput,parsed,policy,remappers,registry,codeRegistry,context,keepRecords)}
 
 function validateCommand(command:FieldsImportCommand,start=false):FieldsImportScope{boundedString(command.operationId,'command.operationId',512);boundedString(command.expectedPlanId,'command.expectedPlanId',128);boundedString(command.expectedManifestHash,'command.expectedManifestHash',128);const scope=normalizeScope(command.scope);if(command.expectedSection!==null&&!SECTIONS.includes(command.expectedSection))fail('validation','command.expectedSection is invalid');if(command.expectedOffset!==null&&(!Number.isSafeInteger(command.expectedOffset)||command.expectedOffset<0))fail('validation','command.expectedOffset is invalid');if(start&&(command.expectedJournalVersion!==null||command.expectedSection!==null||command.expectedOffset!==null))fail('validation','start command journal coordinates must all be null');if(!start)commandVersion(command.expectedJournalVersion,'command.expectedJournalVersion');return scope}
 async function authorizePlan(context:FieldsContext,plan:FieldsImportPlan):Promise<string>{const policy=await assertScopeAuthorized(context,plan.scope);for(const item of plan.manifest.entities??[])await assertFieldsAuthorized(context,'write',item.sourceRef);for(const item of plan.manifest.revisions??[])await assertFieldsAuthorized(context,'write',item.sourceRef);for(const item of plan.manifest.blockDocuments??[])await assertFieldsAuthorized(context,'write',item.sourceRef);for(const item of plan.manifest.options??[])await assertFieldsAuthorized(context,'write',{entityType:'options',entityId:item.pageKey});return policy}
@@ -869,12 +906,12 @@ function mappedRevisionId(plan:FieldsImportPlan,key:string):string{
   return id
 }
 async function currentGroupSourceRevision(plan:FieldsImportPlan,group:FieldGroup):Promise<number>{
-  const hash=await canonicalFieldGroupHash(group),version=plan.manifest.definitions.versions.find((item)=>item.groupKey===group.key&&item.canonicalHash===hash)
+  const hash=await canonicalFieldGroupHash(group),version=plan.manifest.definitions.versions.filter((item)=>item.groupKey===group.key&&item.canonicalHash===hash).sort((a,b)=>b.revision-a.revision)[0]
   if(!version)fail('integrity',`group ${group.key} current version mapping is missing`)
   return version.revision
 }
 async function currentBlockSourceRevision(plan:FieldsImportPlan,block:FieldBlockDefinition):Promise<number>{
-  const hash=await fieldsRequestHash(block),version=plan.manifest.definitions.blockVersions.find((item)=>item.blockKey===block.key&&item.canonicalHash===hash)
+  const hash=await fieldsRequestHash(block),version=plan.manifest.definitions.blockVersions.filter((item)=>item.blockKey===block.key&&item.canonicalHash===hash).sort((a,b)=>b.revision-a.revision)[0]
   if(!version)fail('integrity',`block ${block.key} current version mapping is missing`)
   return version.revision
 }
@@ -933,14 +970,15 @@ async function prepareDefinitionStagedItem(tx:FieldsReader,plan:FieldsImportPlan
     const before = groupEvidence
       ? groupEvidence.groups.get(data.key) ?? null
       : (await execRows<CorpusRow>(tx,sql`SELECT key,origin,version,active,current_revision AS "currentRevision",canonical_hash AS "canonicalHash",definition,shadowed_db_version AS "shadowedDbVersion",host_session_id AS "hostSessionId",created_at AS "createdAt",updated_at AS "updatedAt" FROM field_group_definitions WHERE key=${data.key} LIMIT 1`))[0] ?? null
-    const action:StagedItem['action']=codeCollision(plan,'group',data.key)?'shadow':plan.policy==='preserveDestination'&&before?'skip':'apply'
+    const kept=plan.policy!=='replaceMapped'&&before!==null,same=kept&&String(before?.canonicalHash)===await canonicalFieldGroupHash(data)&&Boolean(before?.active)===data.active
+    const action:StagedItem['action']=same&&destRevision<=Number(before?.currentRevision)?'skip':codeCollision(plan,'group',data.key)?'shadow':kept&&!same?'skip':'apply'
     return Object.freeze({kind:item.kind,action,after:snapshotStorage({definition:data,currentRevision:destRevision},'staged.groupCurrent'),before:before?snapshotStorage(before):null})
   }
   if(item.kind==='optionsPage'){
     const data=item.data as OptionsPageDefinition,destRevision=mappedOptionsRevision(plan,data.key)
     const current=await execRows<Record<string,unknown>>(tx,sql`SELECT key,origin,version,active,current_revision AS "currentRevision",canonical_hash AS "canonicalHash",definition,shadowed_db_version AS "shadowedDbVersion",host_session_id AS "hostSessionId",created_at AS "createdAt",updated_at AS "updatedAt" FROM field_options_definitions WHERE key=${data.key} LIMIT 1`)
     const version=await execRows<Record<string,unknown>>(tx,sql`SELECT options_key AS "optionsKey",revision,canonical_hash AS "canonicalHash",definition,origin,host_session_id AS "hostSessionId",created_at AS "createdAt" FROM field_options_definition_versions WHERE options_key=${data.key} AND revision=${destRevision} LIMIT 1`)
-    const action:StagedItem['action']=codeCollision(plan,'options',data.key)?'shadow':plan.policy==='preserveDestination'&&current.length?'skip':'apply'
+    const action:StagedItem['action']=Number(current[0]?.currentRevision)===destRevision?'skip':codeCollision(plan,'options',data.key)?'shadow':'apply'
     return Object.freeze({kind:item.kind,action,after:snapshotStorage({definition:data,currentRevision:destRevision},'staged.optionsPage'),before:snapshotStorage({current:current[0]??null,version:version[0]??null})})
   }
   if(item.kind==='blockVersion'){
@@ -952,7 +990,8 @@ async function prepareDefinitionStagedItem(tx:FieldsReader,plan:FieldsImportPlan
   if(item.kind==='blockCurrent'){
     const data=item.data as FieldBlockDefinition,sourceRevision=await currentBlockSourceRevision(plan,data),destRevision=mappedRevision(plan,'blockrev',data.key,sourceRevision),definition=remapBlockDefinition(plan,data)
     const beforeRows=await execRows<Record<string,unknown>>(tx,sql`SELECT key,origin,version,active,current_revision AS "currentRevision",canonical_hash AS "canonicalHash",definition,shadowed_db_version AS "shadowedDbVersion",host_session_id AS "hostSessionId",created_at AS "createdAt",updated_at AS "updatedAt" FROM field_block_definitions WHERE key=${data.key} LIMIT 1`),before=beforeRows[0]??null
-    const action:StagedItem['action']=codeCollision(plan,'block',data.key)?'shadow':plan.policy==='preserveDestination'&&before?'skip':'apply'
+    const kept=plan.policy!=='replaceMapped'&&before!==null,same=kept&&String(before?.canonicalHash)===await fieldsRequestHash(definition)&&Boolean(before?.active)
+    const action:StagedItem['action']=same&&destRevision<=Number(before?.currentRevision)?'skip':codeCollision(plan,'block',data.key)?'shadow':kept&&!same?'skip':'apply'
     return Object.freeze({kind:item.kind,action,after:snapshotStorage({definition,currentRevision:destRevision},'staged.blockCurrent'),before:before?snapshotStorage(before):null})
   }
   return null

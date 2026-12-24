@@ -34,12 +34,15 @@ export interface FieldsImportInput {
   /** What `exportFields` gave. */
   file: FieldsExportManifest
   /**
-   * What happens to a group, block, page or record that is here already. `refuse` stops the import, `keep` leaves it as it is, and
-   * `replace` takes what the file has. `refuse` when you leave it out.
+   * What happens to a group, block, page or record that is here already. `refuse` stops the import, `keep` leaves it as it is, with all its
+   * values, blocks and versions, and `replace` takes what the file has. `refuse` when you leave it out. A definition that is the same here is
+   * no conflict.
    */
   onConflict?: 'refuse' | 'keep' | 'replace'
   /** The types of the records here. Without it, the ones in the file. */
   types?: readonly string[]
+  /** With `keep`, more records of this site that stay as they are, also when they have no fields yet. */
+  keepRecords?: readonly RecordRef[]
   /** Finds what the file refers to here: another record, person, file, term or shared block. `null` when there is none. */
   remap?: Partial<FieldsImportRemappers>
 }
@@ -86,7 +89,7 @@ export function exportFields(db: FieldsDb, actor: Actor, { groups, records = [],
  * left out. `exists` stops it with `refuse`.
  */
 export async function previewFieldsImport(db: FieldsDb, actor: Actor, input: FieldsImportInput, options: FieldsImportOptions): Promise<FieldsImportPreview> {
-  const file = await open(actor, input, options), policy = input.onConflict === 'keep' ? POLICIES.keep : POLICIES.replace
+  const file = await open(actor, input, options), policy = POLICIES[input.onConflict ?? 'refuse']
   if (!isD1Client(db)) {
     const { counts, conflicts } = await inTransaction(db, (tx) => file.plan(tx, policy))
     return { counts, conflicts }
@@ -105,7 +108,7 @@ export async function startFieldsImport(db: FieldsDb, actor: Actor, { id = crypt
     const known = await journalOf(reader, actor, id, options)
     if (known) return known.journal.manifestHash === file.manifestHash ? known.journal : refuse('operation-conflict', 'this id belongs to the import of another file', 'id')
     const plan = await file.plan(reader, POLICIES[onConflict]), missing = blocking(plan)
-    if (missing.length > 0) refuse('validation', `the import would leave something out: ${engine.describeConflicts(missing)}`, 'file')
+    if (missing.length > 0) refuse('validation', `${onConflict === 'refuse' ? 'something of the file is here already, or needs something that is not here' : 'the import would leave something out'}: ${engine.describeConflicts(missing)}`, 'file')
     const tooBig = isD1Client(db) ? await file.tooBig(db, plan) : undefined
     if (tooBig) refuse('limit', tooBig, 'file')
     const staging = { hostSessionId: id, visibility: 'hiddenUntilPublish' } as const, command = commandFor(plan, null, operationId)
@@ -233,7 +236,7 @@ async function bindings(actor: Actor, { sanitize, ...options }: FieldsImportOpti
 
 const parse = (file: FieldsExportManifest, registry: FieldTypeRegistry) => engine.parseFieldsImport(new TextEncoder().encode(JSON.stringify(file)), LIMITS, registry)
 
-async function open(actor: Actor, { file, types, remap }: FieldsImportInput, options: FieldsImportOptions) {
+async function open(actor: Actor, { file, types, remap, keepRecords }: FieldsImportInput, options: FieldsImportOptions) {
   const { registry, code, context } = await bindings(actor, options)
   const parsed = await parse(file, registry)
   const { entities = [], revisions = [], blockDocuments = [] } = parsed.manifest
@@ -244,10 +247,10 @@ async function open(actor: Actor, { file, types, remap }: FieldsImportInput, opt
     // The text of a shared block is not in the file, so it has to be here.
     const shared = createReusableBlockResolver(reader), reusableBlock = async (id: string) => await shared.resolve(id, context) ? id : null
     const remappers: FieldsImportRemappers = { entity: same, user: same, media: same, term: same, reusableBlock, ...remap }
-    return (isD1Client(reader as FieldsDb) ? engine.planFieldsImportD1 : engine.planFieldsImport)(reader, { tenantKey: 'site', entityTypes }, parsed, policy, remappers, registry, code, context)
+    return (isD1Client(reader as FieldsDb) ? engine.planFieldsImportD1 : engine.planFieldsImport)(reader, { tenantKey: 'site', entityTypes }, parsed, policy, remappers, registry, code, context, keepRecords)
   }
   const tooBig = (client: Client, plan: FieldsImportPlan) => engine.tooBigForD1(client, plan, registry, code, context)
   return { registry, code, context, manifestHash: parsed.manifestHash, plan, tooBig }
 }
 
-const blocking = ({ conflicts }: FieldsImportPlan) => conflicts.filter(({ kind }) => kind !== 'exists')
+const blocking = ({ conflicts, policy }: FieldsImportPlan) => conflicts.filter(({ kind }) => policy === 'reject' || kind !== 'exists')

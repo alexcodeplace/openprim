@@ -12,7 +12,7 @@ import { canonicalFieldGroupHash, isFieldDefinitionVersionError, parseFieldGroup
 import { requireAuthorizedFieldsContext, STORED_DOCUMENT_DEPTH, type AuthorizedFieldsContext, type FieldsAction, type FieldsContext } from './types.js'
 import type { CodeOptionsPage, OptionsPageDeactivateStrategy, OptionsPageImpact } from './options.js'
 import type { CodeFieldBlock, FieldBlockChangeStrategy, FieldBlockDefinitionImpact } from './blocks.js'
-import { can } from '@openprim/util/actor'
+import { can, isPermissionDeniedError, PermissionDeniedError } from '@openprim/util/actor'
 
 export type FieldsLifecycleErrorCode =
   | 'validation'
@@ -160,14 +160,16 @@ export function authorizedFieldsContext(context: FieldsContext): AuthorizedField
   try { return requireAuthorizedFieldsContext(context) }
   catch { throw new FieldsLifecycleError('access-denied', 'fields operation is unavailable') }
 }
+/** Names the right that is missing, when the function of the app says which. */
+const denied = (error: unknown) => new FieldsLifecycleError('access-denied', isPermissionDeniedError(error) ? error.message : 'fields operation is unavailable')
 export async function assertFieldsAuthorized(context: FieldsContext, action: FieldsAction, ref: EntityRef): Promise<AuthorizedFieldsContext> {
   const authorized = authorizedFieldsContext(context)
   try { await authorized.authorization.assert(authorized.actor, action, ref) }
-  catch { throw new FieldsLifecycleError('access-denied', 'fields operation is unavailable') }
+  catch (error) { throw denied(error) }
   return authorized
 }
 export function assertCapability(context: AuthorizedFieldsContext, capability: string): void {
-  if (!can(context.actor, capability)) throw new FieldsLifecycleError('access-denied', 'fields operation is unavailable')
+  if (!can(context.actor, capability)) throw denied(new PermissionDeniedError(capability))
 }
 export async function assertDefinitionMigration(context: FieldsContext, entityTypes: readonly string[]): Promise<{ context: AuthorizedFieldsContext; policyVersion: string }> {
   const authorized = authorizedFieldsContext(context)
@@ -176,8 +178,8 @@ export async function assertDefinitionMigration(context: FieldsContext, entityTy
     const result = await authorized.authorization.assertDefinitionMigration(authorized.actor, Object.freeze([...new Set(entityTypes)].sort()))
     if (!result || typeof result.policyVersion !== 'string' || result.policyVersion.length === 0) throw new Error('invalid policy version')
     return { context: authorized, policyVersion: result.policyVersion }
-  } catch {
-    throw new FieldsLifecycleError('access-denied', 'fields operation is unavailable')
+  } catch (error) {
+    throw denied(error)
   }
 }
 
