@@ -9,7 +9,7 @@ import {
 } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import type { Actor } from '@openprim/util/actor'
-import { cursorAfter, readCursor } from './cursor.js'
+import { cursorAfter, exactTime, olderThan, readCursor } from './cursor.js'
 import { OrderValidationError } from './errors.js'
 import { assembleOrder, buyerOrder, loadOrdersChildrenBatch, vendorOrder } from './order-assembly.js'
 import { managesOrders } from './permission.js'
@@ -75,13 +75,10 @@ function buildActorScope(q: Querier<OrdersSchema>, actor: OrderActor): SQL | und
   return clauses.length === 1 ? clauses[0]! : or(...clauses)!
 }
 
-/** Postgres knows times more exactly than JavaScript, so the page before ended somewhere inside a millisecond. */
-const createdAt = sql`date_trunc('milliseconds', ${order.createdAt})`
-
 function buildCursorPredicate(cursor: string): SQL {
   const after = readCursor(cursor)
   if (!after) throw new OrderValidationError('cursor')
-  return sql`(${createdAt}, ${order.id}) < (${after.createdAt.toISOString()}::timestamptz, ${after.id}::uuid)`
+  return olderThan(order.createdAt, order.id, after)
 }
 
 /** The newest first. What somebody sold comes as `VendorOrder`: their own part, without who bought it. */
@@ -121,14 +118,15 @@ export async function listOrders(
   const whereClause = predicates.length === 0 ? undefined : and(...predicates)
 
   const rows = await q
-    .select()
+    .select({ row: order, time: exactTime(order.createdAt) })
     .from(order)
     .where(whereClause)
-    .orderBy(desc(createdAt), desc(order.id))
+    .orderBy(desc(order.createdAt), desc(order.id))
     .limit(limit + 1)
 
   const hasMore = rows.length > limit
-  const pageRows = hasMore ? rows.slice(0, limit) : rows
+  const page = hasMore ? rows.slice(0, limit) : rows
+  const pageRows = page.map(({ row }) => row)
 
   const orderIds = pageRows.map((row) => row.id)
   const { linesByOrderId, splitsByOrderId, stepsByOrderId } =
@@ -146,9 +144,9 @@ export async function listOrders(
     return ownPurchase || actor.vendorId === undefined ? buyerOrder(full, actor.vendorId) : vendorOrder(full, actor.vendorId)
   })
 
-  const last = pageRows[pageRows.length - 1]
+  const last = page[page.length - 1]
   const nextCursor =
-    hasMore && last !== undefined ? cursorAfter(last) : null
+    hasMore && last !== undefined ? cursorAfter({ createdAt: last.time, id: last.row.id }) : null
 
   return { items, nextCursor }
 }

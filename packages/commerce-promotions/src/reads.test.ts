@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { pushSchema } from './migrate.js'
@@ -43,6 +44,8 @@ describe('reading promotions', () => {
   it('goes through all pages, also when many promotions were made at the same moment', async () => {
     const { db } = await open()
     await db.insert(promo).values(Array.from({ length: 7 }, (_, number) => ({ ...row, code: `CODE-${number}` })))
+    // Some in the same microsecond, and the others in the same millisecond.
+    await db.execute(sql`UPDATE promo SET created_at = '2026-01-01T00:00:00.123Z'::timestamptz + (right(code, 1)::int / 2) * interval '1 microsecond'`)
     const seen: string[] = []
     let cursor: string | null = null
     do {
@@ -51,6 +54,8 @@ describe('reading promotions', () => {
       cursor = page.nextCursor
     } while (cursor)
     expect([seen.length, new Set(seen).size]).toEqual([7, 7])
-    await expect(listPromotions(db, { vendorId: null }, { cursor: 'page-2' })).rejects.toMatchObject({ code: 'PROMOTION_INVALID_INPUT', field: 'cursor' })
+    for (const wrong of ['', 'page-2', '0000-01-01T00:00:00.000Z|11111111-1111-4111-8111-111111111111']) {
+      await expect(listPromotions(db, { vendorId: null }, { cursor: wrong })).rejects.toMatchObject({ code: 'PROMOTION_INVALID_INPUT', field: 'cursor' })
+    }
   })
 })
