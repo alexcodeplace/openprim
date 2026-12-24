@@ -33,3 +33,31 @@ await carts.merge(cookie, user.userId)
 - Prices in a cart are what the buyer saw. The checkout looks at your catalog again.
 - To change a cart together with something else, pass your open transaction: `dbCart(tx)`.
 - Tests can use `createMemoryCartStore()` from `@openprim/commerce-cart/testing`. For another database, write a `CartStore` of your own.
+
+## Before you update a shop
+
+For a shop that ran on 0.3 or earlier. Its carts, orders and codes stay. Do this in the given order:
+
+1. **Stop every server of the earlier version.** The two versions lock by different names, so they don't wait for each other.
+2. **Did you use `@openprim/commerce-cart/ownership`?** Do this before the tables change, because Drizzle Kit drops tables that it doesn't know:
+   - Give the carts to their users. Leave out owners that stand for guests:
+
+     ```sql
+     UPDATE cart SET user_id = owned_cart.owner_ref FROM owned_cart
+     WHERE owned_cart.cart_id = cart.id AND cart.user_id IS NULL;
+     ```
+   - Save `owner_ref` and `cart_id` of the guests in a table of your own. Their cookies need it in step 6.
+   - Drop `cart_adoption`, `owned_cart_operation` and `owned_cart`, in this order.
+3. **Change the tables.** Run `pushSchema` of every commerce package you use, or your Drizzle migrations. The checkout needs its new column
+   `promo_code`, and promotions have three tables more.
+4. **Did you keep the buyers of an `allowlistOnly` promotion yourself?** Save them in `promo_recipient`.
+5. **Look for users with two carts.** The older one counts, and `dbCart(db).merge(cartId, userId)` brings another one into it. It throws a
+   `MixedCurrencyError` when the two have different currencies.
+
+   ```sql
+   SELECT user_id, array_agg(id ORDER BY created_at, id) AS carts FROM cart
+   WHERE user_id IS NOT NULL GROUP BY user_id HAVING count(*) > 1;
+   ```
+6. **Look at your cookies.** A cart ID opens the cart of a guest only, so load the one of a user with `{ userId }`. A guest's cookie has to hold
+   the `cart_id`, which is a UUID. If yours holds an `ownerRef`, find the `cart_id` in the table of step 2 and write a new cookie.
+7. **Start the new version.**
