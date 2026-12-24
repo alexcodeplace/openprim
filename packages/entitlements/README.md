@@ -91,7 +91,7 @@ await db.transaction(async (tx) => {
 })
 ```
 
-Count with `tx`. Everybody else who adds a seat to this team waits until your transaction has ended, and then counts. When the plan is full, it throws `PlanLimitError`. A team that goes down to a smaller plan keeps the seats it has and gets no new ones.
+Count with `tx`. Everybody else who adds a seat to this team waits until your transaction has ended, and then counts. When the plan is full, it throws `PlanLimitError`. Add seats with the isolation level `read committed` everywhere, which is the usual one in Postgres. `assertRoom` refuses `repeatable read`, but not `serializable`: a transaction with that level can count what was there before it waited, and give away a seat too many. A team that goes down to a smaller plan keeps the seats it has and gets no new ones.
 
 A month that is used up throws `QuotaExhaustedError`, from `metering`. `overview` shows what was used under the owner, so don't pass another `tenantId` to `metering`. All three errors can lead to the page with the prices:
 

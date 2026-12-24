@@ -488,7 +488,8 @@ Subscribe your webhook at Stripe to `checkout.session.completed`, `customer.subs
 - `subscriptions.get(owner)` gives the same for a page.
 - An event only says which subscription to look at. The state comes from the provider each time, so events can come twice, late or in any
   order.
-- Whoever cancels and buys another plan has the new one at once. When that ends first, the rest of the old one comes back.
+- Whoever cancels at PayPal and buys another plan has the new one at once. When that ends first, the rest of the old one comes back. At Stripe,
+  the canceled one goes on until the paid time is over, and `start` throws `ALREADY_SUBSCRIBED` until then. Call `resume` and then `change`.
 - A month that you give away in Stripe's dashboard, with a pause or a voided invoice, counts as paid. One that you mark there as paid counts, too,
   and isn't in your ledger, because no payment came through Stripe.
 - A bank debit at Stripe takes days. The first one has to arrive before the plan begins. A later one counts as paid while it is on its way.
@@ -519,8 +520,12 @@ await subscriptions.payPage(owner) // the open invoice: another card, or the con
   your log, pass `alsoSave: (subscription, db) => [auditStatement(db, …)]`. It is saved together with the cancellation, or neither, and gets what
   was there until then. When the provider can't be reached, `cancel` throws, and the timer cancels it later.
 - **A trial is only for the first subscription** of an owner.
-- **Whoever cancels and comes back** to the same plan pays when the paid time is over, and not twice for the same days. Stripe needs two
-  days for that: when less is left, the new month begins at once.
+- **Whoever cancels and comes back** before the paid time is over:
+  - At Stripe, the old one is still there, so `start` throws `ALREADY_SUBSCRIBED`, also for another plan. Call `resume`, and for another plan
+    `change` after it. When `change` gives a page to confirm, the old plan goes on, and is paid again, until the buyer is done there.
+  - At PayPal, the old one has ended, and they start again. For the same plan, the first payment comes when the paid time is over, so nobody pays
+    twice for the same days. Whoever goes from PayPal to Stripe has the same, but Stripe needs two days for it: when less is left, the new month
+    begins at once.
 
 The two providers differ in this:
 
@@ -561,6 +566,10 @@ Send the money back in the dashboard, with `payments.refund`, or with `paypal.re
   the period.
 - **Do you want to give a month back, and the subscription goes on?** Send back a little less than everything, such as all but one cent, or
   give a credit at Stripe. To end it after a refund that changed nothing, call `subscriptions.cancel({ owner, now: true })`.
+- **Did somebody cancel at PayPal, start the same plan again, and then get the old payment back?** The new subscription is a trial until the end
+  of the time that was paid before, so the plan stays until then, although the money went back. If it should end, call
+  `subscriptions.cancel({ owner, now: true })` too. That ends the new subscription at the provider as well. Whoever starts again after it pays from
+  that day on. `paymentRef` is null in such a trial, so look for the old payment at PayPal.
 - A dispute books nothing and changes nothing. Listen to `charge.dispute.created` at Stripe and `CUSTOMER.DISPUTE.CREATED` at PayPal, and let
   a person decide.
 

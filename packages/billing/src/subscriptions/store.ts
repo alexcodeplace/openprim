@@ -91,8 +91,10 @@ export type CancelRequest<S extends Schema> = {
 export interface Subscriptions<S extends Schema = Schema> {
   /**
    * Gives the page where the buyer agrees. Two clicks give the same page. It throws `ALREADY_SUBSCRIBED` when the owner has a
-   * subscription, or has agreed to one that isn't paid yet. Only the first subscription of an owner has a trial. Whoever canceled and
-   * comes back to the same plan pays when the paid time is over.
+   * subscription, or has agreed to one that isn't paid yet. Only the first subscription of an owner has a trial.
+   *
+   * After `cancel`, one at Stripe goes on until the paid time is over, and this throws until then, also for another plan: call `resume`, and
+   * then `change`. One at PayPal has ended at once. Whoever comes back to the same plan then pays when the paid time is over.
    */
   start(request: { owner: string; plan: string; seats?: number; price?: string; trialDays?: number; email?: string } & Pages): Promise<{ url: string }>
   /** What the owner has now, or null when they never had a subscription. */
@@ -169,8 +171,8 @@ export function dbSubscriptions<S extends Schema>(db: SubscriptionDatabase<S>, o
   }
 
   /**
-   * Of the active ones, the one that goes on: whoever cancels and buys another plan gets the new one at once, and the rest of the old
-   * one after it. Then the one that lasts longest, or else the newest.
+   * Of the active ones, the one that goes on: whoever cancels at PayPal and buys another plan gets the new one at once, and the rest
+   * of the old one after it. Then the one that lasts longest, or else the newest.
    */
   function best(rows: readonly Row[], at: Date): Row | undefined {
     const until = (row: Row) => (row.activeUntil && row.activeUntil > at ? row.activeUntil.getTime() : 0)

@@ -92,7 +92,8 @@ export interface Plans<Plan extends string, Feature extends string = never, Mont
 
   /**
    * Throws `PlanLimitError` when there is no room for one more. Call it in the transaction that adds it. Others who want to add one wait here
-   * until your transaction has ended. `count` says how many there are now, and runs after the wait.
+   * until your transaction has ended. `count` says how many there are now, and runs after the wait. All of these transactions need the
+   * isolation level read committed, which is the usual one. With serializable, `count` can see what was there before the wait.
    */
   assertRoom<S extends Schema>(tx: PostgresTransaction<S>, owner: string, limit: Limit, count: () => PromiseLike<number>, adding?: number): Promise<void>
 
