@@ -1,5 +1,6 @@
 /**
- * A shop with one seller, from the product to the paid order and the mail: catalog → cart → stock → checkout → mail.
+ * A shop with one seller, from the product to the paid order and the mail: catalog → cart → stock → checkout → mail. The first test goes
+ * through its pages: a guest fills a cart, makes an account, pays and looks at their orders.
  * The packages have tests of their own. This one is about how an app puts them together.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,7 +16,9 @@ import { createJobs } from '@openprim/jobs'
 import { ledgerEntries } from '@openprim/ledger'
 import type { Actor } from '@openprim/util/actor'
 import { createCaptureProvider, type CaptureProvider } from '../src/blueprints/commerce/wiring/billing'
+import { createSignIn, ORIGIN } from '../src/blueprints/commerce-storefront/wiring/auth'
 import { createStorefrontMailer } from '../src/blueprints/commerce-storefront/wiring/mail'
+import { createShopRoute } from '../src/blueprints/commerce-storefront/wiring/route'
 import { createProductIndex } from '../src/blueprints/commerce-storefront/wiring/search'
 import { createShop, type Shop } from '../src/blueprints/commerce-storefront/wiring/shop'
 
@@ -64,6 +67,80 @@ describe('blueprint: commerce-storefront — catalog → cart → stock → chec
     definition: { code: 'WELCOME', kind: 'percentage', percent: 10, scope: { kind: 'all' }, eligibility: {}, perUserCap: 1, active: true },
   }))
   const sold = async () => (await shop.db.select({ sold: inventoryItem.quantitySold }).from(inventoryItem))[0]?.sold
+
+  /** A browser on the pages of the shop. It keeps the cookies, and says where a request comes from. */
+  function openBrowser() {
+    const { mail, captured } = createStorefrontMailer()
+    const work: Promise<void>[] = []
+    const signIn = createSignIn(shop, { mail, background: (sending) => { work.push(sending) }, secrets: { jwt: 'only for this test', pepper: 'also only for this test' } })
+    const shopRoute = createShopRoute(shop, signIn)
+    const cookies = new Map<string, string>()
+
+    async function send(route: (request: Request) => Promise<Response>, path: string, method: string, body?: unknown) {
+      const cookie = [...cookies].map(([name, value]) => `${name}=${value}`).join('; ')
+      const response = await route(new Request(`${ORIGIN}${path}`, {
+        method, headers: { origin: ORIGIN, cookie, 'cf-connecting-ip': '203.0.113.7' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }))
+      for (const line of response.headers.getSetCookie()) {
+        const [, name = '', value = ''] = /^([^=]+)=([^;]*)/.exec(line) ?? []
+        if (/; Max-Age=0(?:;|$)/.test(line)) cookies.delete(name)
+        else cookies.set(name, value)
+      }
+      const answer = await response.text()
+      return { status: response.status, answer: (answer ? JSON.parse(answer) : null) as Record<string, any> | null }
+    }
+    return {
+      cookies, captured,
+      account: (method: 'GET' | 'POST' | 'DELETE', body?: unknown) => send(signIn.route, '/api/auth', method, body),
+      read: (call: string, input: unknown = {}) => send(shopRoute, `/api/shop?call=${call}&input=${encodeURIComponent(JSON.stringify(input))}`, 'GET'),
+      write: (call: string, input: unknown) => send(shopRoute, `/api/shop?call=${call}`, 'POST', input),
+      /** What the shop sent by email, once it is sent. */
+      mails: async () => { await Promise.all(work); return captured.map(({ text }) => String(text)) },
+    }
+  }
+
+  it('keeps the cart of a guest who makes an account, lets them pay, and shows them their orders', async () => {
+    const { product, variantId } = await addKeyboard(3)
+    const page = openBrowser()
+    expect(await page.read('cart')).toEqual({ status: 200, answer: { cart: null } })
+    const added = await page.write('addToCart', { productId: product.id, variantId, qty: 1 })
+    expect(added.answer?.addToCart).toMatchObject({ lines: [{ variantId, qty: 1, price: { amount: '11800' } }], subtotal: '11800' })
+    expect(await page.write('setQty', { variantId, qty: 2 })).toMatchObject({ status: 200, answer: { setQty: { subtotal: '23600' } } })
+    expect(page.cookies.has('guest_cart')).toBe(true)
+    for (const refused of [await page.read('myOrders'), await page.read('quote')]) {
+      expect(refused).toMatchObject({ status: 401, answer: { error: { code: 'INVALID_SESSION' } } })
+    }
+
+    // A new account: the email has a link, and the password is chosen behind it.
+    const email = 'ada@example.com', password = 'a long password'
+    expect((await page.account('POST', { action: 'sign-up', email })).status).toBe(202)
+    const token = /#token=(\S+)/.exec((await page.mails())[0] ?? '')?.[1]
+    expect((await page.account('POST', { action: 'reset-password', token, password })).status).toBe(204)
+    expect((await page.account('POST', { action: 'sign-in', email, password: 'another one' })).status).toBe(401)
+    const { answer: signedIn } = await page.account('POST', { action: 'sign-in', email, password })
+    const userId: string = signedIn?.user.userId
+
+    expect(await page.read('cart')).toMatchObject({ answer: { cart: { lines: [{ variantId, qty: 2 }] } } })
+    expect(page.cookies.has('guest_cart')).toBe(false)
+    expect((await shop.carts.load({ userId }))?.lines).toHaveLength(1)
+
+    const choice = { service: 'post' }
+    const { answer: quoted } = await page.read('quote', choice)
+    expect(quoted?.quote).toMatchObject({ subtotal: '23600', shipping: '0', total: '23600' })
+    const { answer: paid } = await page.write('pay', { ...choice, total: quoted?.quote.total, idempotencyKey: crypto.randomUUID() })
+    expect(payment.charges).toMatchObject([{ amount: 23_600n, currency: 'ILS' }])
+    expect([await getAvailability(shop.db, variantId), await sold()]).toEqual([1, 2])
+
+    const { answer: mine } = await page.read('myOrders')
+    expect(mine?.myOrders).toMatchObject({
+      items: [{ id: paid?.pay.orderId, status: 'paid', total: '23600', lines: [{ title: 'Mechanical Keyboard', qty: 2 }] }], nextCursor: null,
+    })
+    expect(await page.read('cart')).toMatchObject({ answer: { cart: { lines: [] } } })
+
+    expect((await page.account('DELETE')).status).toBe(204)
+    expect((await page.read('myOrders')).status).toBe(401)
+    expect(await page.read('cart')).toMatchObject({ answer: { cart: null } })
+  })
 
   it('sells a product with a promo code and shipping: it is paid and booked once, leaves the stock and the cart, and the buyer gets a mail', async () => {
     const { product, variantId } = await addKeyboard(10)

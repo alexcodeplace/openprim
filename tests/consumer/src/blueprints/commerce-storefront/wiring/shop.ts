@@ -4,6 +4,8 @@
  * `neon(url, schema)` from `@openprim/db/neon`, for example, and Drizzle Kit makes the tables.
  */
 import { and, asc, eq, isNull } from 'drizzle-orm'
+import { customAuthSchema, pushSchema as pushAuth } from '@openprim/auth/engine-custom'
+import { linksSchema, pushSchema as pushLinks } from '@openprim/auth/links'
 import type { PaymentProvider } from '@openprim/billing'
 import { billingSchema, dbIntents, pushSchema as pushBilling } from '@openprim/billing/store-db'
 import { cartReduce, type Cart } from '@openprim/commerce-cart'
@@ -19,11 +21,13 @@ import { promotionsSchema, pushSchema as pushPromotions } from '@openprim/commer
 import { pushReviewsSchema, reviewsSchema } from '@openprim/commerce-reviews'
 import type { PostgresTransaction } from '@openprim/db'
 import { pglite } from '@openprim/db/pglite'
+import { pushSchema as pushRateLimits, rateLimitSchema } from '@openprim/db/rate-limit'
 import { jobsSchema, pushSchema as pushJobs } from '@openprim/jobs'
 import { ledgerSchema, pushSchema as pushLedger } from '@openprim/ledger'
 import { createFakeFulfillmentPorts } from './fulfillment.js'
 
 const schema = {
+  ...customAuthSchema, ...linksSchema, ...rateLimitSchema,
   ...catalogSchema, ...cartSchema, ...inventorySchema, ...promotionsSchema, ...reviewsSchema,
   ...checkoutDbSchema, ...fulfillmentDbSchema, ...billingSchema, ...ledgerSchema, ...jobsSchema,
 }
@@ -46,6 +50,9 @@ async function statusOf(tx: Tx, idempotencyKey: string): Promise<Order['status']
 
 export async function createShop(provider: PaymentProvider) {
   const db = pglite(schema)
+  await pushAuth(db)
+  await pushLinks(db)
+  await pushRateLimits(db)
   await pushCatalog(db)
   await pushCart(db)
   await pushInventory(db)
