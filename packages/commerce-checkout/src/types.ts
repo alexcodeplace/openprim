@@ -10,11 +10,9 @@ import type {
 import type { Transaction, TransactionalDatabase } from '@openprim/db'
 
 export type CheckoutInput = {
-  /** @deprecated It was never read. Load the cart on your server and pass it as `cart`. */
-  cartId?: string
+  /** Load it on your server. Its prices say whether they include tax. */
   cart: Cart
   buyerRef: { userId: string }
-  priceMode: 'inclusive' | 'exclusive'
   currency: string
   buyerCountry: string
   idempotencyKey: string

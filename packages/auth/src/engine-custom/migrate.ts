@@ -27,8 +27,10 @@ export async function pushSchema<S extends CustomAuthSchema>(db: PortableQuerier
       if (index === 0) await db.execute(isOurs())
     }
     // SQLite has no ADD COLUMN IF NOT EXISTS.
-    const columns = await db.execute<{ name: string }>(sql`PRAGMA table_info(auth_users)`)
-    if (!columns.some(({ name }) => name === 'status')) await db.execute(sql`ALTER TABLE auth_users ADD COLUMN status text NOT NULL DEFAULT 'active'`)
+    for (const [table, column, type] of [['auth_users', 'status', "text NOT NULL DEFAULT 'active'"], ['user_sessions', 'unused_refresh_token_hash', 'text']] as const) {
+      const columns = await db.execute<{ name: string }>(sql.raw(`PRAGMA table_info(${table})`))
+      if (!columns.some(({ name }) => name === column)) await db.execute(sql.raw(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`))
+    }
     return
   }
   const postgres = db as Querier<S>
@@ -38,4 +40,5 @@ export async function pushSchema<S extends CustomAuthSchema>(db: PortableQuerier
   for (const statement of [userSessionsCreationSql(), ...userSessionsIndexesSql(), serviceTokensCreationSql()]) {
     await postgres.execute(createInTurn(statement))
   }
+  await postgres.execute(sql`ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS unused_refresh_token_hash text`)
 }

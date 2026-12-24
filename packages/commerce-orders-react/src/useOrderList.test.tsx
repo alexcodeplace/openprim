@@ -31,6 +31,17 @@ describe('useOrderList', () => {
     expect(listOrders).toHaveBeenCalledWith({ status: 'paid' })
   })
 
+  it('turns the JSON of the server into dates and amounts', async () => {
+    const order = {
+      id: 'o1', buyerRef: { userId: 'u1' }, status: 'paid', currency: 'USD', priceMode: 'exclusive', shipping: '0', subtotal: '1000', tax: '90',
+      discount: '0', total: '1090', lines: [], splits: [], fulfillmentState: { steps: {} }, createdAt: '2026-07-01T10:00:00.000Z', paidAt: null,
+    }
+    const client: OrdersClient = { getOrderById: vi.fn(), listOrders: async () => ({ items: [order], nextCursor: null }) }
+    const { result } = renderHook(() => useOrderList({}), { wrapper: wrap(client) })
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.page).toMatchObject({ items: [{ total: 1090n, createdAt: new Date('2026-07-01T10:00:00Z') }], nextCursor: null })
+  })
+
   it('refetches when the filter value changes (value-based key)', async () => {
     const listOrders = vi.fn(async () => page())
     const client: OrdersClient = { getOrderById: vi.fn(), listOrders }

@@ -109,6 +109,7 @@ export interface MemoryFulfillmentPortsOptions {
   notify?: FulfillmentPorts['notify']
   resolveBlobKey?: (line: OrderLine) => Promise<string>
   resolveShippingAddress?: (order: Order) => Promise<Address>
+  voucherExpiresAt?: FulfillmentPorts['voucherExpiresAt']
   carriers?: FulfillmentPorts['carriers']
 }
 
@@ -133,6 +134,7 @@ export function createMemoryFulfillmentPorts(
       options.resolveBlobKey ?? (async (line) => `blob:${line.variantId}`),
     resolveShippingAddress:
       options.resolveShippingAddress ?? (async () => DEFAULT_MEMORY_ADDRESS),
+    ...(options.voucherExpiresAt ? { voucherExpiresAt: options.voucherExpiresAt } : {}),
     notify: async (notification, tx) => {
       notifications.push(notification)
       await options.notify?.(notification, tx)

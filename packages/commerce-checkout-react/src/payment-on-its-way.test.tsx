@@ -44,7 +44,7 @@ function Shop() {
     <>
       <p role="status">{phase}</p>
       <p data-testid="error">{error?.message}</p>
-      <button onClick={() => void submit({ cartId: 'c1', priceMode: 'inclusive', currency: 'EUR', buyerCountry: 'DE' })}>Check out</button>
+      <button onClick={() => void submit({ cartId: 'c1', currency: 'EUR', buyerCountry: 'DE' })}>Check out</button>
       <button onClick={retry}>Ask again</button>
       <button onClick={reset}>Start over</button>
       <button onClick={resetFailedPayment}>My bank refused it</button>

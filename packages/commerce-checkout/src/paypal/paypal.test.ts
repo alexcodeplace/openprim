@@ -588,7 +588,7 @@ describe('a checkout paid with PayPal', () => {
     const { orderId } = await startCheckout(deps, baseCheckoutInput())
     await pool.query(`UPDATE "order" SET created_at = now() - interval '3 days', updated_at = now() - interval '3 days' WHERE id = $1`, [orderId])
     expect([await shop.finishOpen(), await shop.finish(orderId), await status(orderId)]).toEqual([0, null, 'charging'])
-    await expect(settleCheckout(deps, orderId, 'pi_1', 1190, 'USD')).resolves.toMatchObject({ status: 'paid' })
+    await expect(settleCheckout(deps, orderId, 'pi_1', 1190n, 'USD')).resolves.toMatchObject({ status: 'paid' })
   })
 
   it('refuses a checkout that was started with another provider, and never touches its order', async () => {

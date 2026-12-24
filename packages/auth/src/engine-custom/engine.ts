@@ -21,7 +21,7 @@ import { parseRoles } from '../roles.js'
 import { hasD1Storage } from './d1-session-storage.js'
 import { changeUser, hasRole, type EndTokens } from './change-user.js'
 import { buildVerificationSentinel, hashPassword, pepperBinding, SCHEME, shouldUpgradeHash, verifyPassword, type PepperBinding } from './password.js'
-import { rotateRefreshToken, SESSION_TTL_MS } from './refresh.js'
+import { renewalOf, rotateRefreshToken, SESSION_TTL_MS } from './refresh.js'
 import { issueRefreshToken, refreshTokenSession } from './refresh-token.js'
 import { serviceKeys, type ServiceKeys } from './service-token.js'
 import { authUsers, customAuthSchema, serviceTokens, userSessions } from './schema.js'
@@ -301,6 +301,17 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
     }
   }
 
+  /** Somebody has the answer of the last renewal, so the token before it is no longer one whose answer got lost. */
+  async function markUsed(sessionId: string, refreshTokenHash: string): Promise<void> {
+    const sessions = tables.userSessions
+    try {
+      await db.update(sessions).set({ unusedRefreshTokenHash: null })
+        .where(and(eq(sessions.id, sessionId), eq(sessions.unusedRefreshTokenHash, refreshTokenHash)))
+    } catch {
+      // The next request tries again, and the next renewal says the same.
+    }
+  }
+
   return {
     keys,
 
@@ -391,6 +402,9 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
           roles: tables.authUsers.roles,
           userStatus: tables.authUsers.status,
           sessionStatus: tables.userSessions.status,
+          currentHash: tables.userSessions.refreshTokenHash,
+          previousHash: tables.userSessions.previousRefreshTokenHash,
+          unusedHash: tables.userSessions.unusedRefreshTokenHash,
         })
         .from(tables.userSessions)
         .innerJoin(tables.authUsers, eq(tables.userSessions.userId, tables.authUsers.id))
@@ -412,6 +426,11 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
         return null
       }
 
+      if (claims.jti !== undefined) {
+        // Neither the last renewal nor the one before: this answer counted as lost, and another one took its place.
+        if (![row.currentHash, row.previousHash].some((hash) => hash && renewalOf(hash) === claims.jti)) return null
+        if (row.unusedHash && renewalOf(row.unusedHash) === claims.jti) await markUsed(claims.sid, row.unusedHash)
+      }
       return { userId: claims.sub, sessionId: claims.sid, roles: parseRoles(row.roles) }
     },
 

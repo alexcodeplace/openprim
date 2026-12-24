@@ -14,7 +14,7 @@ import { authUsersCreationSql, customAuthSchema, userSessionsCreationSql } from 
 const seedPassword = 'example owner password'
 const pepper = { currentVersion: 'v1', secrets: { v1: 'test owner pepper' } }
 const config = {
-  scope: 'site-setup', role: 'admin', page: 'https://example.test/install',
+  scope: 'site-setup', roles: { viewer: ['content.read'], admin: ['users.manage'] }, role: 'admin' as const, page: 'https://example.test/install',
   from: 'setup@example.test', pepper,
 }
 
@@ -117,6 +117,15 @@ describe.each(['sqlite', 'postgres'] as const)('the first admin on %s', dialect 
     try { provider('not a scope') } catch (error) { mistake = error }
     expect(isFirstAdminError(mistake)).toBe(true)
     expect(mistake).toMatchObject({ code: 'invalid', publicError: undefined })
+  })
+
+  it('refuses a role that is not on the list before it sends or writes anything', async () => {
+    const wrong = { ...config, db, dialect, mail, rateLimit: { limit: async () => ({ success: true }) } }
+    // @ts-expect-error TypeScript knows the names, too
+    expect(() => createFirstAdmin({ ...wrong, role: 'amdin' })).toThrow('"amdin" is not one of your roles')
+    expect(() => createFirstAdmin({ ...wrong, roles: {} as { admin: string[] } })).toThrow('roles needs at least one role')
+    expect(messages).toHaveLength(0)
+    expect(await rows(sql`SELECT scope FROM auth_email_owner_claims`)).toEqual([])
   })
 
   it('keeps proof consumption atomic with the first account and reauthorizes only the unchanged owner', async () => {

@@ -11,7 +11,6 @@ export type CheckoutStatus = Order['status']
  */
 export type CheckoutStartInput = {
   cartId: string
-  priceMode: 'inclusive' | 'exclusive'
   currency: string
   buyerCountry: string
   idempotencyKey: string

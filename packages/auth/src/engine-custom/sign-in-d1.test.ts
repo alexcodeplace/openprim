@@ -26,7 +26,10 @@ describe('custom auth sign-in on native D1', () => {
   beforeAll(async () => {
     // The table of users as it was before accounts could be disabled.
     worker = await startD1([`CREATE TABLE auth_users (id text PRIMARY KEY, email text NOT NULL UNIQUE, password_hash text,
-      session_version integer NOT NULL DEFAULT 0, roles text NOT NULL DEFAULT '["user"]', created_at text NOT NULL)`])
+      session_version integer NOT NULL DEFAULT 0, roles text NOT NULL DEFAULT '["user"]', created_at text NOT NULL)`,
+    // And the one of sessions, before it said whether the answer of a renewal arrived.
+    `CREATE TABLE user_sessions (id text PRIMARY KEY, user_id text NOT NULL REFERENCES auth_users(id), refresh_token_hash text NOT NULL,
+      previous_refresh_token_hash text, last_refreshed_at text, expires_at text NOT NULL, status text NOT NULL DEFAULT 'active')`])
     db = createD1Client(worker.binding, { schema: customAuthSchema })
     await pushSchema(db)
     await pushSchema(db) // can run again
@@ -183,6 +186,7 @@ describe('custom auth sign-in on native D1', () => {
     const { userId } = await engine.createUser({ ...credentials, roles: ['editor'] })
     const first = await engine.signIn(credentials)
     const rotated = (await engine.refresh(first.refreshToken))!
+    expect(await engine.verifySession(rotated.accessToken)).toEqual(first.principal)
     const expiredGrace = new Date(Date.now() - GRACE_WINDOW_MS - 1_000).toISOString()
     await db.execute(sql`update user_sessions set last_refreshed_at = ${expiredGrace} where id = ${first.principal.sessionId}`)
     return { engine, userId, first, rotated }

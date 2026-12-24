@@ -56,7 +56,7 @@ describe('secaudit-checkout committed request replay', () => {
     const changes: Partial<CheckoutInput>[] = [
       { buyerRef: { userId: OTHER_USER_ID } },
       { buyerCountry: 'US' },
-      { priceMode: 'inclusive' },
+      { cart: { ...f.input.cart!, lines: [{ ...f.input.cart!.lines[0]!, price: { ...f.input.cart!.lines[0]!.price, priceMode: 'inclusive' } }] } },
       { currency: 'EUR' },
       { cart: { ...f.input.cart!, lines: [{ ...f.input.cart!.lines[0]!, qty: 2 }] } },
       { cart: { ...f.input.cart!, lines: [{ ...f.input.cart!.lines[0]!, price: { ...f.input.cart!.lines[0]!.price, amount: 2000n } }] } },
@@ -161,7 +161,9 @@ describe('secaudit-checkout committed request replay', () => {
 
   it('new attempts cannot reinterpret the quoted price mode and rejected claims roll back', async () => {
     const f = await setup()
-    await expect(startCheckout(f.deps, { ...f.input, priceMode: 'inclusive' })).rejects.toMatchObject({ code: 'CHECKOUT_VALIDATION', reason: 'INVALID_INPUT' })
+    const [line] = f.input.cart.lines
+    const cart = { ...f.input.cart, lines: [{ ...line!, price: { ...line!.price, priceMode: 'inclusive' as const } }] }
+    await expect(startCheckout(f.deps, { ...f.input, cart })).rejects.toMatchObject({ code: 'CHECKOUT_VALIDATION', reason: 'STALE_ITEMS' })
     expect((await pg.pool.query('SELECT * FROM checkout_request WHERE idempotency_key = $1', [f.input.idempotencyKey])).rowCount).toBe(0)
     expect((await pg.pool.query('SELECT * FROM "order" WHERE idempotency_key = $1', [f.input.idempotencyKey])).rowCount).toBe(0)
     expect(f.provider.chargeCallCount).toBe(0)

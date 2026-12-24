@@ -122,7 +122,7 @@ export interface FulfillmentResult {
 
 export type FulfillmentNotification =
   | { kind: 'digital-grant'; orderId: string; grantId: string; itemId: string }
-  | { kind: 'voucher-issued'; orderId: string; lineId: string; codes: string[] }
+  | { kind: 'voucher-issued'; orderId: string; lineId: string; voucherIds: string[] }
   | { kind: 'shipment-labeled'; orderId: string; shipmentId: string; tracking: string }
 
 export const UUID_RE =

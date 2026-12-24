@@ -35,7 +35,7 @@ function Harness() {
   return (
     <div>
       <span data-testid="phase">{phase}</span>
-      <button onClick={() => void submit({ cartId: 'c1', priceMode: 'inclusive', currency: 'USD', buyerCountry: 'US' })}>submit</button>
+      <button onClick={() => void submit({ cartId: 'c1', currency: 'USD', buyerCountry: 'US' })}>submit</button>
       <button onClick={() => void confirm({ returnUrl: RETURN_URL })}>confirm</button>
     </div>
   )

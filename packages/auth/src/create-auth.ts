@@ -15,7 +15,7 @@ export type AuthOptions<R extends Roles = Roles> = {
   roles: R
   /**
    * `access_token` and `refresh_token` at `/` unless you say otherwise. With another path, a cookie needs another name too: a browser
-   * keeps the one at the old path beside it, and the older of two refresh tokens signs people out.
+   * keeps the one at the old path beside it, and the older of two refresh tokens looks like a stolen one.
    */
   cookies?: { access?: SessionCookie; refresh?: SessionCookie }
   /** Where the roles of a user are, when the engine does not know them. */
@@ -27,7 +27,7 @@ export type Auth<Role extends string = string> = {
   signIn(request: AuthRequest, credentials: SignInCredentials, answer: Headers): Promise<Principal>
   /**
    * Who sent the request. Throws when nobody is signed in or when they don't have this role or a higher one. It renews the session when
-   * it has to, so `answer` has to reach the browser, also with an error: otherwise people are signed out, on all their devices.
+   * it has to, so send `answer` to the browser, also with an error.
    */
   require(request: AuthRequest, role: Role, answer: Headers): Promise<Principal>
   /** Who sent the request, or null when nobody is signed in. It renews the session, as `require` does. */
