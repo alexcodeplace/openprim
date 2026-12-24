@@ -127,6 +127,7 @@ export function stripeSubscriptions(secretKey: string, options: StripeSubscripti
       seats: item.quantity ?? 1,
       paidUntil: end === undefined ? undefined : at(end),
       endsAt: endsAt === null ? undefined : at(endsAt),
+      canceled: endsAt !== null && endsAt <= item.current_period_end,
       customerRef: idOf(subscription.customer),
       payments,
       paidOtherwise: lastPeriod.some(({ total, payments }) => total > payments.reduce((sum, { amount }) => sum + amount, 0)),

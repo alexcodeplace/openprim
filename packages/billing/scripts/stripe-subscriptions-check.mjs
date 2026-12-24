@@ -138,7 +138,7 @@ try {
     must(await subscriptions.payPage('two') === change.url, 'payPage gives another page')
   })
   await check('A cancellation keeps the paid time, and can be taken back', async () => {
-    const canceled = await subscriptions.cancel({ owner: 'one' })
+    const { subscription: canceled } = await subscriptions.cancel({ owner: 'one' })
     must(canceled.status === 'active' && sameTime(canceled.endsAt, one.periodEnd), JSON.stringify(canceled))
     must((await subscriptions.resume('one')).endsAt === null, 'it still ends')
   })
@@ -146,7 +146,7 @@ try {
     await stripe.subscriptions.update(one.ref, { cancel_at: one.periodEnd + 90 * DAY })
     const later = await subscriptions.refresh('one')
     must(sameTime(later.endsAt, one.periodEnd + 90 * DAY), JSON.stringify(later))
-    const canceled = await subscriptions.cancel({ owner: 'one' })
+    const { subscription: canceled } = await subscriptions.cancel({ owner: 'one' })
     must(sameTime(canceled.endsAt, one.periodEnd), JSON.stringify(canceled))
     must((await subscriptions.resume('one')).endsAt === null, 'it still ends')
   })
@@ -223,8 +223,8 @@ try {
   console.log('\nThe page of Stripe\n')
   // Closes a page that nobody used, too.
   undo.push(async () => {
-    const { providerRef } = await subscriptions.cancel({ owner: 'buyer', now: true }) ?? {}
-    if (providerRef) await stripe.customers.del((await stripe.subscriptions.retrieve(providerRef)).customer)
+    const { subscription } = await subscriptions.cancel({ owner: 'buyer', now: true })
+    if (subscription) await stripe.customers.del((await stripe.subscriptions.retrieve(subscription.providerRef)).customer)
   })
   const { url } = await subscriptions.start({ owner: 'buyer', plan: 'pro', seats: 2, email: 'check@example.com', ...pages })
   await check('A second click gives the same page', async () => (await subscriptions.start({ owner: 'buyer', plan: 'pro', seats: 2, ...pages })).url === url)

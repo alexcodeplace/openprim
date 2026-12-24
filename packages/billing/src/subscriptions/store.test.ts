@@ -4,7 +4,7 @@ import { pglite } from '@openprim/db/pglite'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { isUnsupportedOperation } from '../errors.js'
-import { billingSubscriptions, dbSubscriptions, isSubscriptionError, planPrices, pushSchema, subscriptionSchema, type Subscription, type SubscriptionOptions, type SubscriptionProblem } from './index.js'
+import { billingSubscriptions, dbSubscriptions, isSubscriptionError, planPrices, pushSchema, subscriptionSchema, type Subscription, type SubscriptionBefore, type SubscriptionOptions, type SubscriptionProblem } from './index.js'
 import { DAY, daysFromNow, pages, paypalWorld, PRICE, stripeWorld, type World } from './worlds.test-support.js'
 
 const db = pglite(subscriptionSchema)
@@ -20,6 +20,7 @@ type Schema = typeof subscriptionSchema
 function shop(world: World, options: Partial<SubscriptionOptions<Schema>> = {}) {
   const booked = new Map<string, bigint>()
   const changes: Subscription[] = []
+  const befores: SubscriptionBefore[] = []
   const problems: SubscriptionProblem[] = []
   const ledger: Ledger = { append: async ({ key, delta }) => {
     if (booked.has(key)) return { inserted: false, id: null }
@@ -27,7 +28,7 @@ function shop(world: World, options: Partial<SubscriptionOptions<Schema>> = {}) 
     return { inserted: true, id: null }
   } }
   const subscriptions = dbSubscriptions(db, {
-    provider: world.provider, ledger, onChange: (_tx, subscription) => { changes.push(subscription) }, onProblem: (problem) => { problems.push(problem) }, ...options,
+    provider: world.provider, ledger, onChange: (_tx, subscription, before) => { changes.push(subscription); befores.push(before) }, onProblem: (problem) => { problems.push(problem) }, ...options,
   })
   const subscribe = async (owner = 'team-1', plan = 'pro') => {
     const { url } = await subscriptions.start({ owner, plan, ...pages })
@@ -41,7 +42,7 @@ function shop(world: World, options: Partial<SubscriptionOptions<Schema>> = {}) 
     await db.execute(sql`UPDATE billing_subscriptions SET checked_at = now() - interval '2 days'`)
     return subscriptions.check({ onError: (error) => { throw error } })
   }
-  return { subscriptions, subscribe, check, booked: () => [...booked.values()], changes, problems, last: () => changes.at(-1) }
+  return { subscriptions, subscribe, check, booked: () => [...booked.values()], changes, befores, problems, last: () => changes.at(-1) }
 }
 
 const near = (date: Date | null | undefined, days: number) => {
@@ -260,11 +261,12 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('subs
     const world = worldFrom()
     const { subscriptions, subscribe, last } = shop(world)
     const { ref } = await subscribe()
-    const canceled = await subscriptions.cancel({ owner: 'team-1' })
-    expect(canceled).toMatchObject({ plan: 'pro', active: true })
-    near(canceled!.activeUntil, 30)
-    expect(last()).toEqual(canceled)
-    expect(await subscriptions.cancel({ owner: 'team-1' })).toEqual(canceled)
+    const { canceled, subscription } = await subscriptions.cancel({ owner: 'team-1' })
+    expect(canceled).toBe(true)
+    expect(subscription).toMatchObject({ plan: 'pro', active: true })
+    near(subscription!.activeUntil, 30)
+    expect(last()).toEqual(subscription)
+    expect(await subscriptions.cancel({ owner: 'team-1' })).toEqual({ canceled: false, subscription })
 
     if (name === 'PayPal') {
       expect(world.hasEnded(ref)).toBe(true)
@@ -272,17 +274,71 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('subs
       return
     }
     expect(world.hasEnded(ref)).toBe(false)
-    near(canceled!.endsAt, 30)
+    near(subscription!.endsAt, 30)
     const resumed = await subscriptions.resume('team-1')
     expect(resumed).toMatchObject({ status: 'active', endsAt: null })
     near(resumed.activeUntil, 33)
+    expect((await subscriptions.cancel({ owner: 'team-1' })).canceled).toBe(true)
+  })
+
+  it('saves what the app adds together with a cancellation, and only when there is one', async () => {
+    const world = worldFrom()
+    const { subscriptions, subscribe } = shop(world)
+    await db.execute(sql`CREATE TEMP TABLE app_log (entry text)`)
+    try {
+      const entries = async () => (await db.execute<{ entry: string }>(sql`SELECT entry FROM app_log`)).map(({ entry }) => entry)
+      const alsoSave = ({ plan, active }: Subscription) => [sql`INSERT INTO app_log VALUES (${`${plan} ${active}`})`]
+      expect(await subscriptions.cancel({ owner: 'team-1', alsoSave })).toEqual({ canceled: false, subscription: null })
+      await subscribe()
+      await expect(subscriptions.cancel({ owner: 'team-1', alsoSave: () => { throw new Error('the log is full') } })).rejects.toThrow('the log is full')
+      await expect(subscriptions.cancel({ owner: 'team-1', now: true, alsoSave: () => { throw new Error('the log is full') } })).rejects.toThrow('the log is full')
+      expect(await subscriptions.refresh('team-1')).toMatchObject({ status: 'active', active: true, endsAt: null })
+      expect(await entries()).toEqual([])
+
+      await subscriptions.cancel({ owner: 'team-1', alsoSave })
+      await subscriptions.cancel({ owner: 'team-1', alsoSave })
+      expect(await entries()).toEqual(['pro true'])
+      expect((await subscriptions.cancel({ owner: 'team-1', now: true, alsoSave })).canceled).toBe(true)
+      expect((await subscriptions.cancel({ owner: 'team-1', now: true, alsoSave })).canceled).toBe(false)
+      expect(await entries()).toEqual(['pro true', 'pro true'])
+    } finally {
+      await db.execute(sql`DROP TABLE app_log`)
+    }
+  })
+
+  it('cancels later when the provider can not be reached', async () => {
+    const world = worldFrom()
+    const down = async () => { throw new Error('the provider is down') }
+    const { subscriptions, subscribe } = shop({ ...world, provider: { ...world.provider, end: down, ...(world.provider.endLater ? { endLater: down } : {}) } })
+    const { ref } = await subscribe()
+    await expect(subscriptions.cancel({ owner: 'team-1' })).rejects.toThrow('the provider is down')
+    // The days of grace stay as long as a payment can still come.
+    near((await subscriptions.get('team-1'))!.activeUntil, 33)
+    const healthy = shop(world)
+    await healthy.check()
+    near(healthy.last()!.activeUntil, 30)
+    if (name === 'PayPal') expect(world.hasEnded(ref)).toBe(true)
+    else near(healthy.last()!.endsAt, 30)
+    expect((await healthy.subscriptions.cancel({ owner: 'team-1' })).canceled).toBe(false)
+  })
+
+  it('says what the owner had before, so that one welcome goes out', async () => {
+    const world = worldFrom()
+    const { subscriptions, subscribe, befores } = shop(world)
+    const { ref } = await subscribe()
+    expect(befores).toEqual([{ plan: null, active: false }])
+    await subscriptions.handle(world.paid(world.pay(ref)))
+    expect(befores.at(-1)).toEqual({ plan: 'pro', active: true })
+    await subscriptions.cancel({ owner: 'team-1', now: true })
+    await subscribe('team-1', 'team')
+    expect(befores.at(-1)).toEqual({ plan: 'pro', active: false })
   })
 
   it('ends at once when that is asked for', async () => {
     const world = worldFrom()
     const { subscriptions, subscribe, last } = shop(world)
     const { ref } = await subscribe()
-    expect(await subscriptions.cancel({ owner: 'team-1', now: true })).toMatchObject({ active: false })
+    expect(await subscriptions.cancel({ owner: 'team-1', now: true })).toMatchObject({ canceled: true, subscription: { active: false } })
     expect(last()).toMatchObject({ active: false })
     expect(world.hasEnded(ref)).toBe(true)
   })
@@ -292,7 +348,7 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('subs
     const { subscriptions, subscribe } = shop(world)
     await subscribe()
     await subscriptions.cancel({ owner: 'team-1' })
-    expect(await subscriptions.cancel({ owner: 'team-1', now: true })).toMatchObject({ active: false })
+    expect(await subscriptions.cancel({ owner: 'team-1', now: true })).toMatchObject({ canceled: true, subscription: { active: false } })
   })
 
   it('cancels one that the provider has stopped', async () => {
@@ -303,7 +359,7 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('subs
     world.stop(ref)
     await subscriptions.handle(world.news(ref))
     expect(await subscriptions.get('team-1')).toMatchObject({ status: 'stopped' })
-    expect(await subscriptions.cancel({ owner: 'team-1' })).toMatchObject({ status: 'ended', active: false })
+    expect(await subscriptions.cancel({ owner: 'team-1' })).toMatchObject({ canceled: true, subscription: { status: 'ended', active: false } })
     expect(world.hasEnded(ref)).toBe(true)
   })
 
@@ -311,7 +367,7 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('subs
     const world = worldFrom()
     const { subscriptions } = shop(world)
     await subscriptions.start({ owner: 'team-1', plan: 'pro', ...pages })
-    expect(await subscriptions.cancel({ owner: 'team-1' })).toBeNull()
+    expect(await subscriptions.cancel({ owner: 'team-1' })).toEqual({ canceled: false, subscription: null })
     await subscriptions.start({ owner: 'team-1', plan: 'pro', ...pages })
     expect(world.starts).toHaveLength(2)
   })
@@ -439,7 +495,7 @@ it('keeps exactly what was paid at PayPal when a month becomes a year, or a year
   await subscriptions.change({ owner: 'team-1', price: world.prices.year, ...pages })
   await subscriptions.handle(world.news(ref))
   near(last()!.paidUntil, 30)
-  near((await subscriptions.cancel({ owner: 'team-1' }))!.activeUntil, 30)
+  near((await subscriptions.cancel({ owner: 'team-1' })).subscription!.activeUntil, 30)
 
   const { url } = await subscriptions.start({ owner: 'team-2', plan: 'pro', price: world.prices.year, ...pages })
   const yearly = world.agree(url)
@@ -489,7 +545,7 @@ it('keeps a month that was paid a moment before the cancellation', async () => {
   await subscriptions.handle(world.news(ref))
   expect(await subscriptions.get('team-1')).toMatchObject({ status: 'late' })
   world.pay(ref) // and no message comes
-  const canceled = await subscriptions.cancel({ owner: 'team-1' })
+  const { subscription: canceled } = await subscriptions.cancel({ owner: 'team-1' })
   expect(canceled).toMatchObject({ status: 'active', active: true })
   near(canceled!.endsAt, 29)
   expect(world.hasEnded(ref)).toBe(false)
@@ -506,7 +562,7 @@ it('has days of grace before an end that is months away, and a cancellation come
   near(last()!.activeUntil, 2)
   near(last()!.endsAt, 90)
   world.pay(ref)
-  const canceled = await subscriptions.cancel({ owner: 'team-1' })
+  const { subscription: canceled } = await subscriptions.cancel({ owner: 'team-1' })
   near(canceled!.endsAt, 29)
   near(canceled!.activeUntil, 29)
 })
@@ -532,7 +588,7 @@ it('tells somebody about a bank debit that arrives after the cancellation', asyn
   const { subscriptions, problems, booked } = shop(world)
   const ref = world.agree((await subscriptions.start({ owner: 'team-1', plan: 'pro', ...pages })).url)
   await subscriptions.handle(world.news(ref))
-  expect(await subscriptions.cancel({ owner: 'team-1' })).toMatchObject({ status: 'ended', active: false })
+  expect(await subscriptions.cancel({ owner: 'team-1' })).toMatchObject({ canceled: true, subscription: { status: 'ended', active: false } })
   const payment = world.pay(ref)
   world.invoices[0]!.paid_at = Math.floor(Date.now() / 1000) + 60
   await subscriptions.handle(world.paid(payment))

@@ -36,6 +36,8 @@ export interface World {
 }
 
 let events = 0
+/** For the IDs of all worlds, because no provider gives the same one twice. */
+let count = 0
 const eventId = () => `evt_${++events}`
 
 export type StripeSub = {
@@ -72,7 +74,7 @@ export function stripeWorld(startedAt = new Date()): World & {
   const starts: Array<Record<string, unknown>> = []
   const calls: Array<[string, unknown]> = []
   const processing = new Set<string>()
-  let [count, bank] = [0, false]
+  let bank = false
   const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
   const missing = () => { throw Object.assign(new Error('No such object'), { type: 'StripeInvalidRequestError', code: 'resource_missing' }) }
   const find = (ref: string): StripeSub => subs.get(ref) ?? missing()
@@ -223,7 +225,6 @@ export function paypalWorld(startedAt = new Date()): World & { subs: Map<string,
   const subs = new Map<string, PaypalSub>()
   const payments = new Map<string, PaypalSubscriptionTransaction & { sub: string }>()
   const starts: Array<Record<string, unknown>> = []
-  let count = 0
   const find = (ref: string): PaypalSub => {
     const sub = subs.get(ref)
     if (!sub) throw new Error('PAYPAL_SUBSCRIPTION_REQUEST_FAILED')

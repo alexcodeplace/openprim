@@ -483,6 +483,8 @@ Subscribe your webhook at Stripe to `checkout.session.completed`, `customer.subs
 
 - It runs once for each real change, in the transaction that saves it. When it throws, nothing of the change is saved, `handle` throws
   too, and the event comes again. The payment is in the ledger all the same.
+- It also gets what the owner had before, as `{ plan, active }`: `onChange: async (tx, now, before) => { … }`. So one welcome goes out for each
+  start: `if (now.active && !before.active)`. Don't send it there, but save it in `tx` for a job or an outbox. `before.plan` is null when they never had a plan.
 - `subscriptions.get(owner)` gives the same for a page.
 - An event only says which subscription to look at. The state comes from the provider each time, so events can come twice, late or in any
   order.
@@ -513,6 +515,9 @@ await subscriptions.payPage(owner) // the open invoice: another card, or the con
 - **One subscription for each owner.** Two clicks give the same page. From the moment the buyer agrees, `start` throws
   `ALREADY_SUBSCRIBED`, also when the payment takes days. `isSubscriptionError(error, 'ALREADY_SUBSCRIBED')` recognizes it. With
   the `status` `late` or `stopped`, show them `payPage`, or cancel first.
+- **`cancel` returns `{ canceled, subscription }`.** `canceled` is false when there was nothing to cancel, or it was canceled before. For an entry in
+  your log, pass `alsoSave: (subscription, db) => [auditStatement(db, …)]`. It is saved together with the cancellation, or neither, and gets what
+  was there until then. When the provider can't be reached, `cancel` throws, and the timer cancels it later.
 - **A trial is only for the first subscription** of an owner.
 - **Whoever cancels and comes back** to the same plan pays when the paid time is over, and not twice for the same days. Stripe needs two
   days for that: when less is left, the new month begins at once.

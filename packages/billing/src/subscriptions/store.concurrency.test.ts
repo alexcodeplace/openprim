@@ -176,6 +176,18 @@ it('shares the work between two timers', async () => {
   expect(reads).toBe(10)
 })
 
+it.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('cancels once at %s when ten clicks come at once', async (_name, worldFrom) => {
+  const world = worldFrom()
+  const { subscriptions } = shop(world)
+  const ref = world.agree((await subscriptions.start({ owner: 'team-1', plan: 'pro', ...pages })).url)
+  await subscriptions.handle(world.paid(world.pay(ref)))
+  const alsoSave = () => [sql`INSERT INTO app_plans (owner, plan) VALUES (gen_random_uuid()::text, 'canceled')`]
+  const results = await times(10, () => subscriptions.cancel({ owner: 'team-1', alsoSave }))
+  expect(results.filter(({ canceled }) => canceled)).toHaveLength(1)
+  expect((await appPlan()).filter((plan) => plan === 'canceled')).toHaveLength(1)
+  expect((await subscriptions.cancel({ owner: 'team-1', alsoSave })).canceled).toBe(false)
+})
+
 it('answers a start and a cancel at the same moment', async () => {
   const world = stripeWorld()
   const { subscriptions } = shop(world)
