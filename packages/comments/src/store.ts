@@ -1,7 +1,7 @@
 import { and, count as countRows, eq, gt, inArray, lt, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
-import { isD1Client, supportsPostgresTransactions } from '@openprim/db/locking'
-import { isD1BatchError } from '@openprim/db/sqlite/d1'
+import { isD1Client } from '@openprim/db/locking'
+import { writeOnce } from '@openprim/db/one-write'
 import type { Actor } from '@openprim/util/actor'
 import { assertMayChange, assertMayModerate, mayModerate } from './authz.js'
 import { clampLimit, decodeCursor, encodeCursor, type Keyset } from './cursor.js'
@@ -278,12 +278,10 @@ interface Planned<T> {
   readonly result: T
 }
 
-const D1_ATTEMPTS = 5
-
-/** Reads, decides and writes as one step, on both databases. On D1 a plan only reads, because it can be asked for more than once. */
-async function change<T>(db: CommentsDb, actor: Actor | null, { onChange }: ChangeOptions, plan: (q: Querier<CommentsSchema>) => Promise<Planned<T>>): Promise<T> {
-  const prepared = async (q: Querier<CommentsSchema>) => {
-    const { checks, writes, changes, result } = await plan(q)
+/** Saves a change together with the queries of `onChange`. On D1 a plan only reads, because it can be asked for more than once. */
+function change<T>(db: CommentsDb, actor: Actor | null, { onChange }: ChangeOptions, plan: (q: Querier<CommentsSchema>) => Promise<Planned<T>>): Promise<T> {
+  return writeOnce(db, {}, async (reader) => {
+    const { checks, writes, changes, result } = await plan(reader as unknown as Querier<CommentsSchema>)
     const at = new Date()
     const more = onChange ? changes.flatMap(({ action, before, after }) => {
       const { id, targetType, targetId } = (after ?? before)!
@@ -293,29 +291,5 @@ async function change<T>(db: CommentsDb, actor: Actor | null, { onChange }: Chan
       })
     }) : []
     return { checks, writes: [...writes, ...more], result }
-  }
-
-  if (isD1Client(db)) {
-    for (let attempt = 1; ; attempt++) {
-      const { checks, writes, result } = await prepared(on(db))
-      const holds = sql.join([sql`true`, ...checks.map((check) => sql`(${check})`)], sql` AND `)
-      try {
-        await db.batch([db.prepare(sql`SELECT CASE WHEN ${holds} THEN 1 ELSE json_extract('not-json', '$') END AS ok`), ...writes.map((write) => db.prepare(write))])
-        return result
-      } catch (error) {
-        const changed = isD1BatchError(error) && error.detail.includes('malformed JSON')
-        if (!changed || attempt === D1_ATTEMPTS) throw error
-      }
-    }
-  }
-
-  const run = async (q: Querier<CommentsSchema>) => {
-    const { writes, result } = await prepared(q)
-    // With `execute`, a query that was built with another client runs in this transaction too.
-    for (const write of writes) await q.execute(write)
-    return result
-  }
-  const q = on(db)
-  if (!supportsPostgresTransactions(q)) throw new TypeError('this database client has no transactions. For Neon, use neon(url, schema) from @openprim/db/neon. For another Drizzle client that has them, use fromDrizzle(client) from @openprim/db')
-  return q.transaction(run, { isolationLevel: 'read committed' })
+  })
 }
