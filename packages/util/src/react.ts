@@ -33,7 +33,7 @@ export function useErrorOnScreen() {
     },
     /** Does the work. When it fails, `put` sets the `error`, or gives back `false` when the screen shows something else by now. */
     run<T>(work: () => Promise<T>, put: (error: Error) => boolean | void): Promise<T> {
-      const running: Promise<T> = (async () => {
+      const attempt = async (): Promise<T> => {
         try {
           // In a function of its own, so that `running` is there also when the work fails at once.
           return await (async () => work())()
@@ -45,7 +45,8 @@ export function useErrorOnScreen() {
           if (shown || failure.name === 'AbortError') running.catch(() => undefined)
           throw failure
         }
-      })()
+      }
+      const running = attempt()
       return running
     },
   }), [])
@@ -233,7 +234,6 @@ export function useList<T>(load: (request: ListRequest) => Promise<Page<T>>, dep
  * others, `pending` and `error` start anew.
  */
 export function useCall<Args extends unknown[], Result>(call: (...args: Args) => Promise<Result>, deps: readonly unknown[] = []) {
-  useSteady(deps)
   const [state, setState] = useState<{ owner: readonly unknown[]; running: number; error: Error | null }>({ owner: deps, running: 0, error: null })
   const { running, error } = same(state.owner, deps) ? state : { running: 0, error: null }
   const latest = useRef({ call, deps })
