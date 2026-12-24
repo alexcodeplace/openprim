@@ -42,7 +42,7 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('invitations on %s'
     await db.execute(sql`DELETE FROM notes`)
     sent = []
     now = new Date('2026-12-24T10:00:00.000Z')
-    limit = vi.fn(async () => ({ success: true }));
+    limit = vi.fn<(attempt: { key: string }) => Promise<{ success: boolean }>>(async () => ({ success: true }));
     ({ id } = await store.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'olga' }))
     await store.addMember({ tenantId: id, userId: 'adam', roleKey: 'admin', status: 'active' })
     await store.addMember({ tenantId: id, userId: 'vic', roleKey: 'viewer', status: 'active' })

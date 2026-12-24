@@ -85,8 +85,9 @@ async function requireTierGrant<S extends Schema>(
 /** Takes the one client of your app, or a transaction of it, whatever other tables they know. */
 export function createEntitlements<S extends EntitlementsSchema>(input: { db: Querier<S> & EntitlementClock }): EntitlementsService
 export function createEntitlements<S extends Schema>(input: { db: EntitlementDatabase<S> }): EntitlementsService
-export function createEntitlements<S extends Schema>(input: { db: EntitlementDatabase<S> }): EntitlementsService {
-  const { db } = input
+export function createEntitlements<S extends Schema>(input: { db: unknown }): EntitlementsService {
+  // A client without transactions fits the first signature: only `setTier` would use one, and it looks first.
+  const db = input.db as EntitlementDatabase<S>
 
   return {
     async can(subject, capability) {
