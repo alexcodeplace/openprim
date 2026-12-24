@@ -11,4 +11,5 @@ Load what the next page needs when somebody points at its link, in one call: `<a
 | `usePrefetchOnIntent(key, () => import('./OrdersPage'))` | `usePreloadIntent(preloader, [{ key, run: () => import('./OrdersPage') }])` |
 | `useMutation(createOptimisticMutation({ queryClient, queryKey, mutationFn, apply }))` | `useOptimisticMutation({ queryKey, mutationFn, apply })` |
 | the types `PrefetchContext` and `PrefetchCallback` | gone |
+| the type `CreateOptimisticMutationOptions` | `OptimisticMutationOptions`, without `queryClient` |
 | the type `OptimisticMutationOptions` for what `createOptimisticMutation` gave back | it is what `useOptimisticMutation` takes |

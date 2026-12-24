@@ -19,6 +19,7 @@ const INSIDE = [
   ['i18n-translator', ['UnknownLocaleError', 'SourceUnavailableError', 'NoAdaptersConfiguredError']],
   ['comments', ['CommentSanitizationError']],
   ['content', ['ContentRouteError', 'ContentHeadlessError']],
+  ['forms', ['FormDefinitionError']],
   ['i18n', ['I18nConfigError']],
   ['inventory', ['InventoryTransactionRequiredError']],
   ['ledger', ['LedgerIsolationError', 'LedgerTransactionError']],

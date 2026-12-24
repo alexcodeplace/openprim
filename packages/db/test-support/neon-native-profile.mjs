@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { neonConfig } from '@neondatabase/serverless'
 import { sql } from 'drizzle-orm'
-import { isNeonOwnedClientError, isNeonCleanupError } from '../dist/postgres/neon-serverless.js'
+import { neonServerless, isNeonOwnedClientError, isNeonCleanupError } from '../dist/postgres/neon-serverless.js'
 import { startNeonNativeFixture } from './neon-native-fixture.mjs'
 
 // This process alone owns fixture global configuration. Production code never

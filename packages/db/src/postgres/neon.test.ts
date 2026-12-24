@@ -24,7 +24,7 @@ it('opens a connection for each transaction, and closes it', async () => {
   expect(mocks.connect).not.toHaveBeenCalled()
   const config = { isolationLevel: 'serializable' } as const
   await expect(db.transaction(async () => 'result', config)).resolves.toEqual(['result', config])
-  expect(mocks.connect).toHaveBeenCalledExactlyOnceWith({ connectionString: url, schema, logger })
+  expect(mocks.connect).toHaveBeenCalledExactlyOnceWith(url, schema, { logger })
   await db.transaction(async () => 'result')
   expect(mocks.connect).toHaveBeenCalledTimes(2)
   expect(mocks.close).toHaveBeenCalledTimes(2)
