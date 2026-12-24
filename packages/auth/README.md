@@ -433,7 +433,8 @@ DELETE FROM otp_codes WHERE key = $1 AND code_hash = $2;
 ```
 
 This keeps the attempt limit exact when guesses arrive at the same moment, and lets a code work once. A new code comes
-with a full set of attempts, so supply `rateLimit` to bound how many codes an address can request.
+with a full set of attempts, so supply `rateLimit` to bound how many codes an address can request. How many one visitor can request,
+your route limits with `limitVisitors` of `@openprim/util/rate-limit`, before it calls `issueAndSend`.
 
 Give your store a `hashOtp(key, code)` too, for example with `hmacSign` from `@openprim/util/crypto` and a secret of yours. Without it the code
 is kept as a plain SHA-256, and there are only a million codes to try for somebody who can read the table.
