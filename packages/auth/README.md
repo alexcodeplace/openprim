@@ -180,7 +180,7 @@ On Postgres, `createCustomAuth` needs transactions: a client such as `neon` from
 `READ COMMITTED`. With another isolation level, it can't end the sessions of somebody whose old cookie was used again: `getSession` throws `SessionCheckError`
 with a `RefreshTransactionIsolationError` as its `cause`.
 
-It also runs on Cloudflare D1, and so do the API keys. Pass the client as it is:
+It also runs on Cloudflare D1, and so do `/api-keys`, `/links`, `/otp-email/db`, `/first-admin` and `/oauth-provider`. Pass the client as it is:
 
 ```ts
 import { createCustomAuth, customAuthSchema, pushSchema } from '@openprim/auth/engine-custom'
@@ -191,7 +191,7 @@ await pushSchema(db) // creates the three tables and adds what older ones lack
 ```
 
 D1 has no transactions, so changes that belong together go out as one batch, which is saved as a whole or not at all. For
-migration files, `customAuthD1Sql()` and `apiKeysD1Sql()` give you the statements.
+migration files, `customAuthD1Sql()`, `apiKeysD1Sql()`, `linksD1Sql()`, `otpD1Sql()` and `oauthProviderD1Sql()` give you the statements.
 
 ## Better Auth
 
