@@ -3,7 +3,7 @@ import { createI18n, t } from '@openprim/i18n'
 import { dir } from '@openprim/i18n/rtl'
 import { formatCurrency } from '@openprim/i18n/format'
 import { plural } from '@openprim/i18n/plural'
-import { decryptSecret, encryptSecret } from '@openprim/util/crypto'
+import { createSecretBox, isSecretBoxError } from '@openprim/util/crypto'
 import { generateOpaqueToken, hashToken, verifyToken } from '@openprim/util/tokens'
 import { hashPassword, verifyPassword } from '@openprim/util/password'
 import { createPgliteClient } from '@openprim/db/pglite'
@@ -35,9 +35,11 @@ console.log('SMOKE PASS: t, rtl, format, plural all work via subpath imports')
 // @openprim/util — cross-package subpath imports resolve through exports → dist
 const utilKeyB64 = btoa(String.fromCharCode(...new Uint8Array(32).fill(0x42)))
 const wrongKeyB64 = btoa(String.fromCharCode(...new Uint8Array(32).fill(0x99)))
-const cipher = await encryptSecret('harness-secret', utilKeyB64)
-assert.equal(await decryptSecret(cipher, utilKeyB64), 'harness-secret')
-await assert.rejects(() => decryptSecret(cipher, wrongKeyB64))
+const secretBox = createSecretBox({ current: 'v1', keys: { v1: utilKeyB64 } })
+const cipher = await secretBox.seal('harness-secret', { for: 'smoke' })
+assert.equal(await secretBox.open(cipher, { for: 'smoke' }), 'harness-secret')
+await assert.rejects(() => secretBox.open(cipher, { for: 'other' }), isSecretBoxError)
+await assert.rejects(() => createSecretBox({ current: 'v1', keys: { v1: wrongKeyB64 } }).open(cipher, { for: 'smoke' }), isSecretBoxError)
 
 const token = generateOpaqueToken()
 const tokenHash = await hashToken(token)

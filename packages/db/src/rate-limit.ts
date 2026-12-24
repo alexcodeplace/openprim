@@ -1,5 +1,6 @@
 import { lt, lte, or, sql } from 'drizzle-orm'
 import { index, integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+import { sha256 } from '@openprim/util/crypto'
 import type { Querier, Schema } from './index.js'
 import { createInTurn, isD1Client } from './locking.js'
 import type { PortableQuerier } from './sqlite/d1.js'
@@ -53,8 +54,7 @@ export function dbRateLimit<S extends Schema>(client: PortableQuerier<S>, { name
   const db = client as Querier<S>
   return {
     async limit({ key }) {
-      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([name, key])))
-      const id = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+      const id = await sha256(JSON.stringify([name, key]))
       const now = new Date()
       const over = lte(rateLimits.resetsAt, now)
       // One statement, so that attempts at the same moment are counted one after the other. When all are used up, it changes nothing.

@@ -26,7 +26,7 @@ const INSIDE = [
   ['tax', ['TaxPricingError', 'InvalidVatRateError', 'InvalidVatDateError', 'NoRateForDateError', 'InvalidAmountError']],
   ['tenancy', ['ScopeViolationError']],
   ['uploads', ['PresignHeaderError']],
-  ['util', ['BudgetExceededError', 'ConfigError', 'InvalidInstantError', 'InvalidTimeZoneError', 'CacheHeaderError', 'IdempotencyValidationError', 'PreloadError', 'RelativeUrlError', 'HtmlTemplateContextError']],
+  ['util', ['BudgetExceededError', 'ConfigError', 'InvalidInstantError', 'InvalidTimeZoneError', 'CacheHeaderError', 'IdempotencyValidationError', 'PreloadError', 'RelativeUrlError', 'HtmlTemplateContextError', 'SecretBoxError']],
   // Something broke inside, such as a table, a stored value or the database.
   ['affiliate', ['PayoutLedgerMismatchError', 'PayoutFundingMigrationError', 'ReferralSettingsNotFoundError']],
   ['auth', ['PasswordHasherError']],

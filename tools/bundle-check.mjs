@@ -55,7 +55,7 @@ console.log('TREE-SHAKE PASS: i18n core excludes /zod and /store peers')
 const utilEntry = 'tmp-util-entry.mjs'
 writeFileSync(
   utilEntry,
-  "import { encryptSecret, decryptSecret } from '@openprim/util/crypto'; globalThis.x = [encryptSecret, decryptSecret];",
+  "import { createSecretBox, sha256 } from '@openprim/util/crypto'; globalThis.x = [createSecretBox, sha256];",
 )
 
 const utilResult = await build({

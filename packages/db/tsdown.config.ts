@@ -19,6 +19,7 @@ export default defineConfig(
     ],
     neverBundle: [
       '@openprim/util',
+      '@openprim/util/crypto',
       '@openprim/util/health',
       'drizzle-orm',
       'drizzle-orm/neon-http',
