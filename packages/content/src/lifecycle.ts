@@ -1442,6 +1442,9 @@ export async function prepareCreateContentEntryD1(
     return guards
   }
 
+  // Asked before the receipt: when the same call has taken the address a moment ago, its receipt is there too.
+  const slugExists = sql`SELECT 1 FROM content_entries WHERE type = ${type.key} AND slug = ${normalized.slug}`
+  const taken = (await db.execute(slugExists)).length > 0
   const [journal] = await db.execute<{ kind: string; state: string; payload: string }>(
     sql`SELECT kind, state, payload FROM content_lifecycle_journal WHERE operation_id = ${operationId}`,
   )
@@ -1471,10 +1474,7 @@ export async function prepareCreateContentEntryD1(
     })
   }
 
-  const slugExists = sql`SELECT 1 FROM content_entries WHERE type = ${type.key} AND slug = ${normalized.slug}`
-  if ((await db.execute(slugExists)).length > 0) {
-    throw new ContentLifecycleError('conflict', 'slug already exists for this content type', 'slug')
-  }
+  if (taken) throw new ContentLifecycleError('conflict', 'slug already exists for this content type', 'slug')
   const entry = proposedContentCreate(type, initialStatus(type, statuses), normalized, write.termRefs, actor)
   const ctx = mutationContext(operationId, actor, type, null, entry)
   const authority = await hostAuthority(ctx)
@@ -2088,7 +2088,7 @@ export async function planContentAutosave(
   }
   const { parentRevisionId = null } = input
   if (parentRevisionId !== null) {
-    const revisions = UUID_RE.test(parentRevisionId) ? await reader.execute<{ id: string }>(sql`SELECT id FROM content_revisions WHERE id = ${parentRevisionId} AND entry_id = ${entryId}`) : []
+    const revisions = d1 || UUID_RE.test(parentRevisionId) ? await reader.execute<{ id: string }>(sql`SELECT id FROM content_revisions WHERE id = ${parentRevisionId} AND entry_id = ${entryId}`) : []
     if (!revisions[0]) throw new ContentLifecycleError('validation', 'parent revision is unavailable', 'parentRevisionId')
   }
   const operationId = nonEmptyString(input.operationId, 'operationId', 256)

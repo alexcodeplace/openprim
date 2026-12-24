@@ -1,6 +1,11 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import { sql } from 'drizzle-orm'
+import { bothDatabases } from './d1-harness.js'
+import * as calls from './definition-calls.js'
 import { fieldsRequestHash } from './definition-lifecycle.js'
+import { registerFieldGroups } from './groups.js'
+import { pushSchema } from './migrate.js'
+import type { FieldsChange } from './record-change.js'
 import { makePgHarness } from './pg-harness.js'
 import { canonicalFieldGroupHash, type FieldGroup } from './schema.js'
 import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
@@ -39,6 +44,10 @@ function context(capabilities: readonly string[] = ['options.read','options.writ
   const authorization: FieldsAuthorization = Object.freeze({ assert: () => undefined, assertDefinitionMigration: () => ({ policyVersion: 'policy-1' }) })
   return Object.freeze({ actor, authorization })
 }
+function person(capabilities?: readonly string[]) {
+  const { actor, authorization } = context(capabilities)
+  return { actor: actor!, options: { authorization: authorization as FieldsAuthorization } }
+}
 async function fixture() {
   const harness = await makePgHarness(); teardown = harness.teardown
   for (const statement of fieldsRecursiveEavForwardMigrationSql('postgres')) await harness.db.execute(sql.raw(statement))
@@ -49,6 +58,28 @@ async function fixture() {
   await harness.db.execute(sql`INSERT INTO field_definition_versions (group_key,revision,canonical_hash,definition,origin,created_at) VALUES (${group.key},1,${hash},${JSON.stringify(group)},'db',${now})`)
   return harness
 }
+
+describe.each(await bothDatabases())('values of an options page on %s', (_name, { db, teardown }) => {
+  afterAll(() => teardown())
+
+  it('saves with the same call, keeps what is left out, and stops the second of two people', async () => {
+    const { actor, options } = person(), seen: string[] = []
+    const heard = { ...options, onChange: ({ action, type, id }: FieldsChange) => { seen.push(`${action} ${type} ${id}`); return [] } }
+    await pushSchema(db)
+    await registerFieldGroups(db, [{ ...group, fields: [...group.fields, { key: 'footer', name: 'footer', label: 'Footer', type: 'text', settings: {} }] }])
+    await calls.createOptionsPage(db, actor, { definition, operationId: 'page' }, options)
+    const { version, values } = await getOptionsValues(db, actor, { key: 'site' }, options)
+    expect(values).toEqual({})
+    const command = { key: 'site', values: { options_profile: { headline: 'Hello', footer: 'Bye' } }, expectedVersion: version, operationId: 'first' }
+    const first = await setOptionsValues(db, actor, command, heard)
+    expect(await setOptionsValues(db, actor, command, heard)).toMatchObject({ version: first.version })
+    await expect(setOptionsValues(db, actor, { ...command, operationId: 'second' }, heard)).rejects.toMatchObject({ code: 'stale-version' })
+    await expect(setOptionsValues(db, actor, { ...command, values: { other: {} }, expectedVersion: first.version, operationId: 'third' }, heard)).rejects.toMatchObject({ code: 'validation' })
+    const next = await setOptionsValues(db, actor, { key: 'site', values: { options_profile: { headline: 'Hi' } }, expectedVersion: first.version, operationId: 'fourth' }, heard)
+    expect(await getOptionsValues(db, actor, { key: 'site' }, options)).toMatchObject({ values: { options_profile: { headline: 'Hi', footer: 'Bye' } }, version: next.version })
+    expect(seen).toEqual(['options.saved options site', 'options.saved options site'])
+  })
+})
 
 describe('options pages', () => {
   it('resolves code as authoritative while retaining DB collision metadata', async () => {
@@ -81,7 +112,7 @@ describe('options pages', () => {
     const legacyHash = await fieldsRequestHash({ kind: 'update-options-page', key: 'site', expectedVersion: 1, patch: omit })
     const existing = { operationId: 'legacy-update' }
     await db.execute(sql`INSERT INTO fields_operation_receipts (operation_id, kind, principal_scope, request_hash, result)
-      VALUES (${existing.operationId}, 'fields:update-options-page', 'actor:admin-1', ${legacyHash}, '{"key":"site","version":1}')`)
+      VALUES (${existing.operationId}, 'fields:update-options-page', 'principal:admin-1', ${legacyHash}, '{"key":"site","version":1}')`)
     await expect(db.transaction(tx => updateOptionsPage(tx, 'site', omit, 1, context(), existing))).resolves.toEqual(original)
     await expect(db.transaction(tx => updateOptionsPage(tx, 'site', clear, 1, context(), existing)))
       .rejects.toMatchObject({ code: 'operation-conflict' })
@@ -97,20 +128,23 @@ describe('options pages', () => {
   it('uses separate read/write capabilities, recursive EAV versions, and exact write replay', async () => {
     const { db } = await fixture()
     await db.transaction((tx) => createOptionsPage(tx, definition, context(), { operationId: 'options:create' }))
-    const empty = await getOptionsValues(db, 'site', context())
-    const result = await db.transaction((tx) => setOptionsValues(tx, 'site', { options_profile: { headline: 'Hello' } }, { expectedVersion: empty.version, operationId: 'options:write' }, context()))
-    const replay = await db.transaction((tx) => setOptionsValues(tx, 'site', { options_profile: { headline: 'Hello' } }, { expectedVersion: empty.version, operationId: 'options:write' }, context()))
+    const { actor, options } = person()
+    const empty = await getOptionsValues(db, actor, { key: 'site' }, options)
+    const command = { key: 'site', values: { options_profile: { headline: 'Hello' } }, expectedVersion: empty.version, operationId: 'options:write' }
+    const result = await setOptionsValues(db, actor, command, options)
+    const replay = await db.transaction((tx) => setOptionsValues(tx, actor, command, options))
     expect(replay.version).toBe(result.version)
-    expect((await getOptionsValues(db, 'site', context())).values).toEqual({ options_profile: { headline: 'Hello' } })
-    await expect(getOptionsValues(db, 'site', context(['options.write','options.manage']))).rejects.toMatchObject({ code: 'access-denied' })
-    await expect(db.transaction((tx) => setOptionsValues(tx, 'site', { options_profile: { headline: 'Denied' } }, { expectedVersion: result.version, operationId: 'options:denied' }, context(['options.read','options.manage'])))).rejects.toMatchObject({ code: 'access-denied' })
+    expect(await getOptionsValues(db, actor, { key: 'site' }, options)).toMatchObject({ values: { options_profile: { headline: 'Hello' } }, version: result.version })
+    await expect(getOptionsValues(db, person(['options.write','options.manage']).actor, { key: 'site' }, options)).rejects.toMatchObject({ code: 'access-denied' })
+    await expect(setOptionsValues(db, person(['options.read','options.manage']).actor, { ...command, expectedVersion: result.version, operationId: 'options:denied' }, options)).rejects.toMatchObject({ code: 'access-denied' })
   })
 
   it('binds deactivation to the value corpus and supports authorized exact replay', async () => {
     const { db } = await fixture()
     await db.transaction((tx) => createOptionsPage(tx, definition, context(), { operationId: 'options:create' }))
-    const empty = await getOptionsValues(db, 'site', context())
-    await db.transaction((tx) => setOptionsValues(tx, 'site', { options_profile: { headline: 'Bound' } }, { expectedVersion: empty.version, operationId: 'options:write' }, context()))
+    const { actor, options } = person()
+    const empty = await getOptionsValues(db, actor, { key: 'site' }, options)
+    await setOptionsValues(db, actor, { key: 'site', values: { options_profile: { headline: 'Bound' } }, expectedVersion: empty.version, operationId: 'options:write' }, options)
     const impact = await previewOptionsPageDeactivation(db, 'site', 1, context())
     const applied = await db.transaction((tx) => applyOptionsPageDeactivation(tx, impact.token, { kind: 'retain' }, 'options:deactivate', context()))
     const replay = await db.transaction((tx) => applyOptionsPageDeactivation(tx, impact.token, { kind: 'retain' }, 'options:deactivate', context()))

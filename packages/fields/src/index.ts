@@ -3,18 +3,17 @@ export {
   getValues,
   setValues,
   removeValues,
-  type RecordRef,
   type GroupedValues,
   type StoredValues,
   type SetValuesOptions,
-  type FieldsChange,
 } from './record-values.js'
+export type { FieldsChange, FieldsRecordOptions } from './record-change.js'
 export { queryEntities } from './query.js'
-export { pushSchema, fieldsMigrationSql, moveOldFields, type MovedFields } from './migrate.js'
+export { pushSchema, fieldsMigrationSql, moveOldFields, type MovedFields, type MoveOldFieldsOptions } from './migrate.js'
 export { canonicalFieldsMigrationHash, escapeFieldPathSegment, fieldPath } from './migrations/recursive-eav.js'
 export type { Actor } from '@openprim/util/actor'
 export type { FieldsDb } from './one-write.js'
-export type { EntityRef, EntityType, Facet, SimpleFieldDefinition, SimpleFieldGroup } from './model.js'
+export type { EntityRef, EntityType, Facet, RecordRef, SimpleFieldDefinition, SimpleFieldGroup } from './model.js'
 
 export {
   FieldValidationError,
@@ -126,6 +125,7 @@ export {
   type FieldPresentation,
   type FieldsContext,
   type FieldsAuthorization,
+  type FieldsCallOptions,
   type FieldsAction,
   type AuthorizedFieldsContext,
   type ResolvedAnyFieldDefinition,
@@ -189,7 +189,7 @@ export {
   type FieldsValueVersion,
   type FieldsReadResult,
   type FieldsMutationResult,
-  type FieldsMutationOptions,
+  type OptionsValuesCommand,
   type FieldsReader,
 } from './options.js'
 
@@ -226,6 +226,7 @@ export {
   type ReusableBlockResolver,
   type BlockRenderer,
   type CurrentBlockDocument,
+  type BlockDocumentCommand,
   type BlockDocumentMutationOptions,
   type D1BlockDocumentMutationOptions,
   type ValidatedInlineBlockNode,
@@ -248,10 +249,10 @@ export {
   type FieldsRevisionCursor,
   type FieldsRevisionPage,
   type FieldsRevisionDiff,
+  type FieldsRevisionCommand,
   type FieldsRevisionMutation,
   type D1FieldsRestoreMutation,
   type D1FieldsRestoreResult,
-  type FieldsAutosaveMutation,
 } from './revisions.js'
 
 export {

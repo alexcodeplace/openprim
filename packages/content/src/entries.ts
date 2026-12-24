@@ -34,7 +34,10 @@ export interface ContentChange {
 }
 
 export interface ChangeOptions {
-  /** Returns queries of yours, for example for an audit log. They are saved together with the change, or not at all. */
+  /**
+   * Returns queries of yours, for example for an audit log. They are saved together with the change, or not at all. It is asked before
+   * anything is saved, and on D1 once more when somebody else was faster. So do nothing else in it.
+   */
   onChange?(change: ContentChange): readonly SQLWrapper[]
 }
 
@@ -302,14 +305,14 @@ export async function listRevisions(db: ContentDb, actor: Actor, id: string, { l
 
 export function getRevision(db: ContentDb, actor: Actor, id: string, revisionId: string): Promise<ContentRevision> {
   return reading(db, id, (reader) => {
-    if (!UUID_RE.test(revisionId)) throw unavailable()
+    if (!isId(db, revisionId)) throw unavailable()
     return getContentRevision(reader, id, revisionId, actor)
   })
 }
 
 /** Makes the entry what it was in this revision. What it is now becomes a revision, so you can go back. */
 export async function restoreRevision(db: ContentDb, actor: Actor, id: string, revisionId: string, options: EntryContentOptions & EntryChangeOptions): Promise<ContentEntry> {
-  if (!UUID_RE.test(revisionId)) throw unavailable()
+  if (!isId(db, revisionId)) throw unavailable()
   const deps = writeDependencies(options)
   const command = { expectedUpdatedAt: options.version, operationId: options.operationId ?? crypto.randomUUID() }
   return write(db, actor, options, {
@@ -325,7 +328,7 @@ export async function restoreRevision(db: ContentDb, actor: Actor, id: string, r
 }
 
 const reading = <T>(db: ContentDb, id: string, read: (reader: Reader) => Promise<T>): Promise<T> => withOneError(async () => {
-  if (!UUID_RE.test(id)) throw unavailable()
+  if (!isId(db, id)) throw unavailable()
   return isD1Client(db) ? read(db) : inTransaction(db, read)
 })
 
@@ -437,14 +440,14 @@ export interface AutosaveOptions extends EntryContentOptions, Pick<EntryChangeOp
 export async function createAutosave(db: ContentDb, actor: Actor, id: string, patch: ContentUpdatePatch, options: AutosaveOptions): Promise<ContentAutosave> {
   const input = { snapshot: patch, parentRevisionId: options.parentRevisionId, operationId: options.operationId ?? crypto.randomUUID() }
   return withOneError(async () => {
-    if (!UUID_RE.test(id)) throw unavailable()
+    if (!isId(db, id)) throw unavailable()
     return writeOnce(db, { lock: `@openprim/content:entry ${id}` }, (reader) => planContentAutosave(reader, id, input, actor, writeDependencies(options)))
   })
 }
 
 /** The newest one of the entry, or the one with this id, or `null`. */
 export function getAutosave(db: ContentDb, actor: Actor, id: string, autosaveId?: string): Promise<ContentAutosave | null> {
-  return reading(db, id, async (reader) => autosaveId === undefined || UUID_RE.test(autosaveId) ? readContentAutosave(reader, id, autosaveId, actor) : null)
+  return reading(db, id, async (reader) => autosaveId === undefined || isId(db, autosaveId) ? readContentAutosave(reader, id, autosaveId, actor) : null)
 }
 
 /** Whatever is wrong, a call throws a ContentLifecycleError. */
@@ -461,6 +464,8 @@ async function withOneError<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+/** PostgreSQL has a type for ids, and a query with anything else fails. On D1 they are text. */
+const isId = (db: ContentDb, id: string) => isD1Client(db) || UUID_RE.test(id)
 const checkedBefore = (db: D1Client<ContentSchema>) => db.prepare(sql`SELECT 1 AS ok`)
 const unavailable = () => new ContentLifecycleError('access-denied', 'content is unavailable')
 const changedSince = () => new ContentLifecycleError('stale-version', 'content changed after caller read it')

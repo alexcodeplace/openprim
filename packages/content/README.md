@@ -45,7 +45,7 @@ The second argument is who does it: `{ userId, capabilities }`, which `@openprim
 | `createAutosave`, `getAutosave` | What somebody is writing, kept next to the entry until they save it |
 | `setEntryPassword`, `openEntry` | An entry that opens with a password |
 
-Every change takes `onChange`. It hears what happened, and returns the queries that must be saved together with it:
+Every change takes `onChange`. It hears what happens, and returns the queries that must be saved together with it. Do nothing else in it: it runs before anything is saved, and on D1 again when somebody else was faster.
 
 ```ts
 await publish(db, editor, draft.id, {

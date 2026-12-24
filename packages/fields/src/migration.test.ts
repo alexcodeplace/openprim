@@ -1,14 +1,17 @@
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { bothDatabases } from './d1-harness.js'
+import { legacyFieldGroupToFinalDefinition } from './definitions-pure.js'
 import { moveOldFields, pushSchema } from './migrate.js'
 import { oldFieldsTablesSql } from './migrations/old-tables.js'
 import { escapeFieldPathSegment, planFieldsRecursiveEavMigration } from './migrations/recursive-eav.js'
 import type { SimpleFieldGroup } from './model.js'
 import { rowsOf } from './one-write.js'
 import { queryEntities } from './query.js'
-import { getValues, setValues } from './record-values.js'
-import type { FlatFieldValue } from './schema.js'
+import { getValues, removeValues, setValues } from './record-values.js'
+import { parseFieldGroupDefinition, type FlatFieldValue } from './schema.js'
+import { createFieldTypeRegistry } from './types.js'
+import { decodeFieldValueNodes, validateFieldValue } from './values.js'
 
 const IDS = {
   title: '11111111-1111-4111-8111-111111111111',
@@ -63,6 +66,7 @@ const D1_OLD_TABLES = [
   `CREATE TABLE field_groups (id TEXT PRIMARY KEY, entity_type TEXT NOT NULL, sub_type TEXT, key TEXT NOT NULL, label TEXT NOT NULL, fields TEXT NOT NULL,
     position INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 ]
+const LONG = '長い"\n'.repeat(150_000)
 const GROUP_ID = '99999999-9999-4999-8999-999999999999'
 const files = {
   key: 'files', label: 'Files', location: { entityType: 'content' },
@@ -72,6 +76,20 @@ const files = {
     { type: 'boolean', key: 'open', label: 'Open' },
   ],
 } satisfies SimpleFieldGroup
+
+it('takes groups and values as older versions could save them', async () => {
+  const odd = { key: 'odd', label: '', location: { entityType: 'content' }, fields: [
+    { type: 'select', key: 'size', label: 'Size', options: [{ value: '', label: 'None' }, { value: 'l', label: '' }] },
+    { type: 'text', key: 'text', label: '', pattern: '', maxLength: null as never }, { type: 'color', key: 'color', label: 'Colour' },
+  ] } satisfies SimpleFieldGroup
+  const definition = parseFieldGroupDefinition(legacyFieldGroupToFinalDefinition(odd))
+  expect(definition).toMatchObject({ title: 'odd', fields: [{ settings: { choices: { l: 'l' } } }, { label: 'text', settings: {} }, {}] })
+  await expect(validateFieldValue(definition.fields[2]!, '#ffffff80', createFieldTypeRegistry())).resolves.toBe('#ffffff80')
+
+  const row = { ...corpus[0]!, groupId: 'odd', fieldKey: 'text' }
+  const { nodes } = await planFieldsRecursiveEavMigration([{ ...row, valueText: 'first' }, { ...row, id: IDS.count, valueText: 'second' }], [odd])
+  expect(decodeFieldValueNodes(definition, nodes, { definitionRevision: 1 })).toEqual({ text: 'first' })
+})
 
 describe.each(await bothDatabases())('moving older fields on %s', (name, { db, teardown }) => {
   let next = 0
@@ -98,11 +116,34 @@ describe.each(await bothDatabases())('moving older fields on %s', (name, { db, t
     await save('entry-1', 'files', 'open', { valueBool: false })
     await save('entry-2', 'gone_group', 'title', { valueText: 'Nobody knows my group' })
     await save('entry-3', 'legacy_group', 'title', { valueText: 'Older text' })
+    await save('entry 4', 'legacy_group', 'title', { valueText: '' })
+    await save('บทความ', 'legacy_group', 'title', { valueText: LONG })
+    await save('บทความ', 'legacy_group', 'count', { valueNum: '0.30000000000000004' })
   })
   afterAll(() => teardown())
 
+  it('says that they are not moved, instead of showing nothing', async () => {
+    const editor = { userId: 'u1', capabilities: ['fields.edit'] }, ref = { type: 'content', id: 'entry-3' }
+    const facets = [{ field: 'title', op: 'eq' as const, value: 'Older text' }]
+    const calls = [() => getValues(db, ref), () => setValues(db, editor, ref, { files: { open: true } }), () => removeValues(db, editor, ref), () => queryEntities(db, { entityType: 'content', facets })]
+    for (const call of calls) await expect(call()).rejects.toThrow('moveOldFields')
+    await expect(moveOldFields(db, { groups: [group] })).rejects.toThrow('gone_group.title')
+    await expect(moveOldFields(db, { leave: ['gone_group.title'] })).rejects.toThrow('legacy_group.title')
+    expect(rowsOf(await db.execute(sql`SELECT node_id FROM field_value_nodes`))).toEqual([])
+  })
+
   it('copies the values in the shape that fields have now, once', async () => {
-    expect(await moveOldFields(db, { groups: [group] })).toEqual({ done: true, moved: 10, skipped: ['gone_group.title'] })
+    // It stopped halfway before, with other values.
+    const now = CREATED.toISOString()
+    await db.execute(sql`INSERT INTO fields_migration_checkpoints (migration_id, adapter, phase, batch_ordinal, last_key, source_count, source_hash, target_hash, created_at, updated_at)
+      VALUES ('fields-recursive-eav-v1', ${name === 'D1' ? 'd1' : 'postgres'}, 'copying', 0, '1', 1, 'older', 'older', ${now}, ${now})`)
+    await db.execute(sql`INSERT INTO field_value_nodes (node_id, entity_type, entity_id, group_key, definition_revision, field_key, path, node_kind, ordinal, is_null, value_text, legacy_source_hash, created_at, updated_at)
+      VALUES (${IDS.title}, 'content', 'deleted since', 'legacy_group', 1, 'title', '/f:title', 'leaf', 0, false, 'x', 'older', ${now}, ${now})`)
+    const options = { groups: [group], leave: ['gone_group.title'] }
+    expect(await moveOldFields(db, options)).toEqual({ done: true, moved: 13, skipped: ['gone_group.title'] })
+    expect((await getValues(db, { type: 'content', id: 'deleted since' })).values).toEqual({})
+    expect((await getValues(db, { type: 'content', id: 'entry 4' })).values).toEqual({ legacy_group: { title: '' } })
+    expect((await getValues(db, { type: 'content', id: 'บทความ' })).values).toEqual({ legacy_group: { title: LONG, count: 0.1 + 0.2 } })
     expect((await getValues(db, { type: 'content', id: 'entry-1' })).values).toEqual({
       legacy_group: { title: 'Preserved', count: 42.5, related: [{ entityType: 'content', id: 'entry-2' }], sizes: ['40', '41'] },
       files: {
@@ -110,12 +151,14 @@ describe.each(await bothDatabases())('moving older fields on %s', (name, { db, t
         tags: [{ entityType: 'tag', id: 't1' }], day: '2026-05-04', open: false,
       },
     })
-    expect(rowsOf(await db.execute(sql`SELECT id FROM field_values`))).toHaveLength(13)
+    expect(rowsOf(await db.execute(sql`SELECT id FROM field_values`))).toHaveLength(16)
 
     const editor = { userId: 'u1', capabilities: ['fields.edit'] }
     await setValues(db, editor, { type: 'content', id: 'entry-3' }, { legacy_group: { title: null } })
-    await db.execute(sql`DELETE FROM fields_migration_checkpoints WHERE phase = 'copying'`)
-    expect(await moveOldFields(db, { groups: [group] })).toEqual({ done: true, moved: 0, skipped: [] })
+    expect(await moveOldFields(db, options)).toEqual({ done: true, moved: 0, skipped: [] })
+    // Also without the note that it is done, what somebody saved since stays.
+    await db.execute(sql`DELETE FROM fields_migration_checkpoints`)
+    expect(await moveOldFields(db, options)).toEqual({ done: true, moved: 12, skipped: ['gone_group.title'] })
     expect((await getValues(db, { type: 'content', id: 'entry-3' })).values).toEqual({})
   })
 
