@@ -79,6 +79,9 @@ export const oauthProviderCreationSql = () =>
     expires_at timestamptz NOT NULL
   )`
 
+/** The tables for D1, one statement each, for a migration file. `pushSchema` runs them for you. */
+export const oauthProviderD1Sql = (): readonly string[] => oauthProviderCreationSql().replaceAll('timestamptz', 'text').split(';')
+
 export const oauthProviderMigrationSql = () =>
   `ALTER TABLE oauth_codes
     ADD COLUMN IF NOT EXISTS subject_id text,

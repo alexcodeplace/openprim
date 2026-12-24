@@ -1669,7 +1669,8 @@
       ],
       "peer": [
         "react",
-        "react-dom"
+        "react-dom",
+        "tailwindcss"
       ],
       "subpaths": [
         {
