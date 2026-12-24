@@ -7,6 +7,7 @@ Webhooks check more, and every payment and refund counts once. **Update `billing
 
 **PayPal subscriptions**
 
+- **Try one payment and one refund in PayPal's sandbox before you go live.** This part follows PayPal's documentation and was tested against a copy of its API, not with a real account yet.
 - `PAYMENT.SALE.COMPLETED` and `PAYMENT.SALE.REFUNDED` are looked up in PayPal's API, and the event has what PayPal says there. When that isn't possible nothing is booked, and PayPal sends the message again. The provider that takes your webhooks needs the real `clientId` and `clientSecret`, and `apiBaseUrl` for the sandbox.
 - `chargeKey` of such a payment is PayPal's ID for it, the same as `providerRef`. It was the subscription and the month. **If `dispatch` looks something up by `chargeKey`, use `event.subscriptionId` for the subscription, and `event.providerRef` for the payments you have already.** `settlementPreflight` still gets the subscription and the month as `chargeKey`, so a lookup there works as before. `event.subscriptionId` is the better way there, too. Each payment has an entry of its own in the ledger, also when there are several in a month. Entries of earlier versions are recognised and not booked again.
 - **If your plans charge more than once a month, compare your ledger with PayPal's list of payments.** This books the missing ones, and leaves out what is there, also under the month:
