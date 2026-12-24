@@ -411,6 +411,11 @@ Use `isPasswordHasherError` to recognize that error across package instances.
 
 ### Migrate built-in hashes
 
+**First, without `passwordHasher`, wait until `countStalePasswordHashes(db, pepperVersion)` is 0.** Hashes that `@openprim/util/password` stored in
+earlier versions have no pepper. `createCustomAuth` knows them only as long as it hashes itself, and replaces each one at the next sign-in. With a
+port, they go to the port. Whoever still has one then needs a new password, unless your `verify` asks `verifyPassword(password, stored, pepper)` for hashes that
+start with `pbkdf2sha512$`.
+
 1. Supply the new port and the existing `pepper` binding to the engine. Keep all pepper
    secrets needed by stored hashes, including hashes for disabled accounts. Complete
    deployment across sign-in and password-writing instances before resuming those

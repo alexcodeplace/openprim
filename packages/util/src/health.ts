@@ -42,7 +42,8 @@ export async function handleHealth(checks: readonly HealthCheck[], options?: Hea
   return Response.json(health, { status: health.status === 'down' ? 503 : 200, headers: { 'cache-control': 'no-store' } })
 }
 
-async function run({ name, check }: HealthCheck, timeoutMs: number): Promise<HealthResult> {
+async function run(item: HealthCheck, timeoutMs: number): Promise<HealthResult> {
+  const { name } = item
   const start = Date.now()
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<{ status: HealthStatus; detail: string }>((resolve) => {
@@ -50,7 +51,7 @@ async function run({ name, check }: HealthCheck, timeoutMs: number): Promise<Hea
   })
   try {
     // `async`, because a check can also throw before it gives a promise.
-    const { status, detail } = await Promise.race([(async () => check())(), late]) ?? { status: 'ok' as const, detail: undefined }
+    const { status, detail } = await Promise.race([(async () => item.check())(), late]) ?? { status: 'ok' as const, detail: undefined }
     return { name, status, ...(detail !== undefined && { detail }), latencyMs: Date.now() - start }
   } catch {
     return { name, status: 'down', detail: 'check failed', latencyMs: Date.now() - start }

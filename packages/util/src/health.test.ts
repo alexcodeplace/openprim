@@ -26,6 +26,15 @@ describe('aggregateHealth', () => {
     expect(JSON.stringify(health)).not.toContain('hunter2')
   })
 
+  it('takes a check that is an object of a class', async () => {
+    class Search implements HealthCheck {
+      readonly name = 'search'
+      #address = 'search.internal'
+      async check() { if (!this.#address) throw new Error('no address') }
+    }
+    await expect(aggregateHealth([new Search()])).resolves.toMatchObject({ status: 'ok', checks: [{ name: 'search' }] })
+  })
+
   it('does not wait forever', async () => {
     vi.useFakeTimers()
     const health = aggregateHealth([check('db', () => new Promise(() => undefined)), check('cache')], { timeoutMs: 100 })
