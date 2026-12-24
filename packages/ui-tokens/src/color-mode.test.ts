@@ -30,7 +30,7 @@ describe('color mode', () => {
     openPage('dark')
     expect(getColorMode()).toBe('dark')
     setColorMode('system')
-    expect(html).not.toHaveProperty('dataset.mode')
+    expect(html.dataset.mode).toBeUndefined()
     openPage('dark')
     expect(getColorMode()).toBe('system')
   })

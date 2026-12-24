@@ -35,7 +35,7 @@ describe('base.css', () => {
   })
 
   it('lets every rule of an app win', () => {
-    const selectors = [...css.matchAll(/^\s*([^\s@][^{};]*)\{/gm)].map(([, selector]) => selector!.trim())
+    const selectors = [...css.matchAll(/^\s*([^\s@}][^{};]*)\{/gm)].map(([, selector]) => selector!.trim())
     expect(selectors.length).toBeGreaterThan(4)
     for (const selector of selectors) expect(selector).toMatch(/^:where\(.*\)$/)
   })

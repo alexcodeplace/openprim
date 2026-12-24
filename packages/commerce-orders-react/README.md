@@ -50,7 +50,7 @@ function OrderList() {
 ```
 
 `createdAt`, `paidAt` and the name and amounts of a line are there when your server runs a version of `@openprim/commerce-orders` that
-sends them. `title` is null for orders that were saved without names.
+sends them. `title` is null for orders that were saved without names. `buyerRef` is not there when a seller looks at what they sold.
 
 `useOrder(id)` loads one order. The routes are yours. Read the buyer from the session there, and send the amounts as text, because JSON has no
 bigint:

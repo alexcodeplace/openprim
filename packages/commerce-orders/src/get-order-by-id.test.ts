@@ -8,7 +8,7 @@ import { listOrders } from './list-orders.js'
 import { pushSchema } from './migrate.js'
 import { ordersSchema } from './schema.js'
 import { recordStep } from './record-step.js'
-import type { OrderActor, NewOrder } from './types.js'
+import type { BuyerRef, OrderActor, NewOrder } from './types.js'
 
 const VARIANT_A = '11111111-1111-4111-8111-111111111111'
 const BUYER_A = '33333333-3333-4333-8333-333333333333'
@@ -53,8 +53,10 @@ describe('getOrderById', () => {
     const db = await freshDb()
     const created = await db.transaction((tx) => createOrder(tx, baseOrder(BUYER_A, VENDOR_A)))
     await db.transaction((tx) =>
-      recordStep(tx, created.id, 'grant-license', { granted: true }),
+      recordStep(tx, created.id, 'grant-license', { granted: true, licenseKey: 'K-1' }),
     )
+    const parcel = { kind: 'physical', lineId: created.lines[0]!.id, status: 'in_transit', carrierName: 'DHL', trackingNumber: 'T-1', sentAt: '2026-12-24T10:00:00.000Z' }
+    await db.transaction((tx) => recordStep(tx, created.id, 'send-parcel', { ...parcel, trackingUrl: { internal: true }, labelCost: 420 }))
 
     const result = await getOrderById(db, { userId: BUYER_A, capabilities: [] }, created.id)
 
@@ -62,7 +64,10 @@ describe('getOrderById', () => {
     expect(result!.id).toBe(created.id)
     expect(result!.lines).toHaveLength(1)
     expect(result!.lines[0]?.vendorId).toBe(VENDOR_A)
-    expect(result!.fulfillmentState.steps).toEqual({ 'grant-license': { granted: true } })
+    expect(result!.buyerRef).toEqual({ userId: BUYER_A })
+    expect(result!.fulfillmentState.steps).toEqual({ 'grant-license': {}, 'send-parcel': parcel })
+    expect((await listOrders(db, { userId: BUYER_A, capabilities: [] })).items).toEqual([result])
+    expect((await getOrderById(db, ADMIN_ACTOR, created.id))!.fulfillmentState.steps).toMatchObject({ 'grant-license': { licenseKey: 'K-1' }, 'send-parcel': { labelCost: 420 } })
   })
 
   it('returns null for a different buyer (A5 — no existence oracle)', async () => {
@@ -96,6 +101,25 @@ describe('getOrderById', () => {
     expect(result?.id).toBe(created.id)
   })
 
+  it.each<[string, BuyerRef]>([['a user', { userId: BUYER_A }], ['a guest', { guestEmail: 'guest@example.com' }]])('shows a vendor their sale to %s without who bought it', async (_name, buyerRef) => {
+    const db = await freshDb()
+    const line = (vendorId: string) => ({ ...baseOrder(BUYER_A, vendorId).lines[0]!, unitPrice: 250n, lineTotal: 500n })
+    const alone = await db.transaction((tx) => createOrder(tx, { ...baseOrder(BUYER_A, VENDOR_A), buyerRef }))
+    const shared = await db.transaction((tx) => createOrder(tx, { ...baseOrder(BUYER_A, VENDOR_A), buyerRef, lines: [line(VENDOR_A), line('vendor-b')] }))
+    await db.transaction((tx) => recordStep(tx, alone.id, 'send-receipt', { to: 'guest@example.com', status: 'sent' }))
+    const seller = { userId: BUYER_B, capabilities: [], vendorId: VENDOR_A }
+
+    const { items } = await listOrders(db, seller)
+    expect(items.map((item) => item.id).sort()).toEqual([alone.id, shared.id].sort())
+    for (const { id } of [alone, shared]) {
+      const single = await getOrderById(db, seller, id)
+      expect(items).toContainEqual(single)
+      expect(single).not.toHaveProperty('buyerRef')
+      expect(JSON.stringify(single, (_key, value: unknown) => typeof value === 'bigint' ? String(value) : value)).not.toMatch(new RegExp(`${BUYER_A}|guest@`))
+    }
+    expect((await getOrderById(db, seller, alone.id))!.fulfillmentState.steps).toEqual({ 'send-receipt': { status: 'sent' } })
+  })
+
   it('shows a vendor only their part of an order with several vendors', async () => {
     const db = await freshDb()
     const line = (vendorId: string | null, lineTotal: bigint) => ({
@@ -125,6 +149,7 @@ describe('getOrderById', () => {
     const { items: [bought] } = await listOrders(db, { userId: BUYER_A, capabilities: [], vendorId: VENDOR_A })
     expect(bought!.lines).toHaveLength(3)
     expect(bought!.total).toBe(1120n)
+    expect(bought).toHaveProperty('buyerRef', { userId: BUYER_A })
   })
 
   it('shows how the money is shared out to an administrator, and to a buyer only their own share as a vendor', async () => {

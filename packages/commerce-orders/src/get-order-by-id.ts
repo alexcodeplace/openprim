@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import type { Actor } from '@openprim/util/actor'
 import {
   assembleOrder,
   buyerOrder,
@@ -9,13 +10,20 @@ import {
 } from './order-assembly.js'
 import { managesOrders } from './permission.js'
 import { order, type OrdersSchema } from './schema.js'
-import { assertUuid, type OrderActor, type StoredOrder } from './types.js'
+import { assertUuid, type OrderActor, type StoredOrder, type VendorOrder } from './types.js'
 
+/** One order, or null when it doesn't exist or is not theirs. A seller gets a `VendorOrder`: their own part, without who bought it. */
+export function getOrderById<S extends OrdersSchema>(
+  q: Querier<S>, actor: Actor & { vendorId?: undefined }, id: string,
+): Promise<StoredOrder | null>
+export function getOrderById<S extends OrdersSchema>(
+  q: Querier<S>, actor: OrderActor, id: string,
+): Promise<StoredOrder | VendorOrder | null>
 export async function getOrderById<S extends OrdersSchema>(
   q: Querier<S>,
   actor: OrderActor,
   id: string,
-): Promise<StoredOrder | null> {
+): Promise<StoredOrder | VendorOrder | null> {
   assertUuid(id, 'orderId')
 
   const [row] = await q.select().from(order).where(eq(order.id, id))

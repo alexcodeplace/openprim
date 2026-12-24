@@ -51,6 +51,17 @@ describe('useVendorOrders', () => {
     expect(result.current.page).toEqual(page())
   })
 
+  it('shows a sale that does not say who bought it', async () => {
+    const sale = {
+      id: 'o1', status: 'paid', currency: 'USD', priceMode: 'exclusive', subtotal: '1000', shipping: '0', tax: '90', discount: '0', total: '1090',
+      lines: [], splits: [], fulfillmentState: { steps: {} },
+    }
+    const client = baseClient({ getVendorOrders: vi.fn(async () => ({ items: [sale], nextCursor: null })) })
+    const { result } = renderHook(() => useVendorOrders(), { wrapper: wrap(client) })
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect([result.current.error, result.current.page?.items[0]?.total]).toEqual([null, 1090n])
+  })
+
   it('filter key is VALUE-based: same value, new object → client NOT called again', async () => {
     const getVendorOrders = vi.fn(async () => wirePage)
     const client = baseClient({ getVendorOrders })

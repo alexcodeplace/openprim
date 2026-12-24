@@ -40,6 +40,7 @@ export async function createProgramLink<S extends ProgramsDbSchema>(
   }))
 }
 
+/** What an administrator switched off stays off until an administrator switches it on. The owner gets `PROGRAM_FORBIDDEN` until then. */
 export async function setProgramLinkActive<S extends ProgramsDbSchema>(
   tx: PostgresTransaction<S>, requester: Actor, input: SetProgramLinkActiveInput,
 ): Promise<ProgramLink> {
@@ -59,7 +60,9 @@ export async function setProgramLinkActive<S extends ProgramsDbSchema>(
     const [locked] = await inner.select().from(referralLinksTable).where(scoped).for('update')
     if (!locked) throw new ProgramError('PROGRAM_NOT_FOUND')
     if (locked.ownerUserId !== initial.ownerUserId || locked.kind !== initial.kind) throw new ProgramError('PROGRAM_INTEGRITY')
-    const [updated] = await inner.update(referralLinksTable).set({ active }).where(scoped).returning()
+    if (active && !actor.isAdmin && locked.disabledByAdminAt !== null) throw new ProgramError('PROGRAM_FORBIDDEN')
+    const byAdmin = actor.isAdmin ? { disabledByAdminAt: active ? null : locked.disabledByAdminAt ?? await databaseNow(inner) } : {}
+    const [updated] = await inner.update(referralLinksTable).set({ active, ...byAdmin }).where(scoped).returning()
     if (!updated) throw new ProgramError('PROGRAM_INTEGRITY')
     return linkView(updated)
   }))

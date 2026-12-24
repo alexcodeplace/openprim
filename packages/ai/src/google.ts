@@ -432,8 +432,9 @@ async function googleJsonOrThrow(response: Response, signal?: AbortSignal): Prom
   let parsed: unknown
   try {
     parsed = await readGoogleJson(response, signal)
-  } catch {
+  } catch (error) {
     if (!response.ok) throw classifyGoogleError(response.status, SAFE_FAILURE, 'google', parseRetryAfter(response.headers.get('retry-after')))
+    if (isOutboundFetchError(error) && error.code === 'network') throw new TransientError(SAFE_FAILURE, 'google', undefined, { reason: 'network' })
     throw new GenerationResponseError('google', INVALID_RESPONSE)
   }
   if (!response.ok) {

@@ -124,8 +124,15 @@ await db.transaction(async (tx) => {
 
 ## What an order keeps
 
-`splits`, how the money of an order is shared out, is for people with `orders.manage`. A vendor gets their own splits, and a
-buyer gets none.
+Who asks decides what `getOrderById` and `listOrders` give:
+
+- **With `orders.manage`:** everything.
+- **A buyer** gets their order without `splits`, which say how the money is shared out.
+- **A seller** gets a `VendorOrder`: their own lines and splits, and no `buyerRef`. The name and the address are with the parcel. With a
+  `vendorId` the result can be either, because sellers buy things, too: `if ('buyerRef' in order)` tells them apart.
+- **The steps of the delivery** in `fulfillmentState.steps`: buyers and sellers get `kind`, `lineId`, `status`, `carrierName`,
+  `trackingNumber`, `trackingUrl` and `sentAt` of each step, as far as you saved them as text with `recordStep`. Everything else in a
+  step is for your server.
 
 `getOrderById`, `listOrders` and `createOrder` return when an order was made (`createdAt`) and paid (`paidAt`). An order can also keep
 the name of each product and what the buyer paid for it, so that an order page does not change with your catalog:

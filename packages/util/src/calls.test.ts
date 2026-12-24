@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { askJson, httpCalls, isHttpError } from './calls/browser.js'
 import { date, flag, handleCalls, listOf, maybe, number, object, oneOf, openRead, orNull, read, shape, text, write, type CallOptions } from './calls.js'
 
@@ -20,7 +20,7 @@ const full = {
   text: 'a', number: 1, flag: true, date: '2026-12-24T10:00:00.000Z', object: { any: [1] }, kind: 'b', ids: ['x'], parent: null, inner: { id: 'i', more: 1 }, other: 'x',
 }
 
-let actor: CallOptions['actor'], report: ReturnType<typeof vi.fn>
+let actor: CallOptions['actor'], report: Mock<(error: unknown) => void>
 beforeEach(() => { actor = () => ann; report = vi.fn(); run.mockClear() })
 const options = (): CallOptions => ({ origin: SITE, actor: (answer) => actor(answer), report, texts: { INVALID_SESSION: 'Bitte anmelden.', 'INVALID_INPUT.id': 'Which one?' } })
 const ask = (method: string, query: string, { body, headers = { origin: SITE } }: { body?: string; headers?: Record<string, string> } = {}) =>
