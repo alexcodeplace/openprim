@@ -17,6 +17,8 @@ const INSIDE = [
   ['entitlements', ['EntitlementTierError', 'EntitlementFeatureError', 'EntitlementExpiryError']],
   ['fields', ['FieldsLifecycleError', 'FieldsHeadlessError', 'FieldsImportError', 'FieldDefinitionVersionError']],
   ['i18n-translator', ['UnknownLocaleError', 'SourceUnavailableError', 'NoAdaptersConfiguredError']],
+  ['comments', ['CommentSanitizationError']],
+  ['content', ['ContentRouteError', 'ContentHeadlessError']],
   ['i18n', ['I18nConfigError']],
   ['inventory', ['InventoryTransactionRequiredError']],
   ['ledger', ['LedgerIsolationError']],
@@ -40,6 +42,7 @@ const INSIDE = [
   ['commerce-orders', ['OrderIntegrityError', 'OrderMigrateError']],
   ['commerce-promotions', ['PromoMigrateError']],
   ['commerce-reviews', ['ReviewsMigrateError']],
+  ['content', ['ContentMigrateError']],
   ['db', ['D1BatchError', 'TransactionCapabilityError']],
   ['fields', ['FieldDefinitionIntegrityError', 'FieldsStoreContractError']],
   ['inventory', ['InventoryMigrateError']],
@@ -69,6 +72,7 @@ const INSIDE = [
   // It would tell strangers who has an account.
   ['auth', ['EmailTakenError']],
   // Caught in the file that throws it.
+  ['content', ['ArchiveConflict', 'ContentHierarchyError']],
   ['commerce-checkout', ['CartTaken']],
   // Only a base. The classes on top of it say what happened.
   ['auth', ['AuthError', 'OtpError']],
@@ -76,11 +80,7 @@ const INSIDE = [
   ['marketing', ['MarketingError']],
   ['tenancy', ['TenancyError']],
   ['i18n-translator', ['I18nTranslatorError']],
-  // Not decided yet. These packages get their list on their own.
-  ['i18n-content', ['I18nContentError', 'UnknownLocaleError', 'InvalidFieldKeyError', 'InvalidEntityIdError']],
-  // `sanitize` is missing. That is a mistake in the code of the app.
-  ['comments', ['CommentSanitizationError']],
-  ['content', ['ArchiveConflict', 'ContentExportError', 'ContentHeadlessError', 'ContentHierarchyError', 'ContentImportError', 'ContentMigrateError', 'ContentDefinitionError', 'ContentRouteError', 'SettingsValidationError']],
+  ['i18n-content', ['I18nContentError']],
 ]
 
 const PACKAGES = path.resolve(import.meta.dirname, '../packages')

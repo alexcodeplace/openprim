@@ -9,10 +9,10 @@ import {
 } from './registry.js'
 import type {
   ContentDefinitionAuthorization,
-  ContentDefinitionEffects,
+  OnDefinitionChange,
 } from './definition-lifecycle.js'
 import type { Actor } from '@openprim/util/actor'
-import { readRows, type ContentSqlReader } from './rows.js'
+import { finishedImport, readRows, type ContentSqlReader } from './rows.js'
 
 export type ContentStatusDateLabel = 'published' | 'scheduled' | 'lastModified' | 'created'
 export type ContentStatusTransitionInput = 'none' | 'scheduleAt' | 'publishedAt'
@@ -124,8 +124,8 @@ function parseStatus(value: unknown): ContentStatusDefinition {
   return normalizeContentStatusDefinition(parsed as ContentStatusDefinition)
 }
 
-async function statusRows(db: ContentSqlReader, key?: string): Promise<readonly StatusRow[]> {
-  const where = key === undefined ? sql.raw('') : sql` WHERE key = ${key}`
+async function statusRows(db: ContentSqlReader, key?: string, onlyFinished = false): Promise<readonly StatusRow[]> {
+  const where = sql` WHERE ${key === undefined ? sql`true` : sql`key = ${key}`}${onlyFinished ? sql` AND ${finishedImport('content_status_definitions')}` : sql.empty()}`
   return readRows<StatusRow>(db, sql`SELECT key, origin, version, current_revision AS "currentRevision", canonical_hash AS "canonicalHash", definition, active, shadowed_db_version AS "shadowedDbVersion" FROM content_status_definitions${where}`)
 }
 
@@ -133,7 +133,7 @@ export async function resolveContentStatuses(
   db: ContentSqlReader,
   opts: { codeStatuses?: readonly CodeContentStatus[] } = {},
 ): Promise<ResolvedContentStatus[]> {
-  return resolveStatusRows(await statusRows(db), opts)
+  return resolveStatusRows(await statusRows(db, undefined, true), opts)
 }
 
 async function resolveStatusRows(
@@ -181,7 +181,7 @@ export async function resolveContentStatus(
   key: string,
   opts: { codeStatuses?: readonly CodeContentStatus[] } = {},
 ): Promise<ResolvedContentStatus> {
-  const [status] = await resolveStatusRows(await statusRows(db, key), {
+  const [status] = await resolveStatusRows(await statusRows(db, key, true), {
     codeStatuses: opts.codeStatuses?.filter(definition => definition.key === key),
   })
   if (!status || status.key !== key) throw new ContentDefinitionError('definition-not-found', 'content status is not registered')
@@ -208,10 +208,10 @@ export async function createContentStatus(
   actor: Actor,
   input: { definition: ContentStatusDefinition; operationId: string },
   authorization: ContentDefinitionAuthorization,
-  effects: ContentDefinitionEffects,
+  onChange: OnDefinitionChange | undefined,
   opts: { codeStatuses?: readonly CodeContentStatus[] } = {},
 ): Promise<ResolvedContentStatus> {
-  return executeContentDefinitionCreation(db, await planCreateContentStatus(db, actor, input, authorization, opts), effects)
+  return executeContentDefinitionCreation(db, await planCreateContentStatus(db, actor, input, authorization, opts), onChange)
 }
 
 export const __contentStatusInternals = Object.freeze({ statusRows, parseStatus, bool })

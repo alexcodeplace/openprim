@@ -7,6 +7,7 @@ export class I18nContentError extends Error {
 }
 
 export class UnknownLocaleError extends I18nContentError {
+  get publicError() { return { code: this.code, status: 422 } }
   override readonly name = 'UnknownLocaleError'
   constructor(readonly locale: string) {
     super('UNKNOWN_LOCALE', `locale '${locale}' is not active or does not exist`)
@@ -14,6 +15,7 @@ export class UnknownLocaleError extends I18nContentError {
 }
 
 export class InvalidFieldKeyError extends I18nContentError {
+  get publicError() { return { code: this.code, status: 422 } }
   override readonly name = 'InvalidFieldKeyError'
   constructor(readonly key: string) {
     super('INVALID_FIELD_KEY', `field key '${key}' is invalid`)
@@ -21,6 +23,7 @@ export class InvalidFieldKeyError extends I18nContentError {
 }
 
 export class InvalidEntityIdError extends I18nContentError {
+  get publicError() { return { code: this.code, status: 422 } }
   override readonly name = 'InvalidEntityIdError'
   constructor(readonly entityId: string) {
     super('INVALID_ENTITY_ID', `entity id '${entityId}' is invalid (must be non-empty, ≤ 1024 chars, no null bytes)`)

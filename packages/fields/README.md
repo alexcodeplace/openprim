@@ -47,6 +47,22 @@ You check whether someone may see or change a record. `setValues` and `removeVal
 
 You also get repeaters, groups in groups, content blocks, options pages, revisions, and import and export. For these, write a group as a full definition, with `title`, `active` and `settings` for each field.
 
+## Definitions that change while the app runs
+
+`registerFieldGroups` is enough for the groups in your code. When people make groups in your admin page, `createFieldGroup` saves them. For a change, ask first what it would do to stored values, then do it:
+
+```ts
+const options = { authorization, onChange: (change) => [sql`INSERT INTO audit (what, who) VALUES (${change.action}, ${change.userId})`] }
+const strategy = { kind: 'retainValues' } as const
+
+const { token } = await previewFieldGroupChange(db, actor, { key: 'specs', expectedVersion: 1, patch, strategy }, options)
+await applyFieldGroupChange(db, actor, { key: 'specs', impactToken: token, strategy, operationId }, options) // refuses when something changed since
+```
+
+`authorization` has two functions of yours, which throw when this person may not do it. Blocks and options pages have the same calls: `createFieldBlock`, `previewFieldBlockChange`, `applyFieldBlockChange`, `createOptionsPage`, `updateOptionsPage`, `previewOptionsPageDeactivation` and `applyOptionsPageDeactivation`.
+
+To delete the values as well, make a backup with `exportFieldsBackup` and pass `backups`, which says where it is. `restoreFieldsBackup` brings them back. On D1, the backup has to be in a table, and `backups.read` has to read it with the `db` it gets.
+
 ## From an older version
 
 Run `moveOldFields(db, { groups })` once after `pushSchema`, with the groups from your code. It copies what is in `field_values` and `field_groups`, and leaves those tables as they are. On D1, call it again until `done` is true.

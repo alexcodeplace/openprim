@@ -36,8 +36,7 @@ import {
   type ContentExportBundle,
   type ContentImportAuthorization,
   type ContentImportCommand,
-  type ContentImportLifecycleEffects,
-  type ContentImportLimits,
+  type ContentImportLimits,type OnContentImportChange,
   type ContentImportPlan,
   type ContentImportSession,
 } from './index.js'
@@ -52,7 +51,6 @@ const entryId='11111111-1111-4111-8111-111111111111'
 const revisionId='22222222-2222-4222-8222-222222222222'
 const limits:ContentImportLimits=Object.freeze({maxBytes:2_000_000,maxDefinitions:100,maxEntries:100,maxRevisions:100,batchSize:10})
 const authorization:ContentImportAuthorization=Object.freeze({assert:async()=>({policyVersion:'policy-1'})})
-const effects:ContentImportLifecycleEffects=Object.freeze({audit:{record:async()=>{}},outbox:{enqueue:async()=>{}}})
 let stop:(()=>Promise<void>)|undefined
 const d1Workers:Miniflare[]=[]
 afterEach(async()=>{await stop?.();stop=undefined;await Promise.all(d1Workers.splice(0).map((worker)=>worker.dispose()))})
@@ -274,7 +272,7 @@ describe('native content import',()=>{
     const {pg,manifest,journal,plan,session:start}=await prepare()
     const retained=firstRow<{payload:unknown}>(await pg.db.execute(sql`SELECT payload FROM content_import_journal WHERE import_id=${start.id}`)),retainedPayload=typeof retained.payload==='string'?JSON.parse(retained.payload):retained.payload
     await pg.db.execute(sql`UPDATE content_import_journal SET payload=${JSON.stringify({...retainedPayload,plan})} WHERE import_id=${start.id}`)
-    const staged=await stageAll(pg,manifest,journal,plan,start),published=await pg.db.transaction((tx)=>publishContentImport(tx,admin,journal,authorization,effects,staged.id,command(plan,staged,'d1:reverse:publish'))),reversePlan=await pg.db.transaction((tx)=>planPublishedContentImportReverse(tx,admin,journal,authorization,published.id,{scope:plan.scope,requiredAuthority:plan.requiredAuthority,expectedPolicyVersion:plan.authorizationPolicyVersion})),reverseCommand={...command(plan,published,'d1:reverse:1'),expectedReversePlanHash:reversePlan.reversePlanHash,expectedPublishedCorpusVersion:reversePlan.publishedCorpusVersion},prepared:SQLWrapper[]=[]
+    const staged=await stageAll(pg,manifest,journal,plan,start),published=await pg.db.transaction((tx)=>publishContentImport(tx,admin,journal,authorization,undefined,staged.id,command(plan,staged,'d1:reverse:publish'))),reversePlan=await pg.db.transaction((tx)=>planPublishedContentImportReverse(tx,admin,journal,authorization,published.id,{scope:plan.scope,requiredAuthority:plan.requiredAuthority,expectedPolicyVersion:plan.authorizationPolicyVersion})),reverseCommand={...command(plan,published,'d1:reverse:1'),expectedReversePlanHash:reversePlan.reversePlanHash,expectedPublishedCorpusVersion:reversePlan.publishedCorpusVersion},prepared:SQLWrapper[]=[]
     const db={execute:<Row extends Record<string,unknown>>(query:SQLWrapper)=>pg.db.execute<Row>(query),prepare:<Row=unknown>(query:SQLWrapper)=>{prepared.push(query);return Object.freeze({}) as D1BatchItem<Row>}} as unknown as D1Client<ContentSchema>
     const d1ReversePlan=await planPublishedContentImportReverseD1(db,admin,authorization,published.id,{scope:plan.scope,requiredAuthority:plan.requiredAuthority,expectedPolicyVersion:plan.authorizationPolicyVersion})
     expect(d1ReversePlan).toEqual(reversePlan)
@@ -514,12 +512,15 @@ describe('native content import',()=>{
     expect(staged.state).toBe('staged')
     expect((await pg.db.transaction((tx)=>tx.execute<{count:number}>(sql`SELECT COUNT(*)::int AS count FROM content_entries`)))[0]).toMatchObject({count:0})
     expect((await pg.db.transaction((tx)=>tx.execute<{count:number}>(sql`SELECT COUNT(*)::int AS count FROM content_type_definitions`)))[0]).toMatchObject({count:0})
-    const publishCommand=command(plan,staged,'publish:1'),published=await pg.db.transaction((tx)=>publishContentImport(tx,admin,journal,authorization,effects,staged.id,publishCommand)),replay=await pg.db.transaction((tx)=>publishContentImport(tx,admin,journal,authorization,effects,staged.id,publishCommand))
+    await pg.db.execute(sql`CREATE TABLE import_log (kind text NOT NULL)`)
+    const onChange:OnContentImportChange=({kind})=>[sql`INSERT INTO import_log VALUES (${kind})`]
+    const publishCommand=command(plan,staged,'publish:1'),published=await pg.db.transaction((tx)=>publishContentImport(tx,admin,journal,authorization,onChange,staged.id,publishCommand)),replay=await pg.db.transaction((tx)=>publishContentImport(tx,admin,journal,authorization,onChange,staged.id,publishCommand))
+    expect(await pg.db.transaction((tx)=>tx.execute(sql`SELECT kind FROM import_log`))).toEqual([{kind:'published'}])
     expect(replay).toEqual(published);expect(published.state).toBe('published');expect(published.publishedCorpusVersion).toMatch(/^[0-9a-f]{64}$/)
     expect((await pg.db.transaction((tx)=>tx.execute<{type:string;status:string;hostSessionId:string|null}>(sql`SELECT type,status,host_session_id AS "hostSessionId" FROM content_entries WHERE id=${entryId}`)))[0]).toMatchObject({type:'book',status:'draft',hostSessionId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1'})
     expect((await pg.db.transaction((tx)=>tx.execute<{origin:string;hostSessionId:string|null}>(sql`SELECT origin,host_session_id AS "hostSessionId" FROM content_type_definitions WHERE key='book'`)))[0]).toMatchObject({origin:'import',hostSessionId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1'})
     expect((await pg.db.transaction((tx)=>tx.execute<{hostSessionId:string|null}>(sql`SELECT host_session_id AS "hostSessionId" FROM content_revisions WHERE id=${revisionId}`)))[0]).toMatchObject({hostSessionId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1'})
-    const reversePlan=await pg.db.transaction((tx)=>planPublishedContentImportReverse(tx,admin,journal,authorization,published.id,{scope:plan.scope,requiredAuthority:plan.requiredAuthority,expectedPolicyVersion:plan.authorizationPolicyVersion})),reverseCommand={...command(plan,published,'reverse:1'),expectedReversePlanHash:reversePlan.reversePlanHash,expectedPublishedCorpusVersion:reversePlan.publishedCorpusVersion},reversed=await pg.db.transaction((tx)=>reversePublishedContentImport(tx,admin,journal,authorization,effects,reversePlan,reverseCommand))
+    const reversePlan=await pg.db.transaction((tx)=>planPublishedContentImportReverse(tx,admin,journal,authorization,published.id,{scope:plan.scope,requiredAuthority:plan.requiredAuthority,expectedPolicyVersion:plan.authorizationPolicyVersion})),reverseCommand={...command(plan,published,'reverse:1'),expectedReversePlanHash:reversePlan.reversePlanHash,expectedPublishedCorpusVersion:reversePlan.publishedCorpusVersion},reversed=await pg.db.transaction((tx)=>reversePublishedContentImport(tx,admin,journal,authorization,undefined,reversePlan,reverseCommand))
     expect(reversed.state).toBe('reversed');expect((await pg.db.transaction((tx)=>tx.execute<{count:number}>(sql`SELECT COUNT(*)::int AS count FROM content_entries`)))[0]).toMatchObject({count:0});expect((await pg.db.transaction((tx)=>tx.execute<{count:number}>(sql`SELECT COUNT(*)::int AS count FROM content_type_definitions`)))[0]).toMatchObject({count:0});expect((await pg.db.transaction((tx)=>tx.execute<{count:number}>(sql`SELECT COUNT(*)::int AS count FROM content_definition_versions`)))[0]).toMatchObject({count:0})
   })
 
@@ -589,7 +590,7 @@ describe('native content import',()=>{
     expect(plan.conflicts).toEqual([])
     let session=await pg.db.transaction((tx)=>startContentImport(tx,admin,journal,authorization,manifest,{plan,staging:{hostSessionId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2',visibility:'hiddenUntilPublish'},operationId:'inactive:start'}))
     session=await stageAll(pg,manifest,journal,plan,session)
-    session=await pg.db.transaction((tx)=>publishContentImport(tx,admin,journal,authorization,effects,session.id,command(plan,session,'inactive:publish')))
+    session=await pg.db.transaction((tx)=>publishContentImport(tx,admin,journal,authorization,undefined,session.id,command(plan,session,'inactive:publish')))
     expect(session.state).toBe('published')
     expect((await pg.db.transaction((tx)=>tx.execute<{active:boolean|number}>(sql`SELECT active FROM content_status_definitions WHERE key='draft'`)))[0]).toMatchObject({active:false})
   })
@@ -597,7 +598,7 @@ describe('native content import',()=>{
   it('round-trips a full revision and restores its previous metadata on reversal', async () => {
     const { pg, manifest: initial, journal, plan: initialPlan, session: initialSession } = await prepare()
     const stagedInitial = await stageAll(pg, initial, journal, initialPlan, initialSession)
-    await pg.db.transaction((tx) => publishContentImport(tx, admin, journal, authorization, effects, 
+    await pg.db.transaction((tx) => publishContentImport(tx, admin, journal, authorization, undefined, 
       stagedInitial.id, command(initialPlan, stagedInitial, 'initial:publish')))
     const before = { title: 'Prior revision', passwordProtected: true }
     await pg.db.execute(sql`UPDATE content_revisions SET snapshot = ${JSON.stringify(before)} WHERE id = ${revisionId}`)
@@ -624,7 +625,7 @@ describe('native content import',()=>{
       staged = await pg.db.transaction((tx) => resumeContentImport(tx, admin, journal, authorization, manifest,
         current.id, command(plan, current, `revision-metadata:resume:${step}`)))
     }
-    const published = await pg.db.transaction((tx) => publishContentImport(tx, admin, journal, authorization, effects, 
+    const published = await pg.db.transaction((tx) => publishContentImport(tx, admin, journal, authorization, undefined, 
       staged.id, command(plan, staged, 'revision-metadata:publish')))
     const readRevision = async (id: string | undefined) => firstRow<{ id: string; seq: number; snapshot: unknown }>(
       await pg.db.execute(sql`SELECT id, seq::int AS seq, snapshot FROM content_revisions WHERE id = ${id}`))
@@ -632,7 +633,7 @@ describe('native content import',()=>{
     expect(await readRevision(mappedId)).toEqual({ id: mappedId, seq: 2, snapshot: after })
     const reversePlan = await pg.db.transaction((tx) => planPublishedContentImportReverse(tx, admin,
       journal, authorization, published.id, { scope: plan.scope, requiredAuthority: plan.requiredAuthority, expectedPolicyVersion: plan.authorizationPolicyVersion }))
-    await pg.db.transaction((tx) => reversePublishedContentImport(tx, admin, journal, authorization, effects, 
+    await pg.db.transaction((tx) => reversePublishedContentImport(tx, admin, journal, authorization, undefined, 
       reversePlan, { ...command(plan, published, 'revision-metadata:reverse'),
         expectedReversePlanHash: reversePlan.reversePlanHash, expectedPublishedCorpusVersion: reversePlan.publishedCorpusVersion }))
     expect(await readRevision(mappedId)).toEqual({ id: mappedId, seq: 2, snapshot: before })
@@ -646,7 +647,7 @@ describe('native content import',()=>{
     expect(plan.conflicts).toEqual([])
     let session=await pg.db.transaction((tx)=>startContentImport(tx,admin,journal,authorization,manifest,{plan,staging:{hostSessionId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3',visibility:'hiddenUntilPublish'},operationId:'shadow:start'}))
     session=await stageAll(pg,manifest,journal,plan,session)
-    session=await pg.db.transaction((tx)=>publishContentImport(tx,admin,journal,authorization,effects,session.id,command(plan,session,'shadow:publish')))
+    session=await pg.db.transaction((tx)=>publishContentImport(tx,admin,journal,authorization,undefined,session.id,command(plan,session,'shadow:publish')))
     expect(session.state).toBe('published')
     expect((await pg.db.transaction((tx)=>tx.execute<{origin:string;canonicalHash:string;shadowedDbVersion:number|null}>(sql`SELECT origin,canonical_hash AS "canonicalHash",shadowed_db_version AS "shadowedDbVersion" FROM content_type_definitions WHERE key='book'`)))[0]).toMatchObject({origin:'code',canonicalHash:codeHash,shadowedDbVersion:2})
     expect((await pg.db.transaction((tx)=>tx.execute<{revision:number;canonicalHash:string;origin:string;hostSessionId:string|null}>(sql`SELECT revision,canonical_hash AS "canonicalHash",origin,host_session_id AS "hostSessionId" FROM content_definition_versions WHERE definition_kind='type' AND definition_key='book' AND revision=2`)))[0]).toMatchObject({revision:2,canonicalHash:sourceHash,origin:'import',hostSessionId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3'})
@@ -660,7 +661,7 @@ describe('native content import',()=>{
     await pg.db.execute(sql`INSERT INTO content_status_definitions (key,origin,version,active,current_revision,canonical_hash,definition,created_at,updated_at) VALUES ('draft','db',1,true,1,${statusHash},${JSON.stringify(statusDefinition)},${fixed},${fixed})`)
     await pg.db.execute(sql`INSERT INTO content_definition_versions (definition_kind,definition_key,revision,canonical_hash,definition,origin,created_at) VALUES ('status','draft',1,${statusHash},${JSON.stringify(statusDefinition)},'db',${fixed})`)
     const journal=createDbContentImportJournal(),plan=await pg.db.transaction((tx)=>planContentImport(tx,admin,authorization,manifest,{scope:{tenantKey:'tenant-1',typeKeys:['book']},conflictPolicy:'preserve'}));expect(plan.conflicts).toEqual([])
-    let session=await pg.db.transaction((tx)=>startContentImport(tx,admin,journal,authorization,manifest,{plan,staging:{hostSessionId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4',visibility:'hiddenUntilPublish'},operationId:'preserve:start'}));session=await stageAll(pg,manifest,journal,plan,session);session=await pg.db.transaction((tx)=>publishContentImport(tx,admin,journal,authorization,effects,session.id,command(plan,session,'preserve:publish')));expect(session.state).toBe('published')
+    let session=await pg.db.transaction((tx)=>startContentImport(tx,admin,journal,authorization,manifest,{plan,staging:{hostSessionId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4',visibility:'hiddenUntilPublish'},operationId:'preserve:start'}));session=await stageAll(pg,manifest,journal,plan,session);session=await pg.db.transaction((tx)=>publishContentImport(tx,admin,journal,authorization,undefined,session.id,command(plan,session,'preserve:publish')));expect(session.state).toBe('published')
     expect((await pg.db.transaction((tx)=>tx.execute<{version:number;currentRevision:number;canonicalHash:string;hostSessionId:string|null}>(sql`SELECT version,current_revision AS "currentRevision",canonical_hash AS "canonicalHash",host_session_id AS "hostSessionId" FROM content_type_definitions WHERE key='book'`)))[0]).toMatchObject({version:1,currentRevision:1,canonicalHash:destHash,hostSessionId:null})
     expect((await pg.db.transaction((tx)=>tx.execute<{count:number}>(sql`SELECT COUNT(*)::int AS count FROM content_definition_versions WHERE definition_kind='type' AND definition_key='book'`)))[0]).toMatchObject({count:1})
     expect((await pg.db.transaction((tx)=>tx.execute<{count:number}>(sql`SELECT COUNT(*)::int AS count FROM content_definition_versions WHERE definition_kind='type' AND definition_key='book' AND revision=2`)))[0]).toMatchObject({count:0})
@@ -668,7 +669,7 @@ describe('native content import',()=>{
 
   it('rejects reuse of a shared host session under a different start operation with a typed conflict',async()=>{const {pg,manifest,journal,plan,session}=await prepare();await expect(pg.db.transaction((tx)=>startContentImport(tx,admin,journal,authorization,manifest,{plan,staging:session.staging,operationId:'start:other-operation'}))).rejects.toMatchObject({code:'conflict'});expect((await pg.db.transaction((tx)=>tx.execute<{count:number}>(sql`SELECT COUNT(*)::int AS count FROM content_import_journal WHERE import_id=${session.id}`)))[0]).toMatchObject({count:1})})
 
-  it('rolls back journal-only staging without exposing canonical rows',async()=>{const {pg,manifest,journal,plan,session}=await prepare(),resumed=await pg.db.transaction((tx)=>resumeContentImport(tx,admin,journal,authorization,manifest,session.id,command(plan,session,'rollback:resume'))),rolled=await pg.db.transaction((tx)=>rollbackContentImport(tx,admin,journal,authorization,effects,resumed.id,command(plan,resumed,'rollback:apply')));expect(rolled.state).toBe('rolledBack');expect((await pg.db.transaction((tx)=>tx.execute<{count:number}>(sql`SELECT COUNT(*)::int AS count FROM content_entries`)))[0]).toMatchObject({count:0});expect((await pg.db.transaction((tx)=>tx.execute<{count:number}>(sql`SELECT COUNT(*)::int AS count FROM content_type_definitions`)))[0]).toMatchObject({count:0})})
+  it('rolls back journal-only staging without exposing canonical rows',async()=>{const {pg,manifest,journal,plan,session}=await prepare(),resumed=await pg.db.transaction((tx)=>resumeContentImport(tx,admin,journal,authorization,manifest,session.id,command(plan,session,'rollback:resume'))),rolled=await pg.db.transaction((tx)=>rollbackContentImport(tx,admin,journal,authorization,undefined,resumed.id,command(plan,resumed,'rollback:apply')));expect(rolled.state).toBe('rolledBack');expect((await pg.db.transaction((tx)=>tx.execute<{count:number}>(sql`SELECT COUNT(*)::int AS count FROM content_entries`)))[0]).toMatchObject({count:0});expect((await pg.db.transaction((tx)=>tx.execute<{count:number}>(sql`SELECT COUNT(*)::int AS count FROM content_type_definitions`)))[0]).toMatchObject({count:0})})
 
   it('waits for a change of a status that is under way, and does not publish on top of it',async()=>{
     const pg=await fixture(),manifest=await bundle(),journal=createDbContentImportJournal()
@@ -680,7 +681,7 @@ describe('native content import',()=>{
     const isChanged=new Promise<void>((resolve)=>{changed=resolve}),mayCommit=new Promise<void>((resolve)=>{commit=resolve})
     const change=pg.dbB.transaction(async(tx)=>{await tx.execute(sql`UPDATE content_status_definitions SET version=2,current_revision=2 WHERE key='old'`);changed();await mayCommit})
     await isChanged
-    const publish=pg.db.transaction((tx)=>publishContentImport(tx,admin,journal,authorization,effects,staged.id,command(plan,staged,'status:publish')))
+    const publish=pg.db.transaction((tx)=>publishContentImport(tx,admin,journal,authorization,undefined,staged.id,command(plan,staged,'status:publish')))
     publish.catch(()=>{})
     await new Promise((resolve)=>{setTimeout(resolve,300)})
     commit();await change
@@ -690,7 +691,7 @@ describe('native content import',()=>{
 
   it('allows exactly one resume claimant at one journal coordinate',async()=>{const {pg,manifest,journal,plan,session}=await prepare(),results=await Promise.allSettled([pg.db.transaction((tx)=>resumeContentImport(tx,admin,journal,authorization,manifest,session.id,command(plan,session,'race:resume:a'))),pg.dbB.transaction((tx)=>resumeContentImport(tx,admin,journal,authorization,manifest,session.id,command(plan,session,'race:resume:b')))]);oneWinner(results)})
 
-  it('allows resume rather than an invalid publish to commit at a non-staged coordinate',async()=>{const {pg,manifest,journal,plan,session}=await prepare(),results=await Promise.allSettled([pg.db.transaction((tx)=>resumeContentImport(tx,admin,journal,authorization,manifest,session.id,command(plan,session,'race:resume:publish:resume'))),pg.dbB.transaction((tx)=>publishContentImport(tx,admin,journal,authorization,effects,session.id,command(plan,session,'race:resume:publish:publish')))]);oneWinner(results);expect(results.some((result)=>result.status==='fulfilled'&&result.value.state==='applying')).toBe(true)})
+  it('allows resume rather than an invalid publish to commit at a non-staged coordinate',async()=>{const {pg,manifest,journal,plan,session}=await prepare(),results=await Promise.allSettled([pg.db.transaction((tx)=>resumeContentImport(tx,admin,journal,authorization,manifest,session.id,command(plan,session,'race:resume:publish:resume'))),pg.dbB.transaction((tx)=>publishContentImport(tx,admin,journal,authorization,undefined,session.id,command(plan,session,'race:resume:publish:publish')))]);oneWinner(results);expect(results.some((result)=>result.status==='fulfilled'&&result.value.state==='applying')).toBe(true)})
 
-  it('allows exactly one rollback/resume claimant at one journal coordinate',async()=>{const {pg,manifest,journal,plan,session}=await prepare(),results=await Promise.allSettled([pg.db.transaction((tx)=>resumeContentImport(tx,admin,journal,authorization,manifest,session.id,command(plan,session,'race:rollback:resume'))),pg.dbB.transaction((tx)=>rollbackContentImport(tx,admin,journal,authorization,effects,session.id,command(plan,session,'race:rollback:rollback')))]);oneWinner(results)})
+  it('allows exactly one rollback/resume claimant at one journal coordinate',async()=>{const {pg,manifest,journal,plan,session}=await prepare(),results=await Promise.allSettled([pg.db.transaction((tx)=>resumeContentImport(tx,admin,journal,authorization,manifest,session.id,command(plan,session,'race:rollback:resume'))),pg.dbB.transaction((tx)=>rollbackContentImport(tx,admin,journal,authorization,undefined,session.id,command(plan,session,'race:rollback:rollback')))]);oneWinner(results)})
 })

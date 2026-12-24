@@ -12,7 +12,8 @@ import type { ContentExportBundle, ContentImportLimits } from './import.js'
 export interface ContentExportOverride { readonly reason:string; readonly operationId:string }
 export interface ContentExportAudit { recordOverride(tx:ContentTransaction,actor:Actor,typeKeys:readonly string[],override:ContentExportOverride):Promise<void> }
 export type ContentExportErrorCode='validation'|'not-found'|'forbidden'|'integrity'|'limit'
-export class ContentExportError extends Error { override readonly name='ContentExportError'; constructor(readonly code:ContentExportErrorCode,readonly detail:string,readonly field?:string){super(`content export ${code}: ${detail}${field?` (${field})`:''}`)} }
+const FOR_VISITORS:Partial<Record<ContentExportErrorCode,{code:string;status:number}>>={validation:{code:'CONTENT_EXPORT_INVALID',status:422},limit:{code:'CONTENT_EXPORT_TOO_BIG',status:413},forbidden:{code:'CONTENT_FORBIDDEN',status:403},'not-found':{code:'CONTENT_NOT_FOUND',status:404}}
+export class ContentExportError extends Error { get publicError(){return FOR_VISITORS[this.code]??null}; override readonly name='ContentExportError'; constructor(readonly code:ContentExportErrorCode,readonly detail:string,readonly field?:string){super(`content export ${code}: ${detail}${field?` (${field})`:''}`)} }
 const fail=(code:ContentExportErrorCode,detail:string,field?:string):never=>{throw new ContentExportError(code,detail,field)}
 
 const TYPE_KEY=/^[a-z][a-z0-9_-]*$/

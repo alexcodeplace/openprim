@@ -29,7 +29,7 @@ function makePrincipal(overrides: Partial<Principal> = {}): Principal {
   }
 }
 
-type FakeAuthClient = AuthClient & { state: { user: Principal | null } }
+type FakeAuthClient = Required<AuthClient> & { state: { user: Principal | null } }
 
 function createFakeClient(seed: Principal | null = null): FakeAuthClient {
   const state = { user: seed }
@@ -156,7 +156,7 @@ describe('useSignUp', () => {
         email: 'new@example.com',
         password: 'secret',
       })
-      expect(principal.userId).toBe('new@example.com')
+      expect(principal?.userId).toBe('new@example.com')
     })
 
     expect(result.current.error).toBeNull()
@@ -180,6 +180,24 @@ describe('useSignUp', () => {
     expect((caught as Error).message).toBe('email taken')
     expect(result.current.error?.message).toBe('email taken')
     expect(result.current.pending).toBe(false)
+  })
+})
+
+describe('a client that leaves something out', () => {
+  it('says what is missing, in the promise and in `error`', async () => {
+    const { signUp: _signUp, requestPasswordReset: _request, resetPassword: _reset, ...client } = createFakeClient()
+    const { result } = renderHook(() => ({ signUp: useSignUp(), password: usePasswordReset() }), { wrapper: withAuth(client) })
+    await act(async () => { await expect(result.current.signUp.signUp({ email: 'a@b.c' })).rejects.toThrow('has no signUp') })
+    expect(result.current.signUp.error?.message).toContain('has no signUp')
+    await act(async () => { await expect(result.current.password.request('a@b.c')).rejects.toThrow('has no requestPasswordReset') })
+    await act(async () => { await expect(result.current.password.reset('token', 'new')).rejects.toThrow('has no resetPassword') })
+  })
+
+  it('signs nobody in when they have to open a link first', async () => {
+    const client = { ...createFakeClient(), signUp: async () => null }
+    const { result } = renderHook(() => ({ ...useSignUp(), ...useCurrentUser() }), { wrapper: withAuth(client) })
+    await act(async () => { expect(await result.current.signUp({ email: 'a@b.c' })).toBeNull() })
+    expect(result.current).toMatchObject({ user: null, pending: false, error: null })
   })
 })
 

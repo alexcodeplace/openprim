@@ -7,7 +7,6 @@ export type FieldStorageValue = string | number | boolean | null | readonly Fiel
 export type FieldsDefinitionOrigin = "code" | "db" | "import";
 export type FieldKey = string;
 export type FieldPath = readonly (string | number)[];
-export type ScalarChoice = string | number;
 export interface SafePattern { readonly source: string; readonly flags?: string }
 export type LocationOperator = "eq" | "neq" | "in" | "notIn" | "contains";
 export type LocationValue = string | number | boolean | readonly (string | number)[];
@@ -124,7 +123,6 @@ function cloneData(value: unknown): unknown { if (value === null || typeof value
 function obj(value: unknown, path: string): Record<string, unknown> { if (typeof value !== "object" || value === null || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) fail(path, "must be a plain object"); return value as Record<string,unknown>; }
 function keys(v: Record<string,unknown>, allowed: readonly string[], path: string): void { for (const k of Object.keys(v)) if (!allowed.includes(k)) fail(`${path}.${k}`, "is not allowed"); }
 function str(v: unknown, path: string): string { if (typeof v !== "string" || !v.length || v.length > MAX_STRING) fail(path, "must be a bounded non-empty string"); return v; }
-function optStr(v: unknown, p: string): string | undefined { return v === undefined ? undefined : str(v,p); }
 function bool(v: unknown, p: string): boolean | undefined { if (v === undefined) return; if (typeof v !== "boolean") fail(p,"must be a boolean"); return v; }
 function num(v: unknown,p:string, integer=false, positive=false): number | undefined { if(v===undefined)return; if(typeof v!=="number"||!Number.isFinite(v)||(integer&&!Number.isInteger(v))||(positive&&v<=0))fail(p,`must be a ${positive?"positive ":""}${integer?"integer":"finite number"}`); return v; }
 function requiredNumber(value: unknown, path: string, integer = false, positive = false): number {

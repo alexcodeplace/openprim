@@ -10,6 +10,7 @@ npm install @openprim/auth @openprim/util @openprim/db drizzle-orm
 
 ```ts
 import { createCustomAuth, pushSchema } from '@openprim/auth/engine-custom'
+import { handleAuth } from '@openprim/auth/http'
 import { errorResponse } from '@openprim/util/errors'
 
 await pushSchema(db) // creates the tables, once
@@ -22,43 +23,83 @@ export const auth = createCustomAuth({
   pepper: env.PASSWORD_PEPPER,  // openssl rand -hex 32
 })
 
+// One address for the browser: who is signed in, sign in, sign out
+export const authRoute = (request: Request) => handleAuth(request, { auth, origin: 'https://app.example.com' })
+
 const texts = {
-  INVALID_CREDENTIALS: 'The email or the password is wrong.', INVALID_SESSION: 'Please sign in.', ROLE_DENIED: 'You may not do this.',
-  WRONG_ORIGIN: 'Please do this on our own website.', RATE_LIMITED: 'Please wait a moment.', INTERNAL: 'Please try again later.',
+  INVALID_SESSION: 'Please sign in.', ROLE_DENIED: 'You may not do this.', WRONG_ORIGIN: 'Please do this on our own website.',
+  INTERNAL: 'Please try again later.',
 }
 
-/** Every route: `answer` takes the cookies, and they reach the browser with an error, too. */
-async function route(run: (answer: Headers) => Promise<unknown>) {
-  const answer = new Headers()
+// Every other route
+export async function publishPost(request: Request) {
+  const answer = new Headers() // takes the cookies of a renewed session, and they reach the browser with an error, too
   try {
-    return Response.json(await run(answer) ?? null, { headers: answer })
+    const user = await auth.require(request, 'editor', answer) // or an error: 401, 403
+    return Response.json(await publish(db, user, await request.json()), { headers: answer })
   } catch (error) {
     return errorResponse(error, texts, { answer })
   }
 }
-
-export const signIn = (request: Request) => route(async (answer) => {
-  const { email, password } = await request.json()
-  return auth.signIn(request, { email, password }, answer)
-})
-export const signOut = (request: Request) => route((answer) => auth.signOut(request, answer))
-export const publishPost = (request: Request) => route(async (answer) => {
-  const user = await auth.require(request, 'editor', answer) // or an error: 401, 403
-  return publish(db, user, await request.json())
-})
 ```
+
+In React, `httpAuth('/api/auth')` of [`@openprim/auth-react`](https://www.npmjs.com/package/@openprim/auth-react) speaks to `authRoute`.
 
 `user` is `{ userId, capabilities, tenantId?, sessionId, roles }`. Every other package takes it as the one who does something, and
 `can(user, 'content.publish')` from `@openprim/util/actor` asks what they may do.
 
 - **`auth.getSession(request, answer)`** gives the user, or null when nobody is signed in. Use it for pages that everybody may see.
 - **A session renews itself** when its first 15 minutes are over, and ends after 30 days without a visit. The new cookies are in `answer`. Send it with
-  every response, also with an error. A browser that misses them comes back with an old cookie, and that ends all sessions of the user.
+  every response, also with an error. When a response gets lost on its way, the browser renews again with the cookie it has, and nobody is signed out.
+- **A stolen cookie is noticed** as soon as the thief and the owner have both used the session after it was renewed: then all sessions of the user
+  end, and the owner signs in again.
 - **A change that comes from another website is refused** with a 403. Only `GET`, `HEAD` and `OPTIONS` may come from anywhere, so
   never change anything in those. `origin` takes a list, too. Behind a proxy it is the address that visitors see.
 - **Browsers say by themselves where a request comes from.** A client of your own or a test that signs in with cookies has to send the header
   `origin` with one of these addresses. A script with a [key](#keys-for-scripts) doesn't need it.
 - The cookies are `HttpOnly`, `SameSite=Lax` and `Secure`. On `http://localhost` they work without https.
+
+## One address for the browser
+
+`handleAuth` answers `GET` with `{ user }`, which is null when nobody is signed in, signs in with `POST`, and signs out with `DELETE`. It fits
+`createCustomAuth`, `createBetterAuth` and `createAuth`. Its texts are English, and `texts: { INVALID_CREDENTIALS: '…' }` replaces them one by one.
+
+New accounts and forgotten passwords go through a link by email. The email and the page behind the link stay yours:
+
+```ts
+const links = dbLinks(db) // from @openprim/auth/links
+
+async function sendLink(email: string, userId: string) {
+  const secret = await links.issue(db, { purpose: 'password', userId, minutes: 60 })
+  await mail.send({ from, to: email, subject: 'Your password', text: `https://app.example.com/password#secret=${secret}` })
+}
+
+handleAuth(request, {
+  auth, origin,
+  async signUp(email) {
+    const user = await auth.getUser({ email }) ?? await auth.createUser({ email }) // without a password, so nobody can sign in yet
+    await sendLink(email, user.userId)
+  },
+  async requestPasswordReset(email) {
+    const user = await auth.getUser({ email })
+    if (user?.status === 'active') await sendLink(email, user.userId)
+  },
+  async resetPassword(secret, password) {
+    const userId = await links.use(db, { purpose: 'password', secret })
+    if (userId) await auth.setPassword(userId, password)
+    return userId !== null
+  },
+  background: (work) => context.waitUntil(work), // on a server of your own: () => {}
+  rateLimit: env.EMAIL_LIMITER,
+  getIp: (request) => request.headers.get('cf-connecting-ip'),
+})
+```
+
+- **No answer says who has an account.** Both calls get the same answer at once, and the rest happens in `background`. So tell your visitors "We have sent
+  you an email if this address is right", and never more. A wrong password looks like an unknown email.
+- **Nobody types a password for a new account before the link.** The address could belong to somebody else.
+- A new password has at least 8 characters, or `minPasswordLength`. It ends all sessions of the user, so they sign in with it afterwards.
+- Leave out what you don't offer.
 
 ## Roles
 
@@ -79,10 +120,10 @@ createCustomAuth({ …, cookies: { access: { name: 'app_at', path: ['/api', '/ad
 
 They are `access_token` and `refresh_token` at `/` unless you say otherwise. Take the names and paths that your app has now, and
 everybody stays signed in. **To change a path, change the name too:** a browser keeps the cookie at the old path beside the new
-one and sends its old token, and that ends all sessions of the user.
+one and sends its old token, and that looks like a stolen one and ends all sessions of the user.
 
-A session renews itself only where the browser sends the refresh cookie. With a path such as `/api/refresh`, keep a route there that calls
-`auth.getSession(request, answer)`, and let your pages ask it after a 401. With `/`, every route renews.
+A session renews itself only where the browser sends the refresh cookie. With a path such as `/api/refresh`, put `handleAuth` there, and
+let your pages ask it with `GET` after a 401. With `/`, every route renews.
 
 **Two apps on one host need different names,** also on two ports of `localhost`. Cookies don't know ports, so each app would replace those of
 the other.
@@ -110,7 +151,7 @@ const auth = createAuth(engine, { origin, roles, getRoles: async (userId) => rol
 
 ## What to install
 
-`createAuth`, `/otp-email` and `/oidc-client` work without a database. `/oidc-client` needs `openid-client`.
+`createAuth`, `/http`, `/otp-email` and `/oidc-client` work without a database. `/oidc-client` needs `openid-client`.
 These entries keep their data in your database through Drizzle, so your project needs `drizzle-orm` too. All but the first three
 also take a client of `@openprim/db`, because they need its transactions:
 
@@ -300,10 +341,16 @@ await keys.revokeAll(team.id)
 - Check before `issue` that the signed-in user may do all of this themselves.
 - The engines do not know which keys belong to a user, so call `revokeAll` in `endTokens`, or pass `isOwnerActive` to `dbApiKeys`.
 
-## Indexes for sessions
+## A database from an earlier version
 
-Run `userSessionsIndexesSql()` once on an existing PostgreSQL database, one statement at a time. On a large table, create the
-same indexes with `CREATE INDEX CONCURRENTLY` instead, which does not hold up sign-ins.
+`pushSchema(db)` of `@openprim/auth/engine-custom` adds what the tables lack, on Postgres and D1. If you write your migrations yourself:
+
+```sql
+ALTER TABLE user_sessions ADD COLUMN unused_refresh_token_hash text; -- before the new version starts, which reads it
+```
+
+Run `userSessionsIndexesSql()` once too, one statement at a time. On a large Postgres table, create the same indexes with
+`CREATE INDEX CONCURRENTLY` instead, which does not hold up sign-ins. With tables of your own in `schema`, add the column there as well.
 
 ## Links that work once
 
@@ -486,7 +533,8 @@ import { createFirstAdmin, pushSchema } from '@openprim/auth/first-admin'
 
 await pushSchema(db) // creates the table, once
 const first = createFirstAdmin({
-  db, dialect: 'postgres', scope: 'site-setup', role: 'admin', pepper: env.PASSWORD_PEPPER,
+  db, dialect: 'postgres', scope: 'site-setup', pepper: env.PASSWORD_PEPPER,
+  roles, role: 'admin', // the list that you give to createCustomAuth, and the one role that they get
   page: 'https://app.example.com/install', // the link adds #proof=…
   mail, from: 'setup@example.com', rateLimit: env.SETUP_LIMITER,
 })
@@ -498,7 +546,7 @@ if (claim) await db.transaction((tx) => first.provisionPostgres(tx, claim, passw
 
 On D1, `dialect` is `sqlite` and `await first.prepareD1(db, claim, password)` gives you the statements for `db.batch`. Put your own first rows into the
 same transaction or batch, and a site is set up as a whole or not at all. The transaction can be at `READ COMMITTED`, which is the default, or at
-`SERIALIZABLE`. `role` has to be on the list of `roles` that you give to `createCustomAuth`.
+`SERIALIZABLE`. A `role` that is not in `roles` is an error before the first link goes out.
 
 ## Better Auth: no JWT with every session
 

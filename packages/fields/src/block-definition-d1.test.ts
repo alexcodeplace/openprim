@@ -5,18 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   defineFieldBlock,
   canonicalFieldsMigrationHash,
-  exportFieldBlockBackupD1,
-  prepareApplyFieldBlockChangeD1,
-  prepareCreateFieldBlockD1,
-  prepareCreateFieldGroupD1,
-  prepareRestoreFieldBlockBackupD1,
-  previewFieldBlockBackupRestoreD1,
-  previewFieldBlockChangeD1,
   resolveFieldBlocks,
   resolveFieldDefinitionVersion,
   resolveFieldGroups,
-  type D1FieldBlockCreateInput,
-  type D1FieldBlockChangeInput,
   type EntityRef,
   type FieldsAction,
   type FieldsBackupManifest,
@@ -25,6 +16,17 @@ import {
   type FieldGroup,
   type FieldsContext,
 } from './index.js'
+import {
+  exportFieldBlockBackupD1,
+  prepareApplyFieldBlockChangeD1,
+  prepareCreateFieldBlockD1,
+  prepareRestoreFieldBlockBackupD1,
+  previewFieldBlockBackupRestoreD1,
+  previewFieldBlockChangeD1,
+  type D1FieldBlockCreateInput,
+  type D1FieldBlockChangeInput,
+} from './blocks.js'
+import { prepareCreateFieldGroupD1 } from './definition-lifecycle.js'
 import type { Actor } from '@openprim/util/actor'
 import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
@@ -117,16 +119,16 @@ describe('native Block definition creation', () => {
     expect(hidden.blocks.has(hero.key)).toBe(false)
     expect(hidden.currentRevisions.has(hero.key)).toBe(false)
     expect(await hidden.definitions.resolve(hero.key, 1)).toBeNull()
-    expect(await resolveFieldGroups(db, { publishedOnly: true })).toEqual([])
-    await expect(resolveFieldDefinitionVersion(db, group.key, 1, { publishedOnly: true }))
+    expect(await resolveFieldGroups(db)).toEqual([])
+    await expect(resolveFieldDefinitionVersion(db, group.key, 1))
       .rejects.toMatchObject({ code: 'definition-not-found' })
 
     await db.execute(sql`UPDATE fields_import_journal SET state='published' WHERE host_session_id='unpublished'`)
     const visible = await resolveFieldBlocks(db)
     expect(visible.currentRevisions.get(hero.key)).toBe(1)
     expect(await visible.definitions.resolve(hero.key, 1)).toMatchObject({ definition: hero })
-    expect(await resolveFieldGroups(db, { publishedOnly: true })).toMatchObject([{ key: group.key, revision: 1 }])
-    expect(await resolveFieldDefinitionVersion(db, group.key, 1, { publishedOnly: true }))
+    expect(await resolveFieldGroups(db)).toMatchObject([{ key: group.key, revision: 1 }])
+    expect(await resolveFieldDefinitionVersion(db, group.key, 1))
       .toMatchObject({ definition: group })
   })
 

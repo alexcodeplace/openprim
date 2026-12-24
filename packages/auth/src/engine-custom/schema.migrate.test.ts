@@ -33,6 +33,18 @@ describe('pushSchema', () => {
     expect(await columns(db)).toContain('status')
   })
 
+  it('adds a column to the sessions that are there, and keeps them', async () => {
+    const db = createPgliteClient({ schema: customAuthSchema })
+    await db.execute(authUsersCreationSql())
+    await db.execute(userSessionsCreationSql())
+    await db.execute(sql`ALTER TABLE user_sessions DROP COLUMN unused_refresh_token_hash`)
+    await db.execute(sql`INSERT INTO auth_users (id, email, created_at) VALUES ('ann', 'ann@example.com', now())`)
+    await db.execute(sql`INSERT INTO user_sessions (id, user_id, refresh_token_hash, expires_at) VALUES ('one', 'ann', 'hash', now())`)
+    await pushSchema(db)
+    await pushSchema(db) // can run again
+    expect(await db.select().from(customAuthSchema.userSessions)).toMatchObject([{ id: 'one', unusedRefreshTokenHash: null }])
+  })
+
   it('leaves a table alone that has the same name and is not ours', async () => {
     const db = createPgliteClient({ schema: customAuthSchema })
     await db.execute(sql`CREATE TABLE auth_users (id text PRIMARY KEY, email text)`)

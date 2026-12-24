@@ -60,6 +60,11 @@
       "import": "./dist/engine-better-auth.js",
       "default": "./dist/engine-better-auth.js"
     },
+    "./http": {
+      "types": "./dist/http.d.ts",
+      "import": "./dist/http.js",
+      "default": "./dist/http.js"
+    },
     "./links": {
       "types": "./dist/links.d.ts",
       "import": "./dist/links.js",

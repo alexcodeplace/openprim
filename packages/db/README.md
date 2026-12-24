@@ -123,7 +123,7 @@ if (!success) return new Response('Please wait a moment.', { status: 429 })
 
 It has the shape of Cloudflare's rate limiter, so both fit wherever one of our packages asks for a `rateLimit`. This one counts in your
 Postgres or D1, together for all servers, for as long as you say. The time starts with the first attempt, and attempts that are refused do not
-make it longer. The table keeps a hash of each key and cleans itself.
+make it longer. The table keeps a hash of each key and cleans itself. When the database does not answer, `limit` throws, so nobody gets past it.
 
 ## Set-based reads and writes
 

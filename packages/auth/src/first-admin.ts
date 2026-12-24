@@ -7,6 +7,7 @@ import { generateOpaqueToken } from '@openprim/util/tokens'
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { hashPassword, pepperBinding, type PepperBinding } from './engine-custom/password.js'
 import { authUsers } from './engine-custom/schema.js'
+import { createRoles, type Roles } from './roles.js'
 import type { RateLimit } from './types.js'
 
 /** What a visitor may know. The other codes stay inside. */
@@ -73,13 +74,15 @@ export async function pushSchema<S extends Record<string, unknown>>(db: Portable
 
 export type FirstAdminMode = 'claim' | 'commit' | 'replay'
 
-export interface FirstAdminConfig {
+export interface FirstAdminConfig<R extends Roles = Roles> {
   db: { execute(query: SQLWrapper): PromiseLike<unknown> }
   dialect: Dialect
   /** A name for what is set up, such as `site-setup`. A link works only for the scope that it was made for. */
   scope: string
-  /** The role that the first admin gets, such as `admin`. It has to be on your list of `roles`: afterwards there is a user, and no second try. */
-  role: string
+  /** The same list as in `createCustomAuth`. */
+  roles: R
+  /** The one that the first admin gets, such as `admin`. */
+  role: keyof R & string
   /** The https address of your page with the form for the password. The link adds `#proof=…`, which stays in the browser. */
   page: string
   mail: MailAdapter
@@ -125,11 +128,12 @@ function singleRow(result: readonly unknown[]): void {
  * Gives an empty site its first admin: whoever opens the link that was sent to them chooses a password and gets the account. It works
  * only as long as there is no user at all.
  */
-export function createFirstAdmin(config: FirstAdminConfig): FirstAdmin {
+export function createFirstAdmin<const R extends Roles>(config: FirstAdminConfig<R>): FirstAdmin {
   const { db, dialect, scope, role, from, rateLimit } = config
   const pepper = pepperBinding(config.pepper)
-  if ((dialect !== 'postgres' && dialect !== 'sqlite') || !scopePattern.test(scope) ||
-    !scopePattern.test(role) || typeof rateLimit?.limit !== 'function') throw new FirstAdminConfigError()
+  if ((dialect !== 'postgres' && dialect !== 'sqlite') || !scopePattern.test(scope) || typeof rateLimit?.limit !== 'function') throw new FirstAdminConfigError()
+  // Before a link goes out: once there is a user who can do nothing, there is no second try.
+  if (!createRoles(config.roles).has(role)) throw new TypeError(`${JSON.stringify(role)} is not one of your roles`)
   const page = pageOf(config.page)
   const mail = createMail(config.mail)
   const capabilities = new WeakMap<FirstAdminClaim, string>()

@@ -3,12 +3,12 @@ import type { ContentSchemaValue } from './schema.js'
 import { canonicalContentMigrationHash } from './canonical-hash.js'
 import type {
   ContentDefinitionAuthorization,
-  ContentDefinitionEffects,
   ContentDefinitionEvent,
+  OnDefinitionChange,
 } from './definition-lifecycle.js'
 import type { Actor } from '@openprim/util/actor'
 import { completeContentType, type ContentTypeInput } from './define-type.js'
-import { readRows, type ContentSqlReader } from './rows.js'
+import { finishedImport, readRows, saveAlong, type ContentSqlReader } from './rows.js'
 
 export type ContentFeature =
   | 'title'
@@ -161,7 +161,19 @@ export type ContentDefinitionErrorCode =
   | 'authorization-drift'
   | 'unsupported-capability'
 
+const FOR_VISITORS: Partial<Record<ContentDefinitionErrorCode, { code: string; status: number }>> = {
+  'invalid-definition': { code: 'CONTENT_TYPE_INVALID', status: 422 },
+  'definition-not-found': { code: 'CONTENT_TYPE_NOT_FOUND', status: 404 },
+  'definition-conflict': { code: 'CONTENT_TYPE_EXISTS', status: 409 },
+  'strategy-conflict': { code: 'CONTENT_TYPE_IN_USE', status: 409 },
+  'stale-definition': { code: 'CONTENT_TYPE_CHANGED', status: 409 },
+  'stale-impact': { code: 'CONTENT_TYPE_CHANGED', status: 409 },
+  'authorization-drift': { code: 'CONTENT_TYPE_CHANGED', status: 409 },
+  'operation-conflict': { code: 'CONTENT_OPERATION_REUSED', status: 409 },
+}
+
 export class ContentDefinitionError extends Error {
+  get publicError() { return FOR_VISITORS[this.code] ?? null }
   override readonly name = 'ContentDefinitionError'
 
   constructor(
@@ -360,9 +372,9 @@ interface DefinitionRow extends Record<string, unknown> {
   shadowedDbVersion: number | string | null
 }
 
-async function definitionRows(db: ContentSqlReader, kind: 'type' | 'status', key?: string): Promise<readonly DefinitionRow[]> {
+async function definitionRows(db: ContentSqlReader, kind: 'type' | 'status', key?: string, onlyFinished = false): Promise<readonly DefinitionRow[]> {
   const table = kind === 'type' ? 'content_type_definitions' : 'content_status_definitions'
-  const where = key === undefined ? sql.raw('') : sql` WHERE key = ${key}`
+  const where = sql` WHERE ${key === undefined ? sql`true` : sql`key = ${key}`}${onlyFinished ? sql` AND ${finishedImport(table)}` : sql.empty()}`
   return readRows<DefinitionRow>(db, sql`SELECT key, origin, version, current_revision AS "currentRevision", canonical_hash AS "canonicalHash", definition, active, shadowed_db_version AS "shadowedDbVersion" FROM ${sql.raw(table)}${where}`)
 }
 
@@ -370,7 +382,7 @@ export async function resolveContentTypes(
   db: ContentSqlReader,
   opts: { codeTypes?: readonly CodeContentType[] } = {},
 ): Promise<ResolvedContentType[]> {
-  return resolveTypeRows(await definitionRows(db, 'type'), opts)
+  return resolveTypeRows(await definitionRows(db, 'type', undefined, true), opts)
 }
 
 async function resolveTypeRows(
@@ -418,7 +430,7 @@ export async function resolveContentType(
   key: string,
   opts: { codeTypes?: readonly CodeContentType[] } = {},
 ): Promise<ResolvedContentType> {
-  const [type] = await resolveTypeRows(await definitionRows(db, 'type', key), {
+  const [type] = await resolveTypeRows(await definitionRows(db, 'type', key, true), {
     codeTypes: opts.codeTypes?.filter(definition => definition.key === key),
   })
   if (!type || type.key !== key) throw new ContentDefinitionError('definition-not-found', 'content type is not registered')
@@ -479,7 +491,6 @@ export function definitionVersionInsert(
 
 export type ContentDefinitionCreation<T> = {
   result: T
-  condition: SQL
   mutation?: { statements: readonly SQL[]; event: ContentDefinitionEvent }
 }
 
@@ -503,8 +514,7 @@ export async function planCreateContentDefinition<T extends { key: string }, R>(
   const requestHash = await canonicalContentMigrationHash({ definition, operationId })
   const scope = principalScope(actor)
   const journalKind = `definition:create:${kind}`
-  const claim = sql`SELECT kind, state, payload FROM content_lifecycle_journal WHERE operation_id = ${operationId}`
-  const [journal] = await db.execute<{ kind: string; state: string; payload: unknown }>(claim)
+  const [journal] = await db.execute<{ kind: string; state: string; payload: unknown }>(sql`SELECT kind, state, payload FROM content_lifecycle_journal WHERE operation_id = ${operationId}`)
   if (journal) {
     if (journal.kind !== journalKind || journal.state !== 'committed') {
       throw new ContentDefinitionError('operation-conflict', 'operation id was already used for a different operation')
@@ -513,11 +523,7 @@ export async function planCreateContentDefinition<T extends { key: string }, R>(
     if (replay.requestHash !== requestHash || replay.principalScope !== scope) {
       throw new ContentDefinitionError('operation-conflict', 'operation id was already used for different bytes or scope')
     }
-    return {
-      result: Object.freeze(replay.result as R),
-      condition: sql`EXISTS (SELECT 1 FROM (${claim}) AS receipt
-        WHERE kind = ${journalKind} AND state = 'committed' AND payload = ${journal.payload})`,
-    }
+    return { result: Object.freeze(replay.result as R) }
   }
 
   const table = kind === 'type' ? sql`content_type_definitions` : sql`content_status_definitions`
@@ -537,7 +543,6 @@ export async function planCreateContentDefinition<T extends { key: string }, R>(
   }
   return {
     result,
-    condition: sql`NOT EXISTS (${claim}) AND NOT EXISTS (${takenKey})`,
     mutation: {
       statements: [
         sql`INSERT INTO ${table} (key, origin, version, active, current_revision, canonical_hash, definition, created_at, updated_at)
@@ -553,12 +558,11 @@ export async function planCreateContentDefinition<T extends { key: string }, R>(
 export async function executeContentDefinitionCreation<T>(
   db: ContentDefinitionExecutor,
   plan: ContentDefinitionCreation<T>,
-  effects: ContentDefinitionEffects,
+  onChange: OnDefinitionChange | undefined,
 ): Promise<T> {
   if (plan.mutation) {
     for (const statement of plan.mutation.statements) await db.execute(statement)
-    await effects.audit.record(db, plan.mutation.event)
-    await effects.outbox?.enqueue(db, plan.mutation.event)
+    await saveAlong(db, onChange?.(plan.mutation.event))
   }
   return plan.result
 }
@@ -580,10 +584,10 @@ export async function createContentType(
   actor: Actor,
   input: { definition: ContentTypeDefinition; operationId: string },
   authorization: ContentDefinitionAuthorization,
-  effects: ContentDefinitionEffects,
+  onChange: OnDefinitionChange | undefined,
   opts: { codeTypes?: readonly CodeContentType[] } = {},
 ): Promise<ResolvedContentType> {
-  return executeContentDefinitionCreation(db, await planCreateContentType(db, actor, input, authorization, opts), effects)
+  return executeContentDefinitionCreation(db, await planCreateContentType(db, actor, input, authorization, opts), onChange)
 }
 
 export const __contentRegistryInternals = Object.freeze({

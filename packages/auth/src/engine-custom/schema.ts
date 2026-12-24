@@ -30,6 +30,7 @@ export const userSessionsCreationSql = () =>
     user_id text NOT NULL REFERENCES auth_users(id),
     refresh_token_hash text NOT NULL,
     previous_refresh_token_hash text,
+    unused_refresh_token_hash text,
     last_refreshed_at timestamptz,
     expires_at timestamptz NOT NULL,
     status text NOT NULL DEFAULT 'active'
@@ -67,6 +68,8 @@ export const userSessions = pgTable('user_sessions', {
     .references(() => authUsers.id),
   refreshTokenHash: text('refresh_token_hash').notNull(),
   previousRefreshTokenHash: text('previous_refresh_token_hash'),
+  /** The current token, until somebody shows that they got it. Empty means that somebody has. */
+  unusedRefreshTokenHash: text('unused_refresh_token_hash'),
   lastRefreshedAt: timestamp('last_refreshed_at', { withTimezone: true }),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   status: text('status').notNull().default('active'),

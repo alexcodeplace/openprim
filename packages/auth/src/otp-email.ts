@@ -1,6 +1,7 @@
 import type { MailAdapter } from '@openprim/mail'
 import { createMail } from '@openprim/mail'
 import { sha256, timingSafeEqual } from '@openprim/util/crypto'
+import { normalizeEmail } from './email-address.js'
 import type { RateLimit } from './types.js'
 
 export type OtpRecord = {
@@ -78,14 +79,6 @@ function randomCode(): string {
     n = crypto.getRandomValues(new Uint32Array(1))[0]!
   } while (n >= CODE_REJECT_LIMIT)
   return String(n % 1_000_000).padStart(6, '0')
-}
-
-// One bare address. "Name <a@b.c>" or a list would reach the same mailbox under another key.
-const BARE_ADDRESS = /^[^\s<>,;:"()[\]\\@]+@[^\s<>,;:"()[\]\\@]+$/
-
-function normalizeEmail(email: string): string | null {
-  const normalized = email.trim().toLowerCase()
-  return normalized.length <= 254 && BARE_ADDRESS.test(normalized) ? normalized : null
 }
 
 export function createOtpEmail(config: OtpEmailConfig) {

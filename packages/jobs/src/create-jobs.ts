@@ -3,7 +3,7 @@ import type { Querier } from '@openprim/db'
 import { isD1Client } from '@openprim/db/locking'
 import type { PortableQuerier } from '@openprim/db/sqlite/d1'
 import { and, desc, eq, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm'
-import { checkJob, codeOf, isFinal, JobRejectedError, report, type JobHandlers, type JobResult, type OnJobError } from './handlers.js'
+import { checkJob, codeOf, isFinal, JobRejectedError, report, runJob, type JobHandlers, type JobResult, type OnJobError } from './handlers.js'
 import { outboxTable } from './outbox.js'
 import { jobsTable, type JobRow } from './schema.js'
 
@@ -66,7 +66,11 @@ export type Jobs<Schemas extends Record<string, StandardSchemaV1> = Record<strin
 }
 
 const TRIES = 5
-/** An earlier version marked the jobs that it was running. They get as long as every other job before they start again. */
+const A_DAY_IN_MINUTES = 24 * 60
+/**
+ * An earlier version marked the jobs that it was running as `processing`. They get as long as every other job before they start again, and
+ * keep that mark until then, because the old server only completes a job that has it.
+ */
 const TAKEN_OVER = 'JOB_TAKEN_OVER'
 const WAITING = ['pending', 'processing']
 
@@ -79,16 +83,19 @@ export function createJobs<Schemas extends Record<string, StandardSchemaV1>, S e
   // The queries mean the same on Postgres and D1, so they are written once, with the types of PostgreSQL.
   const db = client as Querier<S>
   const known = handlers as unknown as JobHandlers
+  const triesOf = (type: string) => (Object.hasOwn(known, type) ? known[type]!.tries : undefined) ?? TRIES
   const waitsInOutbox = and(isNull(outboxTable.processedAt), inArray(outboxTable.eventType, Object.keys(handlers)))
 
   /** One statement, so that a second server finds it either taken or not. */
   async function takeFromOutbox(): Promise<void> {
-    if (Object.keys(handlers).length === 0) return
+    const types = Object.keys(handlers)
+    if (types.length === 0) return
+    const tries = sql.join(types.map((type) => sql`when ${type} then ${triesOf(type)}::integer`), sql` `)
     await db.execute(sql`
       with waiting as (select ${outboxTable.id} from ${outboxTable} where ${waitsInOutbox} for update skip locked),
       taken as (update ${outboxTable} set processed_at = now() where ${outboxTable.id} in (select id from waiting) returning *)
       insert into ${jobsTable} (id, type, payload, status, scheduled_for, attempts, max_attempts, created_at)
-      select id, event_type, payload, 'pending', least(created_at, ${new Date().toISOString()}::timestamptz), 0, ${TRIES}::integer, created_at from taken
+      select id, event_type, payload, 'pending', least(created_at, ${new Date().toISOString()}::timestamptz), 0, case event_type ${tries} end, created_at from taken
       on conflict (id) do nothing`)
   }
 
@@ -100,10 +107,12 @@ export function createJobs<Schemas extends Record<string, StandardSchemaV1>, S e
     const due = db.select({ id: jobsTable.id }).from(jobsTable)
       .where(and(inArray(jobsTable.status, WAITING), lt(jobsTable.scheduledFor, dueBefore))).orderBy(jobsTable.scheduledFor).limit(1)
     const next = onD1 ? due : due.for('update', { skipLocked: true })
+    const mark = sql.raw(`'${TAKEN_OVER}'`)
+    const runsElsewhere = sql`${jobsTable.status} = 'processing' and coalesce(${jobsTable.lastError}, '') <> ${mark}`
     const [row] = await db.update(jobsTable).set({
-      status: 'pending',
-      attempts: sql`case when ${jobsTable.status} = 'processing' then ${jobsTable.attempts} else ${jobsTable.attempts} + 1 end`,
-      lastError: sql`case when ${jobsTable.status} = 'processing' then ${sql.raw(`'${TAKEN_OVER}'`)} end`,
+      status: sql`case when ${runsElsewhere} then 'processing' else 'pending' end`,
+      attempts: sql`case when ${runsElsewhere} then ${jobsTable.attempts} else ${jobsTable.attempts} + 1 end`,
+      lastError: sql`case when ${runsElsewhere} then ${mark} end`,
       scheduledFor: new Date(Date.now() + maxSeconds * 1000),
     }).where(eq(jobsTable.id, sql`${next}`)).returning()
     return row
@@ -116,20 +125,26 @@ export function createJobs<Schemas extends Record<string, StandardSchemaV1>, S e
     if (changed.length === 0) console.warn(`the job ${row.type} (${row.id}) took longer than ${maxSeconds} seconds and has started again`)
   }
 
+  /** 2, 4, 8 minutes and so on. `attempts` also counts what was no failure, so this goes by the tries that are left. */
+  function waitingTime({ type, attempts, maxAttempts }: JobRow): number {
+    const failures = Math.max(1, triesOf(type) - (maxAttempts - attempts))
+    return Math.min(2 ** failures, A_DAY_IN_MINUTES) * 60_000
+  }
+
   async function runOne(row: JobRow): Promise<boolean> {
     const job = { id: row.id, type: row.type, attempt: row.attempts }
     let result: JobResult
     try {
       if (row.attempts > row.maxAttempts) throw new JobRejectedError('JOB_TIMED_OUT', 'its last try never came to an end')
       const { handler, data } = await checkJob(known, row.type, row.payload)
-      result = await handler.run(data, job)
+      result = await runJob(handler, data, job)
     } catch (error) {
       const final = isFinal(error) || row.attempts >= row.maxAttempts
       await settle(row, {
         lastError: codeOf(error),
         ...(final
           ? { status: 'failed', failedAt: new Date() }
-          : { scheduledFor: new Date(Date.now() + 2 ** row.attempts * 60_000) }),
+          : { scheduledFor: new Date(Date.now() + waitingTime(row)) }),
       })
       await report(onError, error, { ...job, final })
       return false
@@ -142,15 +157,17 @@ export function createJobs<Schemas extends Record<string, StandardSchemaV1>, S e
   }
 
   const statement: Jobs['statement'] = async (type, data, { id = crypto.randomUUID(), at = new Date() } = {}) => {
-    const { handler } = await checkJob(known, type, data)
-    // What was given and not what the schema made of it, because the schema sees it again before the job runs.
-    if (JSON.stringify(data) === undefined) throw new TypeError('the data of a job has to be something that JSON can hold')
+    const text = JSON.stringify(data)
+    if (text === undefined) throw new TypeError('the data of a job has to be something that JSON can hold')
+    // Checked the way it comes back from the database. A `Date` is a text then, and would fail in every run.
+    await checkJob(known, type, JSON.parse(text))
+    // Saved is what was given and not what the schema made of it, because the schema sees it again before the job runs.
     return {
       id,
       // The clock of this server, because `run` compares with it. The one of the database can be a moment ahead.
       sql: sql`insert into ${jobsTable} (id, type, payload, status, scheduled_for, attempts, max_attempts, created_at)
         values (${id}, ${type}, ${sql.param(data, jobsTable.payload)}, 'pending', ${sql.param(at, jobsTable.scheduledFor)}, 0,
-          ${handler.tries ?? TRIES}, ${sql.param(new Date(), jobsTable.createdAt)})
+          ${triesOf(type)}, ${sql.param(new Date(), jobsTable.createdAt)})
         on conflict (id) do nothing`,
     }
   }

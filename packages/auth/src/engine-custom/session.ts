@@ -19,6 +19,8 @@ export type AccessClaims = {
   sv: number
   iat: number
   exp: number
+  /** Which renewal this token belongs to. Missing on the first one of a session, and on one for a request beside a renewal. */
+  jti?: string
 }
 
 const jsonToBase64Url = (value: unknown): string => toBase64Url(enc.encode(JSON.stringify(value)))
@@ -105,6 +107,7 @@ export async function verifySession(
       sv: raw.sv,
       iat: raw.iat,
       exp: raw.exp,
+      ...(typeof raw.jti === 'string' && raw.jti ? { jti: raw.jti } : {}),
     }
   } catch {
     return null

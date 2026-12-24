@@ -109,6 +109,13 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('jobs on %s', (name
     expect(await db.select().from(jobsTable)).toEqual([])
   })
 
+  it('refuses data that is something else once it was saved, such as a Date', async () => {
+    const date: StandardSchemaV1<{ at: Date }> = { '~standard': { version: 1, vendor: 'test', validate: (value) =>
+      (value as { at: unknown }).at instanceof Date ? { value: value as { at: Date } } : { issues: [{ message: 'not a date', path: ['at'] }] } } }
+    const jobs = createJobs({ db, handlers: { remind: { schema: date, run: () => {} } } })
+    await expect(jobs.add(db, 'remind', { at: new Date() })).rejects.toMatchObject({ code: 'JOB_PAYLOAD_INVALID', message: 'the data does not fit: at' })
+  })
+
   it('adds a job with an ID of your own only once', async () => {
     const jobs = create()
     const id = crypto.randomUUID()
@@ -136,6 +143,39 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('jobs on %s', (name
     expect(ran.map(({ attempt }) => attempt)).toEqual([1, 2, 3, 4, 5])
     expect(errors).toEqual([1, 2, 3, 4, 5].map((attempt) => [away, { id, type: 'double', attempt, final: attempt === 5 }]))
     expect(await jobs.nextDue()).toBeNull()
+  })
+
+  it('waits 2 minutes after a first failure, also when the job ran often before or was given new tries', async () => {
+    const jobs = create()
+    const id = await jobs.add(db, 'double', { n: 1 })
+    const no = () => { throw new Error('no') }
+    const wait = async () => (await row(id)).scheduledFor.getTime() - Date.now()
+    for (let turn = 0; turn < 20; turn++) {
+      work = () => ({ again: new Date(0) })
+      expect(await jobs.run()).toEqual({ done: 1, failed: 0 })
+      later(5)
+    }
+    work = no
+    expect(await jobs.run()).toEqual({ done: 0, failed: 1 })
+    expect(await wait()).toBe(2 * MINUTE)
+
+    later(3 * MINUTE)
+    work = () => { throw new TerminalJobError('gone') }
+    await jobs.run()
+    expect(await jobs.retry(id)).toBe(true)
+    work = no
+    expect(await jobs.run()).toEqual({ done: 0, failed: 1 })
+    expect(await wait()).toBe(2 * MINUTE)
+  })
+
+  it('never waits longer than a day', async () => {
+    const jobs = create({ tries: 60 })
+    const id = await jobs.add(db, 'double', { n: 1 })
+    await db.update(jobsTable).set({ attempts: 58 }).where(eq(jobsTable.id, id))
+    later(0)
+    work = () => { throw new Error('no') }
+    expect(await jobs.run()).toEqual({ done: 0, failed: 1 })
+    expect((await row(id)).scheduledFor.getTime() - Date.now()).toBe(24 * 60 * MINUTE)
   })
 
   it('has as many tries as you say, and ends at once when another try can not help', async () => {
@@ -221,6 +261,22 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('jobs on %s', (name
     expect(await jobs.run()).toEqual({ done: 1, failed: 0 })
     expect(await row(id)).toMatchObject({ status: 'completed', lastError: null })
     expect(errors).toEqual([])
+  })
+
+  it('is done when the handler returns something else, such as the answer of a provider', async () => {
+    const jobs = create()
+    const id = await jobs.add(db, 'double', { n: 1 })
+    work = () => ({ id: 'mail-1' }) as never
+    expect(await jobs.run()).toEqual({ done: 1, failed: 0 })
+    expect(await row(id)).toMatchObject({ status: 'completed' })
+  })
+
+  it('counts a try as failed when it wants to run again at a time that is none', async () => {
+    const jobs = create()
+    const id = await jobs.add(db, 'double', { n: 1 })
+    work = () => ({ again: new Date(Number.NaN) })
+    expect(await jobs.run()).toEqual({ done: 0, failed: 1 })
+    expect(await row(id)).toMatchObject({ status: 'pending', attempts: 1, lastError: 'TypeError' })
   })
 
   it('starts a job again when its server stopped, and the first try can not finish it any more', async () => {
@@ -322,8 +378,10 @@ describe('what waits in the tables of an earlier version', () => {
     const { jobs, ran } = recorder()
     expect((await jobs.nextDue())!.getTime()).toBeLessThan(Date.now())
     expect(await jobs.run()).toEqual({ done: 0, failed: 0 })
-    // The old worker comes to its end meanwhile, the way it always did.
-    await db.execute(sql`UPDATE jobs SET status = 'completed', processed_at = now() WHERE id = ${await finished}`)
+    expect(await jobs.cancel(db, (await plain)!)).toBe(false) // it may be running
+    // The old server comes to its end meanwhile. With a lease, it completes a job only when that still says `processing`.
+    const { rows } = await db.execute(sql`UPDATE jobs SET status = 'completed', processed_at = now() WHERE id = ${await finished} AND status = 'processing' RETURNING id`)
+    expect(rows).toHaveLength(1)
     later(16 * MINUTE)
     expect(await jobs.run()).toEqual({ done: 2, failed: 0 })
     expect(ran.map(([id]) => id).sort()).toEqual([await plain, await leased].sort())
@@ -355,5 +413,15 @@ describe('what waits in the tables of an earlier version', () => {
     const next = await add({ n: 5 })
     expect(await jobs.run()).toEqual({ done: 1, failed: 0 })
     expect(ran.at(-1)).toEqual([next.id, 10])
+  })
+
+  it('tries what waits in the outbox as often as its handler says', async () => {
+    const event = (eventType: string) => insertOutboxRow(db, { aggregateType: 'order', aggregateId: 'o-1', eventType, payload: { n: 1 } })
+    const [once, often] = [await event('once'), await event('often')]
+    const run = () => { throw new Error('no') }
+    const jobs = createJobs({ db, outbox: true, handlers: { once: { schema: doubled, tries: 1, run }, often: { schema: doubled, run } } })
+    expect(await jobs.run()).toEqual({ done: 0, failed: 2 })
+    expect((await jobs.failed()).items).toMatchObject([{ id: once.id, attempts: 1 }])
+    expect(await db.select().from(jobsTable).where(eq(jobsTable.id, often.id))).toMatchObject([{ status: 'pending', maxAttempts: 5 }])
   })
 })

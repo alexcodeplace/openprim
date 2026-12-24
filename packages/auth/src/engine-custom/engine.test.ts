@@ -196,7 +196,8 @@ describe('createCustomEngine', () => {
     const oldRt = signIn.refreshToken
 
     const rotated = await rotateRefreshToken(db, customAuthSchema, oldRt, [JWT_SECRET])
-    expect(rotated.kind).toBe('rotated')
+    if (rotated.kind !== 'rotated') throw new Error('expected a rotation')
+    await expect(engine.verifySession(rotated.accessToken)).resolves.not.toBeNull()
 
     await db.execute(sql`
       UPDATE user_sessions

@@ -4,7 +4,7 @@ import {
   definitionD1Contribution,
   definitionD1Reads,
   prepareDefinitionMutationD1,
-  type ContentDefinitionD1ChangeDependencies,
+  type DefinitionD1Dependencies,
   type D1DefinitionDb,
 } from './definition-change-d1.js'
 import {
@@ -18,14 +18,13 @@ import {
 import { ContentDefinitionError, type CodeContentType } from './registry.js'
 import type { CodeContentStatus } from './status.js'
 
-export type ContentBackupRestoreD1Dependencies = ContentDefinitionD1ChangeDependencies
 type RestoreSources = { codeTypes?: readonly CodeContentType[]; codeStatuses?: readonly CodeContentStatus[] }
 
 export async function preparePreviewContentBackupRestoreD1(
   db: D1DefinitionDb,
   actor: Actor,
   manifest: ContentBackupManifest,
-  deps: ContentBackupRestoreD1Dependencies,
+  deps: DefinitionD1Dependencies,
   destructive: ContentDestructiveDependencies,
   sources: RestoreSources = {},
 ): Promise<D1PreparedContribution<ContentBackupRestorePreview>> {
@@ -39,7 +38,7 @@ export async function prepareRestoreContentBackupD1(
   db: D1DefinitionDb,
   actor: Actor,
   input: ContentBackupRestoreInput,
-  deps: ContentBackupRestoreD1Dependencies,
+  deps: DefinitionD1Dependencies,
   destructive: ContentDestructiveDependencies,
   sources: RestoreSources = {},
 ): Promise<D1PreparedContribution<ContentBackupRestoreResult>> {
