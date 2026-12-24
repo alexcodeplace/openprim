@@ -1,9 +1,8 @@
 import { system } from '@openprim/util/actor'
 import { managesOrders } from '../permission.js'
 import type { OrderActor } from '../types.js'
-import type { TaxRateEvidence } from '@openprim/tax/line-pricing'
 import type { BindOrderFinanceInput, OrderAccountFunding, OrderFinanceItemInput, OrderPaymentEvidence,
-  OrderRefundEvidence, RequestOrderRefundInput } from './types.js'
+  OrderRefundEvidence, OrderTaxRate, RequestOrderRefundInput } from './types.js'
 import { readCursor } from '../cursor.js'
 import { invalid } from './errors.js'
 
@@ -58,7 +57,7 @@ export function actor(value: OrderActor): Caller {
   return { userId: isAdmin && value.userId === system.userId ? undefined : uuid(value.userId, 'actor.userId'),
     vendorId: value.vendorId === undefined ? undefined : text(value.vendorId, 'actor.vendorId'), isAdmin }
 }
-export function evidenceRate(value: TaxRateEvidence): TaxRateEvidence {
+export function evidenceRate(value: OrderTaxRate): OrderTaxRate {
   object(value, 'rate')
   return { basisPoints: integer(value.basisPoints, 'rate.basisPoints', 1_000_000, 0),
     jurisdiction: text(value.jurisdiction, 'rate.jurisdiction', 128), ruleRef: text(value.ruleRef, 'rate.ruleRef', 256) }

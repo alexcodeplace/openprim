@@ -64,7 +64,6 @@
   },
   "dependencies": {
     "@openprim/billing": "workspace:^",
-    "@openprim/commerce-cart": "workspace:^",
     "@openprim/commerce-catalog": "workspace:^",
     "@openprim/commerce-fulfillment": "workspace:^",
     "@openprim/commerce-orders": "workspace:^",
@@ -79,6 +78,7 @@
     "drizzle-orm": "catalog:"
   },
   "devDependencies": {
+    "@openprim/commerce-cart": "workspace:*",
     "@electric-sql/pglite": "catalog:",
     "@tooling/tsdown-config": "workspace:*",
     "@tooling/vitest-config": "workspace:^",

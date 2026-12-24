@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it, vi, onTestFinished } from 'vitest'
+import { afterEach, describe, expect, expectTypeOf, it, vi, onTestFinished } from 'vitest'
 import { PGlite } from '@electric-sql/pglite'
 import { drizzle } from 'drizzle-orm/pglite'
 import type { Querier } from '@openprim/db'
-import { EvaluationError, type AIEvaluationAdapter } from '@openprim/ai/evaluation'
+import { EvaluationError, type AIEvaluationAdapter, type EvaluationErrorCode } from '@openprim/ai/evaluation'
 import { createMockEvaluation } from '@openprim/ai/mock'
-import { decisionModerator, type CommentDecisionModeratorOptions } from './moderation-decision.js'
+import type { DecisionErrorCode } from './decision-model.js'
+import { decisionModerator, type CommentDecisionAdapter, type CommentDecisionModeratorOptions } from './moderation-decision.js'
 import { getById, moderate, post } from './store.js'
 import { commentsSchema, commentsTableSql, type CommentsSchema } from './schema.js'
 
@@ -144,7 +145,7 @@ describe('untrusted answers and classifier control', () => {
 
   it('preserves structured provider errors on direct calls without a second attempt', async () => {
     const evaluate = vi.fn(async () => { throw new EvaluationError('rate_limit', { provider: 'fixture', retryAfterMs: 1000 }) })
-    await expect(decisionModerator({ provider: 'fixture', evaluate }, options()).classify(input())).rejects.toMatchObject({ code: 'rate_limit', retryAfterMs: 1000 })
+    await expect(decisionModerator({ evaluate }, options()).classify(input())).rejects.toMatchObject({ code: 'rate_limit', retryAfterMs: 1000 })
     expect(evaluate).toHaveBeenCalledTimes(1)
   })
 
@@ -154,7 +155,7 @@ describe('untrusted answers and classifier control', () => {
     const evaluate: AIEvaluationAdapter['evaluate'] = request => {
       signal = request.signal; return new Promise(() => {})
     }
-    const pending = decisionModerator({ provider: 'fixture', evaluate }, { ...options(), timeoutMs: 20 }).classify(input())
+    const pending = decisionModerator({ evaluate }, { ...options(), timeoutMs: 20 }).classify(input())
     const rejected = expect(pending).rejects.toMatchObject({ code: 'COMMENT_MODERATION' })
     await vi.advanceTimersByTimeAsync(21); await rejected
     expect(signal?.aborted).toBe(true)
@@ -167,6 +168,53 @@ describe('untrusted answers and classifier control', () => {
     await expect(decisionModerator(adapter, options()).classify(input(), { signal: controller.signal, timeoutMs: 50 }))
       .rejects.toMatchObject({ code: 'COMMENT_MODERATION' })
     expect(adapter.evaluate).not.toHaveBeenCalled()
+  })
+})
+
+describe('without @openprim/ai installed', () => {
+  // `pnpm typecheck` fails here when the two packages no longer fit together.
+  it('takes every evaluation adapter of @openprim/ai, and knows all its error codes', () => {
+    expectTypeOf<AIEvaluationAdapter>().toExtend<CommentDecisionAdapter>()
+    expectTypeOf<DecisionErrorCode>().toEqualTypeOf<EvaluationErrorCode>()
+  })
+
+  it('takes an adapter of your own', async () => {
+    const evaluate = vi.fn(async ({ model }: { model: string }) => ({ model, answers: { spam: { type: 'boolean' as const, probability: 0.7 } } }))
+    expect(await decisionModerator({ evaluate }, options()).classify(input())).toEqual({ status: 'spam' })
+  })
+
+  it('takes structured instructions, and what true and false mean', async () => {
+    const question = { type: 'boolean' as const, instructions: { ask: 'Is it spam?', hints: ['links', 'prices'] }, criteria: { true: 'It sells something', false: 'It talks about the article' } }
+    const adapter = adapterReturning(answer(0.1))
+    expect(await decisionModerator(adapter, { ...options(), question }).classify(input())).toEqual({ status: 'published' })
+    expect(vi.mocked(adapter.evaluate).mock.calls[0]?.[0].questions).toEqual({ spam: question })
+  })
+
+  const loop: Record<string, unknown> = {}; loop.self = loop
+  it.each([
+    { criteria: { true: 'It sells something' } }, { criteria: { true: 'a', false: 'b', maybe: 'c' } }, { criteria: { true: ' ', false: 'b' } }, { criteria: null },
+    { extra: true }, { instructions: loop }, { instructions: [, 'a'] }, { instructions: { at: new Date(0) } }, { instructions: { count: NaN } }, { instructions: { ask: () => 'x' } },
+  ])('refuses the question %#', (change) => {
+    expect(() => decisionModerator(mock(0.9), { ...options(), question: { ...options().question, ...change } } as never)).toThrow()
+  })
+
+  it('runs no getter of a question or of an answer', async () => {
+    const getter = vi.fn(() => 'boolean')
+    const question = Object.defineProperty({ ...options().question }, 'instructions', { enumerable: true, get: getter })
+    expect(() => decisionModerator(mock(0.9), { ...options(), question })).toThrow()
+    const spam = Object.defineProperty({ probability: 0.1 }, 'type', { enumerable: true, get: getter })
+    await expect(decisionModerator(adapterReturning({ ...answer(0.1), answers: { spam } }), options()).classify(input())).rejects.toMatchObject({ code: 'COMMENT_MODERATION' })
+    expect(getter).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    Object.assign(new Error('PrivateName'), { code: 'rate_limit' }),
+    { name: 'EvaluationError', code: 'something_else', retryable: false, provider: 'fixture', submission: 'not_sent' },
+    { name: 'EvaluationError', code: 'rate_limit', retryable: false, provider: 'fixture', submission: 'not_sent' },
+    { name: 'EvaluationError', code: 'http', retryable: false, provider: 'fixture', submission: 'responded', httpStatus: 9000 },
+  ])('keeps an error that only looks like one of @openprim/ai to itself %#', async (error) => {
+    const evaluate = vi.fn(async () => { throw error })
+    await expect(decisionModerator({ evaluate }, options()).classify(input())).rejects.toMatchObject({ code: 'COMMENT_MODERATION', detail: 'decision moderation failed' })
   })
 })
 

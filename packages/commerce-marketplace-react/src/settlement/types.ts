@@ -1,13 +1,29 @@
 import type { ReactNode } from 'react'
-import type { AccountBalance } from '@openprim/ledger/accounts'
 import type { VendorProfile, VendorEarningPage, VendorPayoutPage, VendorDestinationView,
   VendorListInput, VendorApplicationInput, VendorShippingInput, RequestVendorPayoutInput } from '@openprim/commerce-marketplace/settlement'
 import type { VendorBindingError } from './errors.js'
 
+/** What one account of the seller holds. `getAccountBalance` of `@openprim/ledger` answers with the same type. */
+export interface VendorBalance {
+  account: {
+    id: string
+    ownerRef: string
+    purpose: string
+    currency: string
+    kind: 'cash' | 'credit'
+    status: 'active' | 'frozen'
+    createdAt: Date
+  }
+  pendingMinor: bigint
+  maturedMinor: bigint
+  carriedDebtMinor: bigint
+  withdrawableMinor: bigint
+  lifetimeEarnedMinor: bigint
+}
 export interface VendorWorkspaceRequest { earnings?: VendorListInput; payouts?: VendorListInput }
 export interface VendorWorkspace {
   profile: VendorProfile | null
-  balances: AccountBalance[]
+  balances: VendorBalance[]
   earnings: VendorEarningPage
   payouts: VendorPayoutPage
   destinations: VendorDestinationView[]

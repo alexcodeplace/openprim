@@ -63,8 +63,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@openprim/util": "workspace:^",
-    "@openprim/mail": "workspace:^"
+    "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
     "drizzle-orm": "catalog:"
@@ -75,8 +74,8 @@
     }
   },
   "devDependencies": {
-    "@openprim/db": "workspace:*",
     "@openprim/mail": "workspace:*",
+    "@openprim/db": "workspace:*",
     "@electric-sql/pglite": "catalog:",
     "@tooling/tsdown-config": "workspace:*",
     "@tooling/vitest-config": "workspace:^",
