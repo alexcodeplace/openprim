@@ -1,3 +1,4 @@
+import { useLayoutEffect } from 'react'
 import { render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 
@@ -63,6 +64,19 @@ describe('useCheckoutConfirm', () => {
     await reachAwaitingPayment()
     screen.getByText('confirm').click()
     await waitFor(() => expect(confirmMock).toHaveBeenCalledWith({ returnUrl: RETURN_URL }))
+  })
+
+  it('takes a click that comes in the moment the form appears', async () => {
+    confirmMock.mockResolvedValue({ kind: 'succeeded' })
+    function Eager() {
+      const { phase, submit } = useCheckout()
+      const { confirm } = useCheckoutConfirm()
+      useLayoutEffect(() => { if (phase === 'awaiting_payment') void confirm({ returnUrl: RETURN_URL }) }, [confirm, phase])
+      return <button onClick={() => void submit({ cartId: 'c1', priceMode: 'inclusive', currency: 'USD', buyerCountry: 'US' })}>submit</button>
+    }
+    render(<CheckoutProvider client={cardClient(vi.fn().mockResolvedValue({ status: 'charging' }))} cartId="c1"><Eager /></CheckoutProvider>)
+    screen.getByText('submit').click()
+    await waitFor(() => expect(confirmMock).toHaveBeenCalledTimes(1))
   })
 
   it('client-succeeded → settling (NOT paid) — server poll owns money-truth', async () => {
