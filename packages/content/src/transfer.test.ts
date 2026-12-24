@@ -56,6 +56,15 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
   }
   const seen = async () => ({ entry: await getEntry(to.db, admin, { id }), fields: (await getValues(there, { type: 'content', id })).values })
 
+  /** The file with one of its entries. */
+  const partOf = ({ fields: own, ...file }: ContentArchive, ref: string): ContentArchive => {
+    const only = <Item extends { sourceRef: { entityId: string } }>(items: readonly Item[] | undefined) => (items ?? []).filter(({ sourceRef }) => sourceRef.entityId === ref)
+    return {
+      ...file, terms: [], revisions: [], entries: file.entries.filter((entry) => entry.id === ref),
+      fields: { ...own!, entities: only(own!.entities), revisions: only(own!.revisions), blockDocuments: only(own!.blockDocuments) },
+    }
+  }
+
   it('brings entries with their fields, blocks and versions, shows all of it at once, and takes it back', async () => {
     const file = await read()
     expect(await previewImport(to.db, admin, file, options)).toMatchObject({ conflicts: [], counts: { types: 1, entries: 1, revisions: 1 }, fields: { conflicts: [], counts: { entities: 1, blockDocuments: 1 } } })
@@ -139,11 +148,7 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
 
   it('takes new entries to a site with the same types and groups without a conflict, and adds no fields to an entry that is kept', async () => {
     const third = await saveEntry(from.db, admin, null, { type: 'article', slug: 'third', title: 'Third', body: '' }, editing), ref = third.entry.id
-    const whole = await read(), only = <Item extends { sourceRef: { entityId: string } }>(items: readonly Item[] | undefined) => (items ?? []).filter(({ sourceRef }) => sourceRef.entityId === ref)
-    const part = ({ fields: own, ...file }: ContentArchive): ContentArchive => ({
-      ...file, terms: [], revisions: [], entries: file.entries.filter((entry) => entry.id === ref),
-      fields: { ...own!, entities: only(own!.entities), revisions: only(own!.revisions), blockDocuments: only(own!.blockDocuments) },
-    })
+    const whole = await read(), part = (file: ContentArchive) => partOf(file, ref)
     expect(await previewImport(to.db, admin, part(whole), options)).toMatchObject({ conflicts: [], fields: { conflicts: [] } })
     await publishImport(to.db, admin, (await stage(part(whole))).id, options)
     const moved = await loadEntry(to.db, admin, ref, editing)
@@ -157,6 +162,20 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
 
     const foreign = { ...later, fields: { ...later.fields!, entities: later.fields!.entities!.map((entity) => ({ ...entity, sourceRef: { ...entity.sourceRef, entityId: id } })) } }
     await expect(startImport(to.db, admin, foreign, { ...options, onConflict: 'replace' })).rejects.toMatchObject({ code: 'validation', field: 'fields' })
+  }, 90_000)
+
+  it('gives an entry that it replaces the fields and blocks of the file, also when there are none', async () => {
+    const { entry: { id: ref } } = await saveEntry(from.db, admin, null, { type: 'article', slug: 'bare', title: 'Bare', body: '' }, editing), file = await read()
+    await publishImport(to.db, admin, (await stage(partOf(file, ref))).id, options)
+    const { version } = (await loadEntry(to.db, admin, ref, editing))!
+    await saveEntry(to.db, admin, ref, { fields: { about: { lead: 'Mine' } }, blocks }, { ...editing, version })
+    const withFields = async () => { const { fields: values, blocks: { roots } } = (await loadEntry(to.db, admin, ref, editing))!; return { values, roots } }
+    const mine = await withFields(), job = await stage(file, { onConflict: 'replace' })
+    expect(mine.roots).toHaveLength(1)
+    await publishImport(to.db, admin, job.id, options)
+    expect(await withFields()).toEqual({ values: {}, roots: [] })
+    await undoImport(to.db, admin, job.id, options)
+    expect(await withFields()).toEqual(mine)
   }, 90_000)
 
   it('asks for the rights by the names that a type gives them', async () => {

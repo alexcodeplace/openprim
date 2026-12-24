@@ -34,6 +34,7 @@ import {
   type FieldsDestructiveEvent,
 } from './definition-lifecycle.js'
 import { toEntity, type EntityRef, type RecordRef } from './model.js'
+import { nextRevision } from './next-revision.js'
 import type { FieldsDb } from './one-write.js'
 import { assertReadOnlyBlocks } from './read-only.js'
 import { changeRecord, type FieldsRecordOptions } from './record-change.js'
@@ -393,9 +394,9 @@ async function assertGroupDependencies(db: FieldsReader, definition: FieldBlockD
 }
 function definitionRef(blockKey: string): EntityRef { return Object.freeze({ entityType: 'fields-block-definition', entityId: blockKey }) }
 
-function insertBlockDefinition(definition: FieldBlockDefinition, canonicalHash: string, now: string) {
+function insertBlockDefinition(definition: FieldBlockDefinition, revision: number, canonicalHash: string, now: string) {
   return sql`INSERT INTO field_block_definitions (key, origin, version, active, current_revision, canonical_hash, definition, created_at, updated_at)
-    VALUES (${definition.key}, 'db', 1, true, 1, ${canonicalHash}, ${JSON.stringify(definition)}, ${now}, ${now})`
+    VALUES (${definition.key}, 'db', 1, true, ${revision}, ${canonicalHash}, ${JSON.stringify(definition)}, ${now}, ${now})`
 }
 
 function insertBlockVersion(definition: FieldBlockDefinition, revision: number, canonicalHash: string, now: string) {
@@ -420,12 +421,13 @@ export async function createFieldBlock(tx: FieldsTransaction, definition: FieldB
   }
   const currentRows = await readCurrentRows(tx)
   if (currentRows.some((row) => row.key === normalized.key)) throw new FieldsLifecycleError('validation', 'block key already exists', normalized.key)
-  const candidateRow: CurrentBlockRow = { key: normalized.key, origin: 'db', version: 1, active: true, currentRevision: 1, canonicalHash, definition: normalized, shadowedDbVersion: null }
+  const revision = await nextRevision(tx, 'block', normalized.key)
+  const candidateRow: CurrentBlockRow = { key: normalized.key, origin: 'db', version: 1, active: true, currentRevision: revision, canonicalHash, definition: normalized, shadowedDbVersion: null }
   const merged = mergeCurrent([...currentRows, candidateRow], input.codeBlocks ?? [])
   validateDefinitionGraph(merged.blocks)
   const now = new Date().toISOString()
-  await tx.execute(insertBlockDefinition(normalized, canonicalHash, now))
-  await tx.execute(insertBlockVersion(normalized, 1, canonicalHash, now))
+  await tx.execute(insertBlockDefinition(normalized, revision, canonicalHash, now))
+  await tx.execute(insertBlockVersion(normalized, revision, canonicalHash, now))
   if (normalized.template) {
     const registry = await resolveFieldBlocks(tx, { codeBlocks: input.codeBlocks })
     await validateDefinitionTemplate(normalized, registry, context)
@@ -675,7 +677,8 @@ export async function prepareCreateFieldBlockD1(db: D1BlockDb, definition: Field
 
   const registry = await readBlockRegistryEvidenceD1(db)
   if (registry.rows.some(row => row.key === blockKey)) throw new FieldsLifecycleError('validation', 'block key already exists', blockKey)
-  const candidate: CurrentBlockRow = { key: blockKey, origin: 'db', version: 1, active: 1, currentRevision: 1,
+  const revision = await nextRevision(db, 'block', blockKey)
+  const candidate: CurrentBlockRow = { key: blockKey, origin: 'db', version: 1, active: 1, currentRevision: revision,
     canonicalHash, definition: JSON.stringify(normalized), shadowedDbVersion: null, hostSessionId: null }
   const dependencies = await blockCandidateEvidenceD1(db, registry.rows, candidate, context, code)
   const guard = prepareBlockEvidenceD1(db, sql`${registry.matches} AND ${noBlockDefinitionReceipt(operationId)}
@@ -683,9 +686,9 @@ export async function prepareCreateFieldBlockD1(db: D1BlockDb, definition: Field
   const evidence = dependencies.map(({ matches }) => prepareBlockEvidenceD1(db, matches))
   const now = new Date().toISOString()
   const result = resolvedCurrent(candidate)
-  const write = db.prepare(insertBlockDefinition(normalized, canonicalHash, now))
-  const immutable = db.prepare(insertBlockVersion(normalized, 1, canonicalHash, now))
-  const record = blockDefinitionReceiptWriteD1(db, command, result, 1, canonicalHash)
+  const write = db.prepare(insertBlockDefinition(normalized, revision, canonicalHash, now))
+  const immutable = db.prepare(insertBlockVersion(normalized, revision, canonicalHash, now))
+  const record = blockDefinitionReceiptWriteD1(db, command, result, revision, canonicalHash)
   const items = Object.freeze([guard, ...evidence, ...authority, write, immutable, record] as const)
   if (items.length > 900) throw new FieldsLifecycleError('too-large', 'block creation exceeds D1 batch capacity')
   return Object.freeze({ items, result })
@@ -1504,7 +1507,7 @@ async function describeBlockEditD1(db: D1BlockReader, current: NonNullable<Await
   if (intent.deleting) validateDefinitionGraph(mergeCurrent(registry.rows.filter(row => row.key !== blockKey), code).blocks)
   const changed = canonicalHash !== current.row.canonicalHash
   const version = positiveInt(current.block.version + 1, 'nextVersion')
-  const revision = positiveInt(immutable.revision + (changed ? 1 : 0), 'nextRevision')
+  const revision = positiveInt(changed ? await nextRevision(db, 'block', blockKey) : immutable.revision, 'nextRevision')
   const candidate: CurrentBlockRow = { ...current.row, version, active: intent.deactivate ? 0 : current.row.active,
     currentRevision: revision, canonicalHash, definition: JSON.stringify(proposed) }
   const { strategy } = intent
@@ -2042,7 +2045,7 @@ export async function applyFieldBlockChange(
       await assertGroupDependencies(tx, proposed)
       canonicalHash = await fieldsRequestHash(proposed)
       if (canonicalHash !== current.row.canonicalHash) {
-        currentRevision += 1
+        currentRevision = await nextRevision(tx, 'block', blockKey)
         await tx.execute(sql`INSERT INTO field_block_definition_versions (block_key, revision, canonical_hash, definition, origin, created_at) VALUES (${blockKey}, ${currentRevision}, ${canonicalHash}, ${JSON.stringify(proposed)}, 'db', ${new Date().toISOString()})`)
         definition = proposed
       }
