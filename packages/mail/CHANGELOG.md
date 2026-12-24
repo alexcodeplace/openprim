@@ -1,5 +1,12 @@
 # @openprim/mail
 
+## 0.5.4
+
+### Patch Changes
+
+- Updated dependencies [82d904d]
+  - @openprim/util@0.8.0
+
 ## 0.5.3
 
 ### Patch Changes

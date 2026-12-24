@@ -1,5 +1,12 @@
 # @openprim/ui-primitives
 
+## 0.4.2
+
+### Patch Changes
+
+- Updated dependencies [82d904d]
+  - @openprim/util@0.8.0
+
 ## 0.4.1
 
 ### Patch Changes
