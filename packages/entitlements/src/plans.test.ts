@@ -247,7 +247,12 @@ describe('assertRoom', () => {
 
   it('works only where the wait helps', async () => {
     await expect(plans.assertRoom(db as never, owner(), 'seats', async () => 0)).rejects.toMatchObject({ code: 'transaction-capability' })
-    await expect(db.transaction((tx) => plans.assertRoom(tx, owner(), 'seats', async () => 0), { isolationLevel: 'repeatable read' })).rejects.toThrow('read committed')
+    for (const isolationLevel of ['repeatable read', 'serializable'] as const) {
+      const count = vi.fn(async () => 0)
+      await expect(db.transaction((tx) => plans.assertRoom(tx, owner(), 'seats', count), { isolationLevel }), isolationLevel).rejects.toThrow('read committed')
+      expect(count).not.toHaveBeenCalled()
+    }
+    await db.transaction((tx) => plans.assertRoom(tx, owner(), 'seats', async () => 0), { isolationLevel: 'read committed' })
   })
 })
 
