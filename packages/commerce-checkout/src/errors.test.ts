@@ -22,6 +22,8 @@ describe('CheckoutValidationError', () => {
     })
     expect(publicError(new CheckoutValidationError('TOTAL_CHANGED'))).toEqual({ code: 'CHECKOUT_VALIDATION', status: 409, fields: [] })
 
+    expect(new CheckoutValidationError('TOTAL_CHANGED', undefined, undefined, 1200n).total).toBe(1200n)
+
     const stale = { removed: ['v1'], updated: [] }
     const e = new CheckoutValidationError('STALE_ITEMS', stale)
     expect(e.name).toBe('CheckoutValidationError')

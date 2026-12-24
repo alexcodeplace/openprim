@@ -92,6 +92,23 @@ describe.each(await bothDatabases())('the file with all content on %s', (name, {
     await expect(exportContent(db, system, { types: [] })).rejects.toMatchObject({ code: 'invalid' })
   })
 
+  it('has entries of a type that is not registered here, or that names no rights, and asks for the rights that it would get', async () => {
+    const file = (...more: string[]) => exportContent(db, having('content.export', ...more), { types: ['old', 'bare'], revisions: true })
+    await db.execute(sql`INSERT INTO content_type_definitions (key, origin, version, active, current_revision, canonical_hash, definition, created_at, updated_at)
+      VALUES ('bare', 'db', 1, true, 1, 'hash', '{}', '2026-03-01T10:00:00.000Z', '2026-03-01T10:00:00.000Z')`)
+    for (const type of ['old', 'bare']) {
+      const id = crypto.randomUUID()
+      await db.execute(sql`INSERT INTO content_entries (id, slug, type, title, body, status, visibility, author, created_at, updated_at, last_edited_by)
+        VALUES (${id}, ${type}, ${type}, 'Old', 'The text', 'draft', 'public', 'writer', '2026-03-01T10:00:00.000Z', '2026-03-01T10:00:00.000Z', 'writer')`)
+      await db.execute(sql`INSERT INTO content_password_credentials (entry_id, credential_version, credential, created_at, updated_at) VALUES (${id}, 'v1', 'hashed', '2026-03-01T10:00:00.000Z', '2026-03-01T10:00:00.000Z')`)
+    }
+    await expect(file()).rejects.toMatchObject(forbidden('readProtected, because entries have a password, of bare, old'))
+    await expect(file('old.readProtected', 'bare.readProtected')).rejects.toMatchObject(forbidden('of bare, old'))
+    const all = await file('old.readProtected', 'bare.readProtected', 'old.editOthers', 'bare.editOthers')
+    expect([all.entries.map(({ type }) => type).sort(), all.types!.length]).toEqual([['bare', 'old'], 1])
+    expect((await exportContent(db, system, { types: ['old', 'bare'], revisions: true })).entries).toHaveLength(2)
+  })
+
   it.runIf(name === 'D1')('was all true at one moment', async () => {
     const { id } = await entry('page', { title: 'Before' })
     let changed = false

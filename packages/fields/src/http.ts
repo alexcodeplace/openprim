@@ -66,6 +66,8 @@ const TEXTS = {
   FIELDS_FORBIDDEN: 'You may not do this.',
   FIELDS_NOT_FOUND: 'This is not there any more.',
   FIELDS_CHANGED: 'Something changed in the meantime. Please look at it again.',
+  FIELDS_BUSY: 'This could not be saved yet, because something else is being saved. Please try again in a moment.',
+  FIELDS_TOO_BIG: 'This is more than fits here. Please make it shorter.',
   FIELDS_OPERATION_REUSED: 'This is not the change that you looked at. Please look at it again.',
 }
 
