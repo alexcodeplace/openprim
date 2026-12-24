@@ -96,7 +96,8 @@ const TRUNCATED_FINISH = new Set(['MAX_TOKENS', 'LENGTH'])
  */
 function unusableAnswer(response: AIResponse): ProviderFailure {
   const upper = typeof response.finishReason === 'string' && response.finishReason !== '' ? response.finishReason.toUpperCase() : undefined
-  if (response.content.trim() === '') {
+  // A refusal can come without any text, whatever the types say.
+  if (typeof response.content !== 'string' || response.content.trim() === '') {
     return upper !== undefined && BLOCKED_FINISH.has(upper) ? { reason: 'blocked', status: upper as ProviderStatus } : { reason: 'empty' }
   }
   if (upper !== undefined && TRUNCATED_FINISH.has(upper)) return { reason: 'truncated', status: upper as ProviderStatus }

@@ -88,7 +88,7 @@ describe('translateTexts', () => {
   it('asks the next provider when an answer can not be read', async () => {
     const good = adapter()
     const unreadable: AIAdapter[] = [
-      adapter(() => '<html><p>Bad gateway</p></html>'), adapter(() => '{"a":"cut'), adapter(() => '{}'),
+      adapter(() => '<html><p>Bad gateway</p></html>'), adapter(() => '{"a":"cut'), adapter(() => '{}'), adapter(() => null as never),
       { provider: 'fixture', call: async () => { throw new GenerationResponseError('fixture', { reason: 'invalid_response' }) } },
     ]
     for (const bad of unreadable) {
