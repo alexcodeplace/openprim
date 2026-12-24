@@ -26,7 +26,7 @@ const INSIDE = [
   ['tax', ['TaxPricingError', 'InvalidVatRateError', 'InvalidVatDateError', 'NoRateForDateError', 'InvalidAmountError']],
   ['tenancy', ['ScopeViolationError']],
   ['uploads', ['PresignHeaderError']],
-  ['util', ['BudgetExceededError', 'ConfigError', 'InvalidInstantError', 'InvalidTimeZoneError', 'CacheHeaderError', 'IdempotencyValidationError', 'PreloadError', 'RelativeUrlError', 'HtmlTemplateContextError']],
+  ['util', ['BudgetExceededError', 'ConfigError', 'InvalidInstantError', 'InvalidTimeZoneError', 'CacheHeaderError', 'IdempotencyValidationError', 'PreloadError', 'RelativeUrlError', 'HtmlTemplateContextError', 'SecretBoxError']],
   // Something broke inside, such as a table, a stored value or the database.
   ['affiliate', ['PayoutLedgerMismatchError', 'PayoutFundingMigrationError', 'ReferralSettingsNotFoundError']],
   ['auth', ['PasswordHasherError']],
@@ -79,7 +79,7 @@ const INSIDE = [
   // Not decided yet. These packages get their list on their own.
   ['i18n-content', ['I18nContentError', 'UnknownLocaleError', 'InvalidFieldKeyError', 'InvalidEntityIdError']],
   ['comments', ['CommentValidationError', 'CommentNotFoundError', 'CommentAuthzError', 'CommentSanitizationError', 'CommentModerationError', 'CommentModerationConflictError', 'InvalidCursorError']],
-  ['content', ['ArchiveConflict', 'ContentAuthorizationError', 'ContentAuthzError', 'ContentExportError', 'ContentHeadlessError', 'ContentHierarchyError', 'ContentImportError', 'ContentLifecycleError', 'ContentMigrateError', 'ContentValidationError', 'ContentSanitizationError', 'ContentQueryError', 'ContentDefinitionError', 'ContentRouteError', 'SettingsValidationError', 'ContentStoreContractError', 'ContentNotFoundError', 'ContentConflictError', 'TermConflictError', 'TermCycleError', 'TermHasChildrenError', 'TermNotFoundError', 'TermValidationError']],
+  ['content', ['ArchiveConflict', 'ContentExportError', 'ContentHeadlessError', 'ContentHierarchyError', 'ContentImportError', 'ContentMigrateError', 'ContentDefinitionError', 'ContentRouteError', 'SettingsValidationError']],
 ]
 
 const PACKAGES = path.resolve(import.meta.dirname, '../packages')

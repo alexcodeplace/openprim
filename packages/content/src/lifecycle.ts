@@ -10,23 +10,30 @@ import {
   type ContentPermanentDeletePlan,
   type D1DefinitionPin,
 } from './hierarchy.js'
-import { canonicalContentMigrationHash } from './migrations/content-model.js'
+import { canonicalContentMigrationHash } from './canonical-hash.js'
 import type {
   ContentEntry,
   ContentMediaRef,
-  ContentPasswordAdapter,
   ContentRevision,
   ContentTemplateRegistry,
   ContentUpdatePatch,
   ContentVisibility,
   ContentWriteInput,
-  ProtectedContentRead,
   Sanitize,
   TermRef,
 } from './model.js'
 import { ContentDefinitionError, resolveContentType, resolveContentTypes, type ResolvedContentType } from './registry.js'
 import { assertActiveContentTransaction, type ContentSchemaValue, type ContentTransaction } from './schema.js'
 import { resolveContentStatus, resolveContentStatuses, type ResolvedContentStatus } from './status.js'
+
+const FOR_VISITORS: Partial<Record<ContentLifecycleErrorCode, { code: string; status: number }>> = {
+  validation: { code: 'CONTENT_INVALID', status: 422 },
+  'access-denied': { code: 'CONTENT_NOT_FOUND', status: 404 },
+  'not-found': { code: 'CONTENT_NOT_FOUND', status: 404 },
+  conflict: { code: 'CONTENT_ADDRESS_TAKEN', status: 409 },
+  'stale-version': { code: 'CONTENT_CHANGED', status: 409 },
+  'operation-conflict': { code: 'CONTENT_OPERATION_REUSED', status: 409 },
+}
 
 export type ContentLifecycleErrorCode =
   | 'validation'
@@ -39,6 +46,7 @@ export type ContentLifecycleErrorCode =
   | 'integrity'
 
 export class ContentLifecycleError extends Error {
+  get publicError() { return FOR_VISITORS[this.code] ?? null }
   override readonly name = 'ContentLifecycleError'
   constructor(readonly code: ContentLifecycleErrorCode, readonly detail: string, readonly field?: string) {
     super(`content lifecycle ${code}: ${detail}${field ? ` (${field})` : ''}`)
@@ -104,7 +112,8 @@ export interface ContentPermanentDeleteDependencies {
 
 export interface ContentD1PermanentDeleteDependencies {
   hooks?: ContentHooks
-  prepareEffects(
+  /** Your own statements for the same batch. */
+  prepareEffects?(
     db: Pick<D1Client, 'prepare'>,
     events: readonly Parameters<ContentOutbox['enqueue']>[1][],
   ): readonly D1BatchItem[] | Promise<readonly D1BatchItem[]>
@@ -119,7 +128,7 @@ export interface ContentAutosave {
   createdBy: string
 }
 
-interface ContentLifecycleReader {
+export interface ContentLifecycleReader {
   execute<Row extends Record<string, unknown> = Record<string, unknown>>(query: SQLWrapper): Promise<readonly Row[]>
 }
 
@@ -179,7 +188,7 @@ function plainObject(value: unknown): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new ContentLifecycleError('integrity', 'stored object is malformed')
   return value as Record<string, unknown>
 }
-function nonEmptyString(value: unknown, field: string, max: number): string {
+export function nonEmptyString(value: unknown, field: string, max: number): string {
   if (typeof value !== 'string') throw new ContentLifecycleError('validation', 'must be a string', field)
   const normalized = value.trim()
   if (!normalized || normalized.length > max) throw new ContentLifecycleError('validation', `must contain 1..${max} characters`, field)
@@ -188,6 +197,13 @@ function nonEmptyString(value: unknown, field: string, max: number): string {
 function nullableString(value: unknown, field: string, max: number): string | null {
   if (value === null) return null
   return nonEmptyString(value, field, max)
+}
+/** Without a version, the change is made on what is there now. */
+function versionDate(value: Date | undefined): Date | undefined {
+  return value === undefined ? undefined : exactDate(value, 'expectedUpdatedAt')
+}
+function assertVersion(before: ContentEntry, expected: Date | undefined): void {
+  if (expected && before.updatedAt.getTime() !== expected.getTime()) throw new ContentLifecycleError('stale-version', 'content changed after caller read it')
 }
 function exactDate(value: Date, field: string): Date {
   if (!(value instanceof Date) || Number.isNaN(value.getTime())) throw new ContentLifecycleError('validation', 'must be a valid Date', field)
@@ -250,10 +266,20 @@ async function termsForEntry(tx: ContentLifecycleReader, entryId: string): Promi
     WHERE et.entry_id = ${entryId} ORDER BY t.depth, t.name, t.id`)
   return rows.map((row) => Object.freeze({ id: row.id, taxonomy: row.taxonomy, slug: row.slug, name: row.name, parentId: row.parentId, depth: Number(row.depth) }))
 }
-async function readEntry(tx: ContentLifecycleReader, id: string): Promise<ContentEntry | undefined> {
+export async function readEntry(tx: ContentLifecycleReader, id: string): Promise<ContentEntry | undefined> {
   const rows = await tx.execute<EntryRow>(sql`SELECT ${ENTRY_SELECT} FROM content_entries WHERE id = ${id}`)
   if (!rows[0]) return undefined
   return entryBase(rows[0], await termsForEntry(tx, id))
+}
+export async function readEntriesById(tx: ContentLifecycleReader, ids: readonly string[]): Promise<ContentEntry[]> {
+  if (ids.length === 0) return []
+  const list = sql.join(ids.map((id) => sql`${id}`), sql`, `)
+  const rows = await tx.execute<EntryRow>(sql`SELECT ${ENTRY_SELECT} FROM content_entries WHERE id IN (${list})`)
+  const terms = await tx.execute<TermRef & { entryId: string }>(sql`
+    SELECT et.entry_id AS "entryId", t.id, t.taxonomy, t.slug, t.name, t.parent_id AS "parentId", t.depth
+    FROM content_entry_terms et INNER JOIN content_terms t ON t.id = et.term_id
+    WHERE et.entry_id IN (${list}) ORDER BY t.depth, t.name, t.id`)
+  return rows.map((row) => entryBase(row, terms.filter(({ entryId }) => entryId === row.id).map(({ entryId: _entryId, ...term }) => ({ ...term, depth: Number(term.depth) }))))
 }
 async function requireEntry(tx: ContentLifecycleReader, id: string): Promise<ContentEntry> {
   const entry = await readEntry(tx, id)
@@ -347,7 +373,7 @@ function initialStatus(type: ResolvedContentType, registry: readonly ResolvedCon
   if (!found) throw new ContentLifecycleError('integrity', 'content type has no active status')
   return found
 }
-async function resolveExactTypeStatus(tx: ContentLifecycleReader, entry: ContentEntry): Promise<{ type: ResolvedContentType; status: ResolvedContentStatus }> {
+export async function resolveExactTypeStatus(tx: ContentLifecycleReader, entry: ContentEntry): Promise<{ type: ResolvedContentType; status: ResolvedContentStatus }> {
   try {
     const [type, status] = await Promise.all([resolveContentType(tx, entry.type), resolveContentStatus(tx, entry.status)])
     if (entry.typeDefinitionRevision !== type.revision || entry.statusDefinitionRevision !== status.revision) {
@@ -556,7 +582,11 @@ async function normalizeWrite(
   if (mode === 'update' && Object.keys(candidate).length === 0) throw new ContentLifecycleError('validation', 'empty update patches are not allowed')
 
   const out: Partial<NormalizedWrite> = {}
-  if (mode === 'create' || Object.prototype.hasOwnProperty.call(candidate, 'slug')) out.slug = nonEmptyString(candidate.slug, 'slug', 200)
+  if (mode === 'create' || Object.prototype.hasOwnProperty.call(candidate, 'slug')) {
+    out.slug = nonEmptyString(candidate.slug, 'slug', 200)
+    // One part of an address, in any script.
+    if (/^\.{1,2}$|[\s/\\?#<>"'\p{Cc}]/u.test(out.slug)) throw new ContentLifecycleError('validation', 'must be one part of an address, without spaces, slashes or quotes', 'slug')
+  }
   if (mode === 'create' || Object.prototype.hasOwnProperty.call(candidate, 'title')) {
     if (type.supports.includes('title')) out.title = nonEmptyString(candidate.title, 'title', 300)
     else {
@@ -840,26 +870,26 @@ export async function createContentEntry(
 export async function updateContentEntry(
   tx: ContentTransaction,
   id: string,
-  input: { patch: ContentUpdatePatch; expectedUpdatedAt: Date; operationId: string },
+  input: { patch: ContentUpdatePatch; expectedUpdatedAt?: Date; operationId: string },
   principal: ContentPrincipal,
   deps: ContentWriteDependencies,
 ): Promise<ContentEntry> {
   assertActiveContentTransaction(tx)
   const operationId = nonEmptyString(input.operationId, 'operationId', 256)
-  const expectedUpdatedAt = exactDate(input.expectedUpdatedAt, 'expectedUpdatedAt')
+  const expectedUpdatedAt = versionDate(input.expectedUpdatedAt)
   const before = await requireEntry(tx, id)
   const { type, status } = await resolveExactTypeStatus(tx, before)
   authorizeContentAction({ principal, type, status, operation: 'edit', entry: before })
   const normalized = await normalizeWrite(tx, type, input.patch, deps, principal, 'update', id)
   await authorizeAuthorTransfer(before, normalized, principal, deps.authors)
-  const hash = await requestHash({ id, expectedUpdatedAt: expectedUpdatedAt.toISOString(), patch: normalized })
+  const hash = await requestHash({ id, expectedUpdatedAt: expectedUpdatedAt?.toISOString(), patch: normalized })
   const replay = await readReceipt(tx, operationId)
   if (replay) {
     const entry = await replayEntry(tx, replay, hash, principal)
     if (!entry) throw new ContentLifecycleError('operation-conflict', 'recorded update result is no longer available')
     return entry
   }
-  if (before.updatedAt.getTime() !== expectedUpdatedAt.getTime()) throw new ContentLifecycleError('stale-version', 'content changed after caller read it')
+  assertVersion(before, expectedUpdatedAt)
 
   const now = nextContentVersion(before)
   const termIds = normalized.termIds ?? before.terms.map((term) => term.id)
@@ -870,7 +900,7 @@ export async function updateContentEntry(
   await runBeforeCommit(deps.hooks, ctx)
   if (type.supports.includes('revisions')) await snapshotRevision(tx, before, principal.id)
   try {
-    const updated = await tx.execute<{ id: string }>(updateContentSql(proposed, expectedUpdatedAt))
+    const updated = await tx.execute<{ id: string }>(updateContentSql(proposed, before.updatedAt))
     if (updated.length !== 1) throw new ContentLifecycleError('stale-version', 'content changed during update')
   } catch (error) {
     if (isUniqueViolation(error)) throw new ContentLifecycleError('conflict', 'slug already exists for this content type', 'slug')
@@ -945,37 +975,37 @@ function statusLifecycleSql(proposed: ContentEntry, expected: Date): SQL {
 export async function transitionContent(
   tx: ContentTransaction,
   id: string,
-  input: ContentEntryTransitionInput & { expectedUpdatedAt: Date; operationId: string },
+  input: ContentEntryTransitionInput & { expectedUpdatedAt?: Date; operationId: string },
   principal: ContentPrincipal,
   deps: ContentTransitionDependencies,
 ): Promise<ContentEntry> {
   assertActiveContentTransaction(tx)
   const operationId = nonEmptyString(input.operationId, 'operationId', 256)
   const to = nonEmptyString(input.to, 'to', 128)
-  const expectedUpdatedAt = exactDate(input.expectedUpdatedAt, 'expectedUpdatedAt')
+  const expectedUpdatedAt = versionDate(input.expectedUpdatedAt)
   const before = await requireEntry(tx, id)
   const type = resolvedFrom(deps.types, before.type, 'type')
   const currentStatus = resolvedFrom(deps.statuses, before.status, 'status')
   if (before.typeDefinitionRevision !== type.revision || before.statusDefinitionRevision !== currentStatus.revision) throw new ContentLifecycleError('integrity', 'entry definition revisions do not match supplied registries')
-  const now = nextContentVersion(before)
-  const { target, scheduleAt, publishedAtInput, publicationDate } = transitionDecision(
-    before, type, currentStatus, { ...input, to }, principal, deps.statuses, deps.rules, new Date(),
-  )
-
-  const hash = await requestHash({ id, to, scheduleAt: scheduleAt?.toISOString(), publishedAt: publishedAtInput?.toISOString(), expectedUpdatedAt: expectedUpdatedAt.toISOString() })
+  authorizeContentAction({ principal, type, status: currentStatus, operation: 'edit', entry: before })
+  const hash = await requestHash({ id, to, scheduleAt: input.scheduleAt, publishedAt: input.publishedAt, expectedUpdatedAt })
   const replay = await readReceipt(tx, operationId)
   if (replay) {
     const entry = await replayEntry(tx, replay, hash, principal)
     if (!entry) throw new ContentLifecycleError('operation-conflict', 'recorded transition result is no longer available')
     return entry
   }
-  if (before.updatedAt.getTime() !== expectedUpdatedAt.getTime()) throw new ContentLifecycleError('stale-version', 'content changed after caller read it')
+  const now = nextContentVersion(before)
+  const { target, publicationDate } = transitionDecision(
+    before, type, currentStatus, { ...input, to }, principal, deps.statuses, deps.rules, new Date(),
+  )
+  assertVersion(before, expectedUpdatedAt)
   const proposed: ContentEntry = Object.freeze({ ...before, status: target.key, statusDefinitionRevision: target.revision, publishedAt: publicationDate, updatedAt: now, lastEditedBy: principal.id })
   const ctx = mutationContext(operationId, principal, type, before, proposed)
   await runValidateHooks(deps.hooks, ctx)
   await runBeforeCommit(deps.hooks, ctx)
   if (type.supports.includes('revisions')) await snapshotRevision(tx, before, principal.id)
-  const rows = await tx.execute<{ id: string }>(statusLifecycleSql(proposed, expectedUpdatedAt))
+  const rows = await tx.execute<{ id: string }>(statusLifecycleSql(proposed, before.updatedAt))
   if (rows.length !== 1) throw new ContentLifecycleError('stale-version', 'content changed during transition')
   await writeReceipt(tx, { operationId, kind: 'content:transition', entryId: id, requestHash: hash, principal, result: { id } })
   await enqueue(tx, deps.outbox, operationId, 'transitioned', id, now)
@@ -1002,7 +1032,7 @@ function simpleLifecycleTarget(
 async function simpleLifecycleStatus(
   tx: ContentTransaction,
   id: string,
-  input: { expectedUpdatedAt: Date; operationId: string },
+  input: { expectedUpdatedAt?: Date; operationId: string },
   principal: ContentPrincipal,
   deps: Omit<ContentTransitionDependencies, 'rules'>,
   targetKey: string,
@@ -1015,31 +1045,31 @@ async function simpleLifecycleStatus(
   if (before.typeDefinitionRevision !== type.revision || before.statusDefinitionRevision !== currentStatus.revision) throw new ContentLifecycleError('integrity', 'entry definition revisions do not match supplied registries')
   const target = simpleLifecycleTarget(before, type, currentStatus, targetKey, authorizationOperation, principal, deps.statuses)
   const operationId = nonEmptyString(input.operationId, 'operationId', 256)
-  const expected = exactDate(input.expectedUpdatedAt, 'expectedUpdatedAt')
-  const hash = await requestHash({ id, targetKey, expectedUpdatedAt: expected.toISOString() })
+  const expected = versionDate(input.expectedUpdatedAt)
+  const hash = await requestHash({ id, targetKey, expectedUpdatedAt: expected })
   const replay = await readReceipt(tx, operationId)
   if (replay) {
     const entry = await replayEntry(tx, replay, hash, principal)
     if (!entry) throw new ContentLifecycleError('operation-conflict', 'recorded lifecycle result is unavailable')
     return entry
   }
-  if (before.updatedAt.getTime() !== expected.getTime()) throw new ContentLifecycleError('stale-version', 'content changed after caller read it')
+  assertVersion(before, expected)
   const now = nextContentVersion(before)
   const proposed: ContentEntry = Object.freeze({ ...before, status: target.key, statusDefinitionRevision: target.revision, publishedAt: null, updatedAt: now, lastEditedBy: principal.id })
   const ctx = mutationContext(operationId, principal, type, before, proposed)
   await runValidateHooks(deps.hooks, ctx)
   await runBeforeCommit(deps.hooks, ctx)
   if (type.supports.includes('revisions')) await snapshotRevision(tx, before, principal.id)
-  const rows = await tx.execute<{ id: string }>(statusLifecycleSql(proposed, expected))
+  const rows = await tx.execute<{ id: string }>(statusLifecycleSql(proposed, before.updatedAt))
   if (rows.length !== 1) throw new ContentLifecycleError('stale-version', 'content changed during lifecycle mutation')
   await writeReceipt(tx, { operationId, kind: `content:${targetKey}`, entryId: id, requestHash: hash, principal, result: { id } })
   await enqueue(tx, deps.outbox, operationId, 'transitioned', id, now)
   return (await readEntry(tx, id))!
 }
-export function trashContent(tx: ContentTransaction, id: string, input: { expectedUpdatedAt: Date; operationId: string }, principal: ContentPrincipal, deps: Omit<ContentTransitionDependencies,'rules'>): Promise<ContentEntry> {
+export function trashContent(tx: ContentTransaction, id: string, input: { expectedUpdatedAt?: Date; operationId: string }, principal: ContentPrincipal, deps: Omit<ContentTransitionDependencies,'rules'>): Promise<ContentEntry> {
   return simpleLifecycleStatus(tx, id, input, principal, deps, 'trashed', 'delete')
 }
-export function restoreContent(tx: ContentTransaction, id: string, input: { expectedUpdatedAt: Date; operationId: string }, principal: ContentPrincipal, deps: Omit<ContentTransitionDependencies,'rules'>): Promise<ContentEntry> {
+export function restoreContent(tx: ContentTransaction, id: string, input: { expectedUpdatedAt?: Date; operationId: string }, principal: ContentPrincipal, deps: Omit<ContentTransitionDependencies,'rules'>): Promise<ContentEntry> {
   return simpleLifecycleStatus(tx, id, input, principal, deps, 'draft', 'edit')
 }
 
@@ -1077,13 +1107,13 @@ function editorialDateSql(proposed: ContentEntry, expected: Date): SQL {
 export async function setContentDate(
   tx: ContentTransaction,
   id: string,
-  input: { readonly date: Date; readonly expectedUpdatedAt: Date; readonly operationId: string },
+  input: { readonly date: Date; readonly expectedUpdatedAt?: Date; readonly operationId: string },
   principal: ContentPrincipal,
   deps: { readonly hooks?: ContentHooks; readonly outbox?: ContentOutbox },
 ): Promise<ContentEntry> {
   assertActiveContentTransaction(tx)
   const operationId = nonEmptyString(input.operationId, 'operationId', 256)
-  const expected = exactDate(input.expectedUpdatedAt, 'expectedUpdatedAt')
+  const expected = versionDate(input.expectedUpdatedAt)
   const date = exactDate(input.date, 'date')
   const before = await requireEntry(tx, id)
   const { type, status } = await resolveExactTypeStatus(tx, before)
@@ -1095,9 +1125,7 @@ export async function setContentDate(
     if (!entry) throw new ContentLifecycleError('operation-conflict', 'recorded date change is unavailable')
     return entry
   }
-  if (before.updatedAt.getTime() !== expected.getTime()) {
-    throw new ContentLifecycleError('stale-version', 'content changed after caller read it')
-  }
+  assertVersion(before, expected)
   assertEditorialDateTime(status, date, new Date())
   const now = nextContentVersion(before)
   const proposed = Object.freeze({ ...before, publishedAt: date, updatedAt: now, lastEditedBy: principal.id })
@@ -1105,107 +1133,11 @@ export async function setContentDate(
   await runValidateHooks(deps.hooks, ctx)
   await runBeforeCommit(deps.hooks, ctx)
   if (type.supports.includes('revisions')) await snapshotRevision(tx, before, principal.id)
-  const rows = await tx.execute<{ id: string }>(editorialDateSql(proposed, expected))
+  const rows = await tx.execute<{ id: string }>(editorialDateSql(proposed, before.updatedAt))
   if (rows.length !== 1) throw new ContentLifecycleError('stale-version', 'content changed during date mutation')
   await writeReceipt(tx, { operationId, kind: 'content:date', entryId: id, requestHash: hash, principal, result: { id } })
   await enqueue(tx, deps.outbox, operationId, 'transitioned', id, now)
   return (await readEntry(tx, id))!
-}
-
-export interface ContentPasswordDependencies {
-  passwords: ContentPasswordAdapter
-  hooks?: ContentHooks
-  outbox?: ContentOutbox
-}
-export async function changeContentPassword(
-  tx: ContentTransaction,
-  id: string,
-  input: { operation: 'set'; password: string; expectedUpdatedAt: Date; operationId: string } | { operation: 'clear'; expectedUpdatedAt: Date; operationId: string },
-  principal: ContentPrincipal,
-  deps: ContentPasswordDependencies,
-): Promise<ContentEntry> {
-  assertActiveContentTransaction(tx)
-  const before = await requireEntry(tx, id)
-  const { type, status } = await resolveExactTypeStatus(tx, before)
-  authorizeContentAction({ principal, type, status, operation: 'edit', entry: before })
-  const expected = exactDate(input.expectedUpdatedAt, 'expectedUpdatedAt')
-  const operationId = nonEmptyString(input.operationId, 'operationId', 256)
-  const requestIdentity = await requestHash({ id, operation: input.operation, expectedUpdatedAt: expected.toISOString() })
-  const replay = await readReceipt(tx, operationId)
-  if (replay) {
-    const entry = await replayEntry(tx, replay, requestIdentity, principal)
-    if (!entry) throw new ContentLifecycleError('operation-conflict', 'recorded password result is unavailable')
-    return entry
-  }
-  if (before.updatedAt.getTime() !== expected.getTime()) throw new ContentLifecycleError('stale-version', 'content changed after caller read it')
-  const now = nextContentVersion(before)
-  let nextCredential: { credential: string; version: string } | null = null
-  if (input.operation === 'set') {
-    const password = nonEmptyString(input.password, 'password', 4096)
-    const hashed = await deps.passwords.hash(password)
-    if (!hashed || typeof hashed.credential !== 'string' || !hashed.credential || typeof hashed.version !== 'string' || !hashed.version) throw new ContentLifecycleError('integrity', 'password adapter returned an invalid credential')
-    const current = await tx.execute<{ credentialVersion: string }>(sql`SELECT credential_version AS "credentialVersion" FROM content_password_credentials WHERE entry_id = ${id}`)
-    if (current[0]?.credentialVersion === hashed.version) throw new ContentLifecycleError('integrity', 'password replacement must advance the credential version')
-    nextCredential = hashed
-  }
-  const proposed: ContentEntry = Object.freeze({ ...before, passwordProtected: input.operation === 'set', updatedAt: now, lastEditedBy: principal.id })
-  const ctx = mutationContext(operationId, principal, type, before, proposed)
-  await runValidateHooks(deps.hooks, ctx)
-  await runBeforeCommit(deps.hooks, ctx)
-  if (nextCredential) {
-    await tx.execute(sql`INSERT INTO content_password_credentials (entry_id, credential_version, credential, created_at, updated_at)
-      VALUES (${id}, ${nextCredential.version}, ${nextCredential.credential}, ${now.toISOString()}, ${now.toISOString()})
-      ON CONFLICT (entry_id) DO UPDATE SET credential_version = excluded.credential_version, credential = excluded.credential, updated_at = excluded.updated_at`)
-  } else {
-    await tx.execute(sql`DELETE FROM content_password_credentials WHERE entry_id = ${id}`)
-  }
-  const rows = await tx.execute<{ id: string }>(sql`UPDATE content_entries SET updated_at = ${now.toISOString()}, last_edited_by = ${principal.id}
-    WHERE id = ${id} AND updated_at = ${expected.toISOString()} RETURNING id`)
-  if (rows.length !== 1) throw new ContentLifecycleError('stale-version', 'content changed during password mutation')
-  await writeReceipt(tx, { operationId, kind: `content:password:${input.operation}`, entryId: id, requestHash: requestIdentity, principal, result: { id } })
-  await enqueue(tx, deps.outbox, operationId, 'written', id, now)
-  return (await readEntry(tx, id))!
-}
-
-export async function verifyContentPassword(
-  tx: ContentTransaction,
-  id: string,
-  password: string,
-  adapter: ContentPasswordAdapter,
-): Promise<string | null> {
-  assertActiveContentTransaction(tx)
-  const value = nonEmptyString(password, 'password', 4096)
-  const rows = await tx.execute<{ credentialVersion: string; credential: string }>(sql`SELECT credential_version AS "credentialVersion", credential FROM content_password_credentials WHERE entry_id = ${id}`)
-  const credential = rows[0]
-  if (!credential || !await adapter.verify(value, credential.credential)) return null
-  return adapter.issueProof(id, credential.credentialVersion)
-}
-
-export async function readProtectedContent(
-  tx: ContentTransaction,
-  id: string,
-  principal: ContentPrincipal,
-  adapter: ContentPasswordAdapter,
-  proof?: string,
-): Promise<ProtectedContentRead | null> {
-  assertActiveContentTransaction(tx)
-  const entry = await readEntry(tx, id)
-  if (!entry || entry.deletedAt !== null) return null
-  let type: ResolvedContentType, status: ResolvedContentStatus
-  try { ({ type, status } = await resolveExactTypeStatus(tx, entry)) } catch { return null }
-  try { authorizeContentAction({ principal, type, status, operation: 'read', entry }) } catch { return null }
-  if (!entry.passwordProtected) return Object.freeze({ access: 'granted', entry })
-  try {
-    authorizeContentAction({ principal, type, status, operation: 'readProtected', entry })
-    return Object.freeze({ access: 'granted', entry })
-  } catch (error) {
-    if (!(error instanceof ContentAuthorizationError)) throw error
-  }
-  const rows = await tx.execute<{ credentialVersion: string }>(sql`SELECT credential_version AS "credentialVersion" FROM content_password_credentials WHERE entry_id = ${id}`)
-  const credential = rows[0]
-  if (credential && typeof proof === 'string' && proof && await adapter.verifyProof(id, credential.credentialVersion, proof)) return Object.freeze({ access: 'granted', entry })
-  const { body: _body, ...metadata } = entry
-  return Object.freeze({ access: 'passwordRequired', entry: Object.freeze(metadata) })
 }
 
 function tombstoneEntry(snapshot: unknown): Pick<ContentEntry,'id'|'author'|'status'|'visibility'> & { type: string; typeDefinitionRevision: number; statusDefinitionRevision: number } {
@@ -1353,7 +1285,8 @@ function d1ContentEntrySnapshots(ids: readonly string[], separateBody = false): 
 
 export interface ContentD1CommandInput {
   readonly operationId: string
-  readonly expectedUpdatedAt: Date
+  /** Without it, the change is made on what is there now. */
+  readonly expectedUpdatedAt?: Date
   readonly patch?: ContentUpdatePatch
   readonly date?: Date
   readonly transition?: ContentEntryTransitionInput
@@ -1470,9 +1403,6 @@ export async function prepareCreateContentEntryD1(
   principal: ContentPrincipal,
   deps: ContentD1CreateDependencies,
 ): Promise<D1PreparedContribution<ContentD1CreateResult>> {
-  if (typeof deps?.prepareEffects !== 'function') {
-    throw new ContentLifecycleError('capability-unavailable', 'D1 creation requires host-owned prepared effects')
-  }
   assertD1CreateBodyBound(input?.body)
   const write = d1ContentWriteValidation(db)
   const { operationId, type, normalized, hash } = await normalizeContentCreate(db, input, principal, deps, write.validation)
@@ -1558,9 +1488,9 @@ export async function prepareCreateContentEntryD1(
     id: await eventId(operationId, 'written', entry.id), version: 1 as const, operationId,
     kind: 'written' as const, entryId: entry.id, occurredAt: entry.createdAt,
   })
-  const effects = await deps.prepareEffects(preparedDb, Object.freeze([event]))
-  if (!Array.isArray(effects) || effects.length === 0 || items.length + effects.length + 1 > MAX_D1_CONTENT_BATCH_ITEMS) {
-    throw new ContentLifecycleError('validation', 'D1 create effects exceed the atomic batch limit or were empty', 'd1Statements')
+  const effects = await deps.prepareEffects?.(preparedDb, Object.freeze([event])) ?? []
+  if (!Array.isArray(effects) || items.length + effects.length + 1 > MAX_D1_CONTENT_BATCH_ITEMS) {
+    throw new ContentLifecycleError('validation', 'D1 create effects exceed the atomic batch limit', 'd1Statements')
   }
   const receipt = boundedD1ContentJson({ requestHash: hash, principalScope: principalScope(principal), result: { id: entry.id } })
   const stamp = entry.createdAt.toISOString()
@@ -1650,7 +1580,7 @@ function decodeD1Command(input: ContentD1CommandInput): ContentD1CommandInput {
   }
   return {
     operationId: nonEmptyString(input.operationId, 'operationId', 256),
-    expectedUpdatedAt: exactDate(input.expectedUpdatedAt, 'expectedUpdatedAt'),
+    expectedUpdatedAt: versionDate(input.expectedUpdatedAt),
     ...(patch === undefined ? {} : { patch }),
     ...(date === undefined ? {} : { date: exactDate(date, 'date') }),
     ...(normalized === undefined ? {} : { transition: normalized }),
@@ -1680,9 +1610,6 @@ async function prepareD1Command(
   const id = nonEmptyString(idInput, 'id', 256)
   const input = decodeD1Command(inputRaw)
   const { operationId, expectedUpdatedAt: expected } = input
-  if (typeof deps?.prepareEffects !== 'function') {
-    throw new ContentLifecycleError('capability-unavailable', 'D1 commands require host-owned prepared effects')
-  }
   const snapshot = d1ContentEntrySnapshots([id])
   const [row] = await db.execute<{ evidence: string }>(snapshot)
   if (!row) throw new ContentLifecycleError('access-denied', 'content is unavailable')
@@ -1709,7 +1636,7 @@ async function prepareD1Command(
     ...validation.checks,
   ]
   if (restore) checks.push(restore.guard)
-  const hash = await requestHash({ id, expectedUpdatedAt: expected.toISOString(), patch: normalized,
+  const hash = await requestHash({ id, expectedUpdatedAt: expected?.toISOString(), patch: normalized,
     date: input.date?.toISOString(), transition: input.transition, action: input.action,
     ...(restore ? { restoreSource: restore.sourceIdentity } : {}) })
   async function hostAuthority(ctx: ContentMutationContext): Promise<readonly D1BatchItem[]> {
@@ -1750,7 +1677,7 @@ async function prepareD1Command(
       result: Object.freeze({ entry: before, revisionIds: Object.freeze(result.revisionIds as string[]), replayed: true }),
     })
   }
-  if (before.updatedAt.getTime() !== expected.getTime()) throw new ContentLifecycleError('stale-version', 'content changed after caller read it')
+  assertVersion(before, expected)
 
   const statuses = input.transition || input.action ? await resolveContentStatuses(db) : [status]
   const { steps, finalStatus } = planD1CommandSteps(before, type, status, input, normalized, terms, principal, deps, statuses)
@@ -1790,9 +1717,9 @@ async function prepareD1Command(
     events.push(Object.freeze({ id: await eventId(stepId, kind, id), version: 1, operationId: stepId,
       kind, entryId: id, occurredAt: step.after.updatedAt }))
   }
-  const effects = await deps.prepareEffects(preparedDb, Object.freeze(events))
-  if (!Array.isArray(effects) || effects.length === 0 || items.length + effects.length + 1 > MAX_D1_CONTENT_BATCH_ITEMS) {
-    throw new ContentLifecycleError('validation', 'D1 command effects exceed the atomic batch limit or were empty', 'd1Statements')
+  const effects = await deps.prepareEffects?.(preparedDb, Object.freeze(events)) ?? []
+  if (!Array.isArray(effects) || items.length + effects.length + 1 > MAX_D1_CONTENT_BATCH_ITEMS) {
+    throw new ContentLifecycleError('validation', 'D1 command effects exceed the atomic batch limit', 'd1Statements')
   }
   items.push(...effects)
   const receipt = boundedD1ContentJson({ requestHash: hash, principalScope: principalScope(principal), result: { id, revisionIds } })
@@ -1898,9 +1825,6 @@ export async function prepareApplyPermanentContentDeleteD1(
   if (!plan || typeof plan.token !== 'string' || !CONTENT_DELETE_PLAN_TOKEN.test(plan.token) || !Array.isArray(plan.reparent)) {
     throw new ContentLifecycleError('validation', 'a prepared delete plan is required', 'plan')
   }
-  if (typeof deps?.prepareEffects !== 'function') {
-    throw new ContentLifecycleError('capability-unavailable', 'D1 delete requires host-owned prepared effects')
-  }
   const hash = await requestHash({ planToken: plan.token })
   const replay = await replayD1PermanentDelete(db, operationId, hash, principal)
   if (replay) return replay
@@ -1994,9 +1918,9 @@ export async function prepareApplyPermanentContentDeleteD1(
     const kind = movedParents.has(entryId) ? 'reparented' as const : 'deleted' as const
     return Object.freeze({ id: await eventId(operationId, kind, entryId), version: 1 as const, operationId, kind, entryId, occurredAt: now })
   }))
-  const effects = await deps.prepareEffects(Object.freeze({ prepare: db.prepare.bind(db) }), Object.freeze(events))
-  if (!Array.isArray(effects) || effects.length === 0 || items.length + effects.length + 1 > MAX_D1_CONTENT_BATCH_ITEMS) {
-    throw new ContentLifecycleError('validation', 'D1 delete effects exceed the atomic batch limit or were empty', 'd1Statements')
+  const effects = await deps.prepareEffects?.(Object.freeze({ prepare: db.prepare.bind(db) }), Object.freeze(events)) ?? []
+  if (!Array.isArray(effects) || items.length + effects.length + 1 > MAX_D1_CONTENT_BATCH_ITEMS) {
+    throw new ContentLifecycleError('validation', 'D1 delete effects exceed the atomic batch limit', 'd1Statements')
   }
   items.push(...effects)
   const receipt = boundedD1ContentJson({ requestHash: hash, principalScope: principalScope(principal), result })
@@ -2018,12 +1942,11 @@ function revisionFromRow(row: Record<string, unknown>): ContentRevision {
 }
 
 export async function listContentRevisions(
-  tx: ContentTransaction,
+  tx: ContentLifecycleReader,
   entryId: string,
   principal: ContentPrincipal,
   input: { before?: number; limit?: number } = {},
 ): Promise<{ items: readonly ContentRevision[]; nextCursor: number | null }> {
-  assertActiveContentTransaction(tx)
   const entry = await requireEntry(tx, entryId)
   const { type, status } = await resolveExactTypeStatus(tx, entry)
   authorizeContentAction({ principal, type, status, operation: 'edit', entry })
@@ -2042,8 +1965,7 @@ export async function listContentRevisions(
   return Object.freeze({ items: Object.freeze(items), nextCursor: more ? items[items.length - 1]!.seq : null })
 }
 
-async function readAuthorizedContentRevision(tx: ContentTransaction, entryId: string, revisionId: string, principal: ContentPrincipal) {
-  assertActiveContentTransaction(tx)
+async function readAuthorizedContentRevision(tx: ContentLifecycleReader, entryId: string, revisionId: string, principal: ContentPrincipal) {
   const entry = await requireEntry(tx, entryId)
   const { type, status } = await resolveExactTypeStatus(tx, entry)
   authorizeContentAction({ principal, type, status, operation: 'edit', entry })
@@ -2052,7 +1974,7 @@ async function readAuthorizedContentRevision(tx: ContentTransaction, entryId: st
   return { entry, type, revision: revisionFromRow(rows[0]) }
 }
 
-export async function getContentRevision(tx: ContentTransaction, entryId: string, revisionId: string, principal: ContentPrincipal): Promise<ContentRevision> {
+export async function getContentRevision(tx: ContentLifecycleReader, entryId: string, revisionId: string, principal: ContentPrincipal): Promise<ContentRevision> {
   return (await readAuthorizedContentRevision(tx, entryId, revisionId, principal)).revision
 }
 
@@ -2065,7 +1987,7 @@ export async function restoreContentRevision(
   tx: ContentTransaction,
   entryId: string,
   revisionId: string,
-  input: { expectedUpdatedAt: Date; operationId: string },
+  input: { expectedUpdatedAt?: Date; operationId: string },
   principal: ContentPrincipal,
   deps: ContentWriteDependencies,
 ): Promise<ContentEntry> {
@@ -2106,7 +2028,7 @@ export async function prepareRestoreContentRevisionD1(
   db: D1ContentPreparationClient,
   entryIdInput: string,
   revisionIdInput: string,
-  input: { readonly expectedUpdatedAt: Date; readonly operationId: string },
+  input: { readonly expectedUpdatedAt?: Date; readonly operationId: string },
   principal: ContentPrincipal,
   deps: ContentD1CommandDependencies,
 ): Promise<D1PreparedContribution<ContentD1CommandResult>> {
@@ -2185,16 +2107,4 @@ export async function getContentAutosave(tx: ContentTransaction, entryId: string
   const payload = typeof rows[0].payload === 'string' ? JSON.parse(rows[0].payload) : rows[0].payload
   const receipt = plainObject(payload)
   return autosaveFromValue(receipt.result as ContentSchemaValue)
-}
-
-export async function restoreContentAutosave(
-  tx: ContentTransaction,
-  entryId: string,
-  autosaveId: string,
-  input: { expectedUpdatedAt: Date; operationId: string },
-  principal: ContentPrincipal,
-  deps: ContentWriteDependencies,
-): Promise<ContentEntry> {
-  const autosave = await getContentAutosave(tx, entryId, autosaveId, principal)
-  return updateContentEntry(tx, entryId, { patch: autosave.snapshot, expectedUpdatedAt: input.expectedUpdatedAt, operationId: input.operationId }, principal, deps)
 }

@@ -1,21 +1,11 @@
-import { sql } from 'drizzle-orm'
 import { startPg } from './pg-harness.js'
-import { contentModelForwardMigrationSql } from './migrations/content-model.js'
-import { contentRevisionsMigrationSql } from './revisions.js'
-import { contentTaxonomyMigrationSql } from './taxonomy.js'
+import { pushSchema } from './tables.js'
 import { contentSchema } from './schema.js'
 import { createContentStatus, type ContentStatusDefinition } from './status.js'
 import { createContentType, type ContentTypeCapabilities, type ContentTypeDefinition, type ContentTypeLabels } from './registry.js'
 import type { ContentDefinitionEffects, ContentDefinitionAuthorization } from './definition-lifecycle.js'
 import type { ContentPrincipal } from './authz.js'
 import type { ContentOutbox, ContentWriteDependencies } from './lifecycle.js'
-
-const LEGACY_PG_DDL = `CREATE TABLE content_entries (
-  id uuid PRIMARY KEY, slug text NOT NULL, type text NOT NULL, title text NOT NULL,
-  body text NOT NULL, status text NOT NULL, visibility text NOT NULL,
-  published_at timestamptz(3), author text NOT NULL,
-  created_at timestamptz(3) NOT NULL, updated_at timestamptz(3) NOT NULL
-)`
 
 export function capabilities(): ContentTypeCapabilities {
   return {
@@ -62,10 +52,7 @@ export interface LifecycleFixture {
 }
 export async function lifecycleFixture(): Promise<LifecycleFixture> {
   const pg=await startPg()
-  await pg.db.execute(sql.raw(LEGACY_PG_DDL))
-  for(const statement of contentModelForwardMigrationSql('postgres')) await pg.db.execute(sql.raw(statement))
-  for(const statement of contentRevisionsMigrationSql().split(';').map((x)=>x.trim()).filter(Boolean)) await pg.db.execute(sql.raw(statement))
-  for(const statement of contentTaxonomyMigrationSql().split(';').map((x)=>x.trim()).filter(Boolean)) await pg.db.execute(sql.raw(statement))
+  await pushSchema(pg.db)
   await pg.db.transaction(async(tx)=>{
     await createContentStatus(tx,admin,{definition:status('draft'),operationId:'seed:draft'},definitionAuth,definitionEffects)
     await createContentStatus(tx,admin,{definition:status('published'),operationId:'seed:published'},definitionAuth,definitionEffects)

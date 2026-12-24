@@ -1,4 +1,4 @@
-import { timingSafeEqual } from '@openprim/util/crypto'
+import { fromBase64, timingSafeEqual, toBase64 } from '@openprim/util/crypto'
 import type { DeriveBitsFn } from '@openprim/util/password'
 
 const ALGO = 'SHA-512'
@@ -15,19 +15,6 @@ export type PepperBinding = {
   secrets: Record<string, string>
 }
 
-function asBufferSource(bytes: Uint8Array): BufferSource {
-  return bytes as BufferSource
-}
-
-function toB64(bytes: Uint8Array | ArrayBuffer): string {
-  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
-  return btoa(String.fromCharCode(...arr))
-}
-
-function fromB64(b64: string): Uint8Array {
-  return new Uint8Array(atob(b64).split('').map((c) => c.charCodeAt(0)))
-}
-
 async function pbkdf2Derive(
   plain: string,
   salt: Uint8Array,
@@ -41,7 +28,7 @@ async function pbkdf2Derive(
     ['deriveBits'],
   )
   return crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt: asBufferSource(salt), iterations, hash: ALGO },
+    { name: 'PBKDF2', salt: salt as BufferSource, iterations, hash: ALGO },
     keyMaterial,
     KEY_BYTES * 8,
   )
@@ -57,7 +44,7 @@ async function hmacPepper(derivedBits: ArrayBuffer, pepper: string): Promise<str
     ['sign'],
   )
   const sig = await crypto.subtle.sign('HMAC', key, derivedBits)
-  return toB64(sig)
+  return toBase64(sig)
 }
 
 /**
@@ -77,7 +64,7 @@ export async function hashPassword(
     throw new Error(`pepper version not configured: ${pepper.currentVersion}`)
   }
   const hmacB64 = await hmacPepper(derived, pepperSecret)
-  return `${SCHEME}$${pepper.currentVersion}$${ITERATIONS}$${toB64(salt)}$${hmacB64}`
+  return `${SCHEME}$${pepper.currentVersion}$${ITERATIONS}$${toBase64(salt)}$${hmacB64}`
 }
 
 /**
@@ -89,8 +76,8 @@ export async function hashPassword(
  * canonical KDF cost (e.g. a future P1b iteration bump): iteration-parity is structural, not copied.
  */
 export function buildVerificationSentinel(pepperVersion: string): string {
-  const salt = toB64(new Uint8Array(SALT_BYTES))
-  const hmac = toB64(new Uint8Array(HMAC_BYTES))
+  const salt = toBase64(new Uint8Array(SALT_BYTES))
+  const hmac = toBase64(new Uint8Array(HMAC_BYTES))
   return `${SCHEME}$${pepperVersion}$${ITERATIONS}$${salt}$${hmac}`
 }
 
@@ -136,7 +123,7 @@ export async function verifyPassword(
 
   let salt: Uint8Array
   try {
-    salt = fromB64(saltB64!)
+    salt = fromBase64(saltB64!)
   } catch {
     return false
   }

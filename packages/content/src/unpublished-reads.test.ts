@@ -5,29 +5,26 @@ import { createD1Client } from '@openprim/db/sqlite/d1'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
 import { authorizeContentAction, type ContentPrincipal } from './authz.js'
 import { bookType } from './lifecycle.test-helpers.js'
-import { contentModelForwardMigrationSql } from './migrations/content-model.js'
 import { buildContentQueryPredicate } from './query.js'
 import type { ResolvedContentType } from './registry.js'
 import { contentSchema } from './schema.js'
+import { pushSchema } from './tables.js'
 import type { ResolvedContentStatus } from './status.js'
 
 const cleanups: (() => Promise<unknown>)[] = []
 afterEach(async () => { await Promise.all(cleanups.splice(0).map((cleanup) => cleanup())) })
-const columns = 'slug TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, status TEXT NOT NULL, visibility TEXT NOT NULL, author TEXT NOT NULL'
 
 async function postgres() {
   const db = createPgliteClient({ schema: contentSchema })
   cleanups.push(() => db.$client.close())
-  await db.$client.exec(`CREATE TABLE content_entries (id uuid PRIMARY KEY, ${columns}, published_at timestamptz(3), created_at timestamptz(3) NOT NULL, updated_at timestamptz(3) NOT NULL)`)
-  for (const statement of contentModelForwardMigrationSql('postgres')) await db.$client.exec(statement)
+  await pushSchema(db as never)
   return { dialect: 'postgres' as const, run: async (query: SQL) => (await db.execute(query)).rows }
 }
 async function d1() {
   const worker = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'] })
   cleanups.push(() => worker.dispose())
   const db = createD1Client(await worker.getD1Database('DB'))
-  await db.execute(sql.raw(`CREATE TABLE content_entries (id TEXT PRIMARY KEY, ${columns}, published_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`))
-  for (const statement of contentModelForwardMigrationSql('d1')) await db.execute(sql.raw(statement))
+  await pushSchema(db as never)
   return { dialect: 'sqlite' as const, run: (query: SQL) => db.execute(query) }
 }
 

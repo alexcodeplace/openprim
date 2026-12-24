@@ -6,23 +6,21 @@ import {
   canonicalContentMigrationHash,
   compileContentRoutes,
   createDbContentImportJournal,
-  contentModelForwardMigrationSql,
   defineContentStatus,
   defineContentType,
   generateContentSchema,
-  isContentImportError,
   normalizeContentTypeDefinition,
   normalizeContentStatusDefinition,
   parseContentImport,
   planContentImport,
   planPublishedContentImportReverse,
   planPublishedContentImportReverseD1,
-  predictPublishedContentImportCorpus,
   preparePublishContentImportD1,
   prepareResumeContentImportD1,
   prepareReversePublishedContentImportD1,
   prepareRollbackContentImportD1,
   prepareStartContentImportD1,
+  pushSchema,
   type ContentExportBundle,
   type ContentImportAuthorization,
   type ContentImportCommand,
@@ -91,26 +89,6 @@ function resolvedStatus(key: 'draft' | 'published'): ResolvedContentStatus {
 }
 
 describe('content complete public consumer acceptance', () => {
-  it('publishes every frozen D1 import builder and predictor from the package barrel', () => {
-    expect([
-      prepareStartContentImportD1,
-      prepareResumeContentImportD1,
-      predictPublishedContentImportCorpus,
-      preparePublishContentImportD1,
-      prepareRollbackContentImportD1,
-      planPublishedContentImportReverseD1,
-      prepareReversePublishedContentImportD1,
-    ]).toEqual([
-      expect.any(Function),
-      expect.any(Function),
-      expect.any(Function),
-      expect.any(Function),
-      expect.any(Function),
-      expect.any(Function),
-      expect.any(Function),
-    ])
-  })
-
   it('drives registry, routes, and generated headless schema through the public barrel only', async () => {
     const type = resolvedType()
     const statuses = [resolvedStatus('draft'), resolvedStatus('published')]
@@ -137,8 +115,7 @@ describe('content complete public consumer acceptance', () => {
       await parseContentImport(malicious, { maxBytes: 100_000, maxDefinitions: 100, maxEntries: 100, maxRevisions: 100, batchSize: 10 })
       throw new Error('expected malicious bundle to reject')
     } catch (error) {
-      expect(isContentImportError(error)).toBe(true)
-      expect(error).toMatchObject({ code: 'validation' })
+      expect(error).toMatchObject({ name: 'ContentImportError', code: 'validation' })
     }
   })
 })
@@ -171,13 +148,10 @@ function d1Command(plan: ContentImportPlan, session: ContentImportSession, opera
 async function createContentD1Fixture() {
   const miniflare = new Miniflare({ modules: true, script: `export default { fetch(){ return new Response('ok') } }`, d1Databases: { DB: '00000000-0000-4000-8000-000000000053' } })
   const binding = await miniflare.getD1Database('DB')
-  await binding.exec(`CREATE TABLE content_entries (id TEXT PRIMARY KEY, slug TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, status TEXT NOT NULL, visibility TEXT NOT NULL, published_at TEXT, author TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`)
-  for (const statement of contentModelForwardMigrationSql('d1')) await binding.prepare(statement).run()
-  await binding.prepare(`CREATE TABLE content_revisions (seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE,entry_id TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,slug TEXT NOT NULL,type TEXT NOT NULL,term_ids TEXT NOT NULL,snapshot TEXT,editor TEXT NOT NULL,created_at TEXT NOT NULL,host_session_id TEXT)`).run()
   await binding.prepare(`CREATE TABLE content_taxonomies (key TEXT PRIMARY KEY,definition TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)`).run()
-  await binding.prepare(`CREATE TABLE content_terms (id TEXT PRIMARY KEY,taxonomy TEXT NOT NULL,slug TEXT NOT NULL,name TEXT NOT NULL,parent_id TEXT,depth INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,host_session_id TEXT)`).run()
-  await binding.prepare(`CREATE TABLE content_entry_terms (entry_id TEXT NOT NULL,term_id TEXT NOT NULL,PRIMARY KEY(entry_id,term_id))`).run()
-  return { miniflare, client: createD1Client(binding as never) }
+  const client = createD1Client(binding as never)
+  await pushSchema(client as never)
+  return { miniflare, client }
 }
 
 type ConsumerD1Client = ReturnType<typeof createD1Client>
@@ -226,7 +200,6 @@ describe('content D1 import public-seam acceptance', () => {
       const staged = await d1Stage(client, bundle, plan, raceA.result)
       expect(await d1Count(client, 'content_entries')).toBe(0)
       const journal = createDbContentImportJournal()
-      const predicted = await predictPublishedContentImportCorpus(client as never, staged)
 
       const stalePublish = await preparePublishContentImportD1(client as never, d1Authorization, d1Principal, staged.id, d1Command(plan, staged, 'publish:stale'))
       await client.execute(sql`UPDATE content_import_journal SET next_offset=1 WHERE import_id=${staged.id}`)
@@ -248,7 +221,7 @@ describe('content D1 import public-seam acceptance', () => {
       expect(await d1Count(client, 'content_definition_versions')).toBe(0)
       expect((await client.execute<{ state: string }>(sql`SELECT state FROM content_import_journal WHERE import_id=${staged.id}`))[0]?.state).toBe('staged')
       await client.batch(publish.items)
-      expect(publish.result.publishedCorpusVersion).toBe(predicted)
+      expect(publish.result.publishedCorpusVersion).toMatch(/^[0-9a-f]{64}$/)
       expect(await d1Count(client, 'content_entries')).toBe(1)
       const replay = await preparePublishContentImportD1(client as never, d1Authorization, d1Principal, staged.id, publishCommand)
       expect(replay.result).toEqual(publish.result)

@@ -40,11 +40,6 @@
       "import": "./dist/cf-queues.js",
       "default": "./dist/cf-queues.js"
     },
-    "./db-poll": {
-      "types": "./dist/db-poll.d.ts",
-      "import": "./dist/db-poll.js",
-      "default": "./dist/db-poll.js"
-    },
     "./outbox": {
       "types": "./dist/outbox.d.ts",
       "import": "./dist/outbox.js",
@@ -54,16 +49,6 @@
       "types": "./dist/do-runner.d.ts",
       "import": "./dist/do-runner.js",
       "default": "./dist/do-runner.js"
-    },
-    "./db-poll/leases": {
-      "types": "./dist/leased-poll.d.ts",
-      "import": "./dist/leased-poll.js",
-      "default": "./dist/leased-poll.js"
-    },
-    "./retry": {
-      "types": "./dist/retry.d.ts",
-      "import": "./dist/retry.js",
-      "default": "./dist/retry.js"
     },
     "./wake": {
       "types": "./dist/wake.d.ts",

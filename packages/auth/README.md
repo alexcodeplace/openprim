@@ -119,7 +119,7 @@ instead. `/first-admin` exports no table, so put the SQL of `firstAdminCreationS
 
 ## The database
 
-On Postgres, `createCustomAuth` needs transactions: a client such as `@openprim/db/postgres/neon-serverless`, or a transaction of yours at
+On Postgres, `createCustomAuth` needs transactions: a client such as `neon` from `@openprim/db/neon`, or a transaction of yours at
 `READ COMMITTED`. With another isolation level, it can't end the sessions of somebody whose old cookie was used again: `getSession` throws `SessionCheckError`
 with a `RefreshTransactionIsolationError` as its `cause`.
 
@@ -248,7 +248,7 @@ ends the signed tokens of connected clients, too.
 ```ts
 createCustomAuth({
   …,
-  rateLimit: env.LOGIN_LIMITER, // Cloudflare's rate limiter as it is, or { limit: async ({ key }) => ({ success }) }
+  rateLimit: env.LOGIN_LIMITER, // Cloudflare's rate limiter as it is, or dbRateLimit from @openprim/db/rate-limit
   getIp: (request) => request.headers.get('cf-connecting-ip'),
 })
 ```
@@ -352,7 +352,7 @@ await pushSchema(db) // creates the table, once
 const otp = createOtpEmail({
   mail, from: 'login@example.com',
   store: dbOtpStore(db, { secret: env.OTP_SECRET }), // openssl rand -hex 32
-  rateLimit: (email) => limiter.take(`code:${email}`), // true when this address may have another code
+  rateLimit: dbRateLimit(db, { name: 'code', limit: 3, seconds: 600 }), // from @openprim/db/rate-limit, or Cloudflare's rate limiter
 })
 ```
 

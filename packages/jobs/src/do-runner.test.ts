@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
-import { createJobRegistry } from './index.js'
-import { JobRunnerDO, REARM_DELAY_MS, type DurableObjectAlarmContext } from './do-runner.js'
-import type { JobEnvelope, JobRegistry, ManyJobsOpts } from './index.js'
+import { JobRunnerDO, REARM_DELAY_MS, type DurableObjectAlarmContext, type JobEnvelope, type PulledJob, type QueuedJobsOptions } from './do-runner.js'
+import { TerminalJobError, type JobHandler } from './index.js'
 
 type Env = Record<string, never>
 
@@ -15,6 +14,22 @@ function okSchema() {
   }
 }
 
+/** Handlers that a test fills one by one. */
+function testHandlers() {
+  const handlers: Record<string, JobHandler> = {}
+  return {
+    handlers,
+    register(type: string, schema: ReturnType<typeof okSchema>, run: (env: Env, data: { n: number }) => Promise<void>) {
+      handlers[type] = { schema, run: (data) => run({}, data as { n: number }) }
+    },
+  }
+}
+
+const pulled = (job: JobEnvelope | undefined): PulledJob | null => job ? { id: 'job', ...job } : null
+
+beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => {}) })
+afterEach(() => { vi.restoreAllMocks() })
+
 function fakeCtx(): DurableObjectAlarmContext & { alarmAt: () => number | null } {
   let alarm: number | null = null
   return {
@@ -26,17 +41,17 @@ function fakeCtx(): DurableObjectAlarmContext & { alarmAt: () => number | null }
   }
 }
 
-class TestRunner extends JobRunnerDO<Env> {
+class TestRunner extends JobRunnerDO {
   constructor(
     ctx: DurableObjectAlarmContext,
-    registry: ReturnType<typeof createJobRegistry<Env>>,
+    registry: ReturnType<typeof testHandlers>,
     private queue: JobEnvelope[],
   ) {
-    super(ctx, registry, {})
+    super(ctx, registry.handlers)
   }
 
-  protected async pullNext(): Promise<JobEnvelope | null> {
-    return this.queue.shift() ?? null
+  protected async pullNext(): Promise<PulledJob | null> {
+    return pulled(this.queue.shift())
   }
 
   protected async hasBacklog(): Promise<boolean> {
@@ -49,26 +64,19 @@ describe('idempotency in a runner', () => {
     const keys = new Set<string>()
     return { seen: async (key: string) => keys.has(key), mark: async (key: string) => { keys.add(key) } }
   }
-  class KeyedRunner extends JobRunnerDO<Env> {
-    constructor(private queue: JobEnvelope[], registry: JobRegistry<Env>, opts: ManyJobsOpts<Env>) { super(fakeCtx(), registry, {}, opts) }
-    protected async pullNext() { return this.queue.shift() ?? null }
+  class KeyedRunner extends JobRunnerDO {
+    constructor(private queue: JobEnvelope[], registry: ReturnType<typeof testHandlers>, opts: QueuedJobsOptions) { super(fakeCtx(), registry.handlers, opts) }
+    protected async pullNext() { return pulled(this.queue.shift()) }
     protected async hasBacklog() { return this.queue.length > 0 }
   }
-  async function run(ns: number[], opts: ManyJobsOpts<Env>) {
+  async function run(ns: number[], opts: QueuedJobsOptions) {
     const ran: number[] = []
-    const registry = createJobRegistry<Env>()
+    const registry = testHandlers()
     registry.register('mail', okSchema(), async (_env, { n }) => { ran.push(n) })
     const runner = new KeyedRunner(ns.map((n) => ({ type: 'mail', payload: { n } })), registry, opts)
     for (const _ of ns) await runner.alarm()
     return ran
   }
-
-  it('runs every job when the key is the same for all, and says so', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    expect(await run([1, 2, 3], { idempotency: { key: 'mail' as never, store: store() } })).toEqual([1, 2, 3])
-    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Pass a function of the job'))
-    warn.mockRestore()
-  })
 
   it('skips a job that has run when a function makes the key', async () => {
     const key = ({ payload }: JobEnvelope) => `mail:${(payload as { n: number }).n}`
@@ -76,9 +84,65 @@ describe('idempotency in a runner', () => {
   })
 })
 
+describe('with createJobs', () => {
+  const later = () => new Date(Date.now() + 3_600_000)
+
+  it('runs what is due and wakes for the next job', async () => {
+    const [ctx, next] = [fakeCtx(), later()]
+    const jobs = { run: vi.fn(async () => ({ done: 2, failed: 0 })), nextDue: async () => next }
+    await new JobRunnerDO(ctx, jobs).alarm()
+    expect(jobs.run).toHaveBeenCalledOnce()
+    expect(ctx.alarmAt()).toBe(next.getTime())
+  })
+
+  it('sets no alarm when no job waits', async () => {
+    const ctx = fakeCtx()
+    await new JobRunnerDO(ctx, { run: async () => ({ done: 0, failed: 0 }), nextDue: async () => null }).alarm()
+    expect(ctx.setAlarm).not.toHaveBeenCalled()
+  })
+
+  it('looks at once after a nudge, also when an alarm is set for later', async () => {
+    const [ctx, next] = [fakeCtx(), later()]
+    const runner = new JobRunnerDO(ctx, { run: async () => ({ done: 0, failed: 0 }), nextDue: async () => next })
+    await runner.nudge(next)
+    expect(ctx.alarmAt()).toBe(next.getTime())
+    await runner.nudge()
+    expect(ctx.alarmAt()).toBeLessThanOrEqual(Date.now())
+  })
+
+  it('asks again in a minute when the database is away', async () => {
+    const ctx = fakeCtx()
+    const away = async () => { throw new Error('away') }
+    const before = Date.now()
+    await expect(new JobRunnerDO(ctx, { run: away, nextDue: away }).alarm()).rejects.toThrow('away')
+    expect(ctx.alarmAt()).toBeGreaterThanOrEqual(before + 60_000)
+  })
+})
+
+describe('a job of your own queue', () => {
+  async function outcome(run: () => Promise<void | { again: Date }>, type = 'a') {
+    const onError = vi.fn()
+    class OneJob extends JobRunnerDO {
+      protected override async pullNext() { return { id: 'job-1', type, payload: { n: 1 }, attempt: 2 } }
+    }
+    const runner = new OneJob(fakeCtx(), { a: { schema: okSchema(), run } }, { onError })
+    return { ended: await runner.alarm().then(() => 'over', (error: Error) => error.message), onError }
+  }
+
+  it('ends when it is done or when another try can not help, and throws for the rest', async () => {
+    expect(await outcome(async () => {})).toMatchObject({ ended: 'over' })
+    const terminal = await outcome(async () => { throw new TerminalJobError('never') })
+    expect(terminal.ended).toBe('over')
+    expect(terminal.onError).toHaveBeenCalledWith(expect.any(TerminalJobError), { id: 'job-1', type: 'a', attempt: 2, final: true })
+    expect((await outcome(async () => { throw new Error('later') })).ended).toBe('later')
+    expect((await outcome(async () => {}, 'unknown')).ended).toBe('there is no handler for this type')
+    expect((await outcome(async () => ({ again: new Date() }))).ended).toContain('only createJobs or Cloudflare Queues')
+  })
+})
+
 it('nudge sets alarm when none pending', async () => {
   const ctx = fakeCtx()
-  const registry = createJobRegistry<Env>()
+  const registry = testHandlers()
   const runner = new TestRunner(ctx, registry, [])
   await runner.nudge()
   expect(ctx.setAlarm).toHaveBeenCalledOnce()
@@ -88,7 +152,7 @@ it('nudge sets alarm when none pending', async () => {
 it('nudge is no-op when alarm already pending', async () => {
   const ctx = fakeCtx()
   await ctx.setAlarm(Date.now() + REARM_DELAY_MS)
-  const registry = createJobRegistry<Env>()
+  const registry = testHandlers()
   const runner = new TestRunner(ctx, registry, [])
   await runner.nudge()
   expect(ctx.setAlarm).toHaveBeenCalledOnce()
@@ -96,7 +160,7 @@ it('nudge is no-op when alarm already pending', async () => {
 
 it('alarm re-arms when backlog remains', async () => {
   const ctx = fakeCtx()
-  const registry = createJobRegistry<Env>()
+  const registry = testHandlers()
   registry.register('a', okSchema(), async () => {})
   const runner = new TestRunner(ctx, registry, [
     { type: 'a', payload: { n: 1 } },
@@ -111,7 +175,7 @@ it('alarm re-arms when backlog remains', async () => {
 
 it('alarm does not re-arm when backlog is drained', async () => {
   const ctx = fakeCtx()
-  const registry = createJobRegistry<Env>()
+  const registry = testHandlers()
   registry.register('solo', okSchema(), async () => {})
   const runner = new TestRunner(ctx, registry, [{ type: 'solo', payload: { n: 1 } }])
   await runner.alarm()
@@ -120,7 +184,7 @@ it('alarm does not re-arm when backlog is drained', async () => {
 
 it('alarm re-arms in finally when handler throws and backlog remains', async () => {
   const ctx = fakeCtx()
-  const registry = createJobRegistry<Env>()
+  const registry = testHandlers()
   registry.register('boom', okSchema(), async () => {
     throw new Error('transient')
   })
@@ -135,7 +199,7 @@ it('alarm re-arms in finally when handler throws and backlog remains', async () 
 class DueRunner extends TestRunner {
   constructor(
     ctx: DurableObjectAlarmContext,
-    registry: ReturnType<typeof createJobRegistry<Env>>,
+    registry: ReturnType<typeof testHandlers>,
     queue: JobEnvelope[],
     private due: number | null,
   ) {
@@ -149,7 +213,7 @@ class DueRunner extends TestRunner {
 
 it('nudge(at) sets the alarm for a future due time, not now', async () => {
   const ctx = fakeCtx()
-  const runner = new TestRunner(ctx, createJobRegistry<Env>(), [])
+  const runner = new TestRunner(ctx, testHandlers(), [])
   const at = Date.now() + 3_600_000
   await runner.nudge(at)
   expect(ctx.alarmAt()).toBe(at)
@@ -157,7 +221,7 @@ it('nudge(at) sets the alarm for a future due time, not now', async () => {
 
 it('nudge(at) moves a pending alarm earlier, never later', async () => {
   const ctx = fakeCtx()
-  const runner = new TestRunner(ctx, createJobRegistry<Env>(), [])
+  const runner = new TestRunner(ctx, testHandlers(), [])
   const later = Date.now() + 3_600_000
   await runner.nudge(later)
   await runner.nudge(later + 60_000)
@@ -169,7 +233,7 @@ it('nudge(at) moves a pending alarm earlier, never later', async () => {
 
 it('keeps the earliest due time when nudges overlap', async () => {
   const ctx = fakeCtx()
-  const runner = new TestRunner(ctx, createJobRegistry<Env>(), [])
+  const runner = new TestRunner(ctx, testHandlers(), [])
   const early = Date.now() + 60_000
   await Promise.all([runner.nudge(new Date(early)), runner.nudge(early + 60_000)])
   expect(ctx.alarmAt()).toBe(early)
@@ -178,7 +242,7 @@ it('keeps the earliest due time when nudges overlap', async () => {
 it('continues scheduling after an alarm write fails', async () => {
   const ctx = fakeCtx()
   vi.mocked(ctx.setAlarm).mockRejectedValueOnce(new Error('storage unavailable'))
-  const runner = new TestRunner(ctx, createJobRegistry<Env>(), [])
+  const runner = new TestRunner(ctx, testHandlers(), [])
   const at = Date.now() + 60_000
   await expect(runner.nudge(at)).rejects.toThrow('storage unavailable')
   await runner.nudge(at)
@@ -197,7 +261,7 @@ it('preserves an earlier nudge while an alarm computes its next due time', async
       return due
     }
   }
-  const runner = new PausedRunner(ctx, createJobRegistry<Env>(), [])
+  const runner = new PausedRunner(ctx, testHandlers(), [])
   const early = Date.now() + 60_000
   const alarm = runner.alarm()
   await computing
@@ -209,7 +273,7 @@ it('preserves an earlier nudge while an alarm computes its next due time', async
 
 it('with nextDueAt, alarm re-arms at the backlog\'s due time instead of polling every REARM_DELAY_MS', async () => {
   const ctx = fakeCtx()
-  const registry = createJobRegistry<Env>()
+  const registry = testHandlers()
   registry.register('a', okSchema(), async () => {})
   const due = Date.now() + 3_600_000
   const runner = new DueRunner(ctx, registry, [{ type: 'a', payload: { n: 1 } }], due)
@@ -220,7 +284,7 @@ it('with nextDueAt, alarm re-arms at the backlog\'s due time instead of polling 
 
 it('with nextDueAt returning null, alarm does not re-arm', async () => {
   const ctx = fakeCtx()
-  const registry = createJobRegistry<Env>()
+  const registry = testHandlers()
   registry.register('a', okSchema(), async () => {})
   const runner = new DueRunner(ctx, registry, [{ type: 'a', payload: { n: 1 } }, { type: 'a', payload: { n: 2 } }], null)
   await runner.alarm()
@@ -229,7 +293,7 @@ it('with nextDueAt returning null, alarm does not re-arm', async () => {
 
 it('a due time already past re-arms at once', async () => {
   const ctx = fakeCtx()
-  const registry = createJobRegistry<Env>()
+  const registry = testHandlers()
   registry.register('a', okSchema(), async () => {})
   const before = Date.now()
   const runner = new DueRunner(ctx, registry, [{ type: 'a', payload: { n: 1 } }], before - 10_000)
@@ -284,17 +348,17 @@ describe('back-off while nothing is ready, with maxIdleDelayMs()', () => {
     return wakes
   }
 
-  class QueueRunner extends JobRunnerDO<Env> {
+  class QueueRunner extends JobRunnerDO {
     /** What maxIdleDelayMs() returns; undefined keeps the default. */
     maxIdle: number | undefined = MINUTE
     constructor(ctx: DurableObjectAlarmContext, protected readonly queue: Queued[], handler: () => Promise<void> = async () => {}) {
-      const registry = createJobRegistry<Env>()
+      const registry = testHandlers()
       registry.register('a', okSchema(), handler)
-      super(ctx, registry, {})
+      super(ctx, registry.handlers)
     }
-    protected async pullNext(): Promise<JobEnvelope | null> {
+    protected async pullNext(): Promise<PulledJob | null> {
       const index = this.queue.findIndex(({ dueAt }) => dueAt <= Date.now())
-      return index < 0 ? null : this.queue.splice(index, 1)[0]!.job
+      return pulled(this.queue.splice(index, index < 0 ? 0 : 1)[0]?.job)
     }
     protected async hasBacklog(): Promise<boolean> {
       return this.queue.length > 0

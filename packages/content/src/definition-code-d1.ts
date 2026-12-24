@@ -19,7 +19,7 @@ import {
   type ContentDefinitionD1ChangeDependencies,
   type D1DefinitionDb,
 } from './definition-change-d1.js'
-import { canonicalContentMigrationHash as hash } from './migrations/content-model.js'
+import { canonicalContentMigrationHash as hash } from './canonical-hash.js'
 import {
   __contentRegistryInternals,
   ContentDefinitionError,

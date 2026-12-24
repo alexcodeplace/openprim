@@ -1,0 +1,96 @@
+---
+"@openprim/content": minor
+"@openprim/content-react": minor
+---
+
+Content has one system now, with the same calls on Postgres and on D1.
+
+- `registerContentTypes(db, types)` tells the database about the content types in your code, once when the app starts.
+- `createEntry`, `updateEntry`, `publish`, `trash` and the other calls check the rights of a person, keep the versions, refuse a save that came too late, do a repeated call once and save your own queries together with the change (`onChange`).
+- `listEntries` has every filter, pages, totals and a search for words.
+- `pushSchema(db)` creates the tables and adds what an older database misses.
+- Everybody sees what visitors see. A right adds to that.
+
+**What you have to do:** run `pushSchema(db)`, register your types, and call `await moveOldContent(db, { types })` once. It gives the types and statuses of older entries a definition, so that the entries can be read and changed again. No entry changes, and no table loses anything.
+
+Entries:
+
+| Before | After |
+|---|---|
+| `put(db, input, actor, sanitize, { termIds })` for a new entry | `createEntry(db, actor, { ...input, termIds }, { sanitize })` |
+| `put(db, { id, ...input }, actor, sanitize)` for a change | `updateEntry(db, actor, id, patch, { sanitize })`: only what is in `patch` changes |
+| `setVisibility(db, id, visibility, actor)` | `updateEntry(db, actor, id, { visibility }, { sanitize })` |
+| `publish(db, id, actor)`, `unpublish`, `trash`, `restore`, `remove` | `publish(db, actor, id)` and so on. They give the entry back, `remove` nothing |
+| `schedule(db, id, at, actor)` | `schedule(db, actor, id, at)` |
+| `promoteScheduled(db, now)`, `scheduledPromotionStatement(now)` | `publishDue(db, { now })`, up to 50 entries per call |
+| `getBySlug(db, type, slug, viewer)` | `getEntry(db, actor, { type, slug })`, with `null` for a visitor |
+| `getById(db, id, viewer)` | `getEntry(db, actor, { id })` |
+| `list(db, { type, status, limit, offset }, viewer)` | `(await listEntries(db, actor, { types: [type], statuses: [status], limit, cursor })).items` |
+| `listPage(tx, { page, pageSize }, ctx)` | `listEntries(db, actor, { page, limit, withTotal: true })`: `{ items, nextCursor, total }` |
+| `count(tx, query, ctx)` | `listEntries(db, actor, { ...query, withTotal: true })` |
+| `countByStatus(tx, query, ctx)` | `listEntries(db, actor, { ...query, withStatusCounts: true })` |
+| `prepareContentListD1(db, query, ctx)` | `listEntries` |
+| `createContentEntry(tx, input, principal, deps)`, `updateContentEntry(tx, id, { operationId, expectedUpdatedAt, patch }, principal, deps)` | `createEntry(db, actor, input, { sanitize, operationId })`, `updateEntry(db, actor, id, patch, { sanitize, version, operationId })` |
+| `transitionContent(tx, id, { to, … }, principal, deps)` | `publish`, `schedule`, `unpublish`, or `setStatus(db, actor, id, status)` for a status of your own |
+| `setContentDate` | `publish(db, actor, id, { at })` or `schedule(db, actor, id, at)` |
+| `trashContent`, `restoreContent` | `trash`, `restore` |
+| `preparePermanentContentDelete`, then `applyPermanentContentDelete` | `remove(db, actor, id)` |
+| `changeContentPassword(tx, id, { operation: 'set', password }, principal, { passwords })` | `setEntryPassword(db, actor, id, password, { passwords })`, with `null` to take it away |
+| `verifyContentPassword`, then `readProtectedContent` | `openEntry` |
+| `listContentRevisions`, `getContentRevision`, `restoreContentRevision`, and `listRevisions`, `getRevision`, `restoreRevision` from `@openprim/content/revisions` | `listRevisions`, `getRevision`, `restoreRevision` from `@openprim/content`, with the actor second |
+| `restoreContentAutosave` | `getContentAutosave`, then `updateEntry` with what is in it |
+| `createContentHeadlessRuntime({ principal, handlers })` | your routes call the functions above. `generateContentSchema` stays |
+
+Who does it:
+
+| Before | After |
+|---|---|
+| `{ id, canEditAny, canPublish, canViewMembers, canManageTaxonomy }` | `{ userId, capabilities }`. The rights are the ones in `capabilities` of each type, such as `post.publish`, and `content.members`, `content.manageTerms`, `content.export`, `content.import` |
+| `assertCanModify`, `assertCanPublish`, `assertCanManageTaxonomy` | every call checks it |
+| `ContentAuthzError`, `ContentNotFoundError`, `ContentConflictError`, `ContentValidationError`, `ContentSanitizationError` | `ContentLifecycleError` with `code`: `access-denied`, `not-found`, `conflict`, `validation`. Its `publicError` has the status to answer with |
+
+Tables:
+
+| Before | After |
+|---|---|
+| `contentEntriesBaseMigrationSql`, `contentVisibilityMigrationSql`, `contentRevisionsMigrationSql`, `contentTaxonomyMigrationSql`, `contentModelForwardMigrationSql(adapter)` | `pushSchema(db)`, or `contentMigrationSql(adapter)`, a list of statements for a new database |
+| `contentModelReverseMigrationSql`, `planContentModelMigration`, `readFlatContentEntries`, `snapshotFlatContentCorpus`, `CONTENT_MODEL_MIGRATION_ID` | `moveOldContent(db, { types, statuses })` |
+| `contentTaxonomyBackfillSql` from `@openprim/content/taxonomy/migrate` | gone. Run it with the version before this one if you still have the columns `category` and `tag` |
+| `assertContentTransactionIdentity` | `assertTransactionIdentity` from `@openprim/db` |
+
+Categories and tags, in `@openprim/content/taxonomy`:
+
+| Before | After |
+|---|---|
+| `createTerm(db, input, actor)`, `updateTerm(db, id, patch, actor)`, `deleteTerm(db, id, actor)` | `createTerm(db, actor, input)`, `updateTerm(db, actor, id, patch)`, `deleteTerm(db, actor, id)` |
+| `moveTerm(db, id, parentId, actor)` | `updateTerm(db, actor, id, { parentId })` |
+| `assignTerms(db, entryId, termIds, actor)` | `updateEntry(db, actor, entryId, { termIds }, { sanitize })` |
+| `termsForEntry(db, entryId)` | `entry.terms` |
+| `validateTermIdsExist`, `replaceEntryTerms` | gone |
+
+One file with everything, in `@openprim/content/migrate`, and feeds:
+
+| Before | After |
+|---|---|
+| `exportContent(db, { actor })` | `exportContent(db, actor)` |
+| `importContent(db, archive, { actor, mode, sanitize })` | `importContent(db, actor, archive, { mode, sanitize })` |
+| `feedFrom(db, { type: 'post' }, format, meta)` | `feedFrom(db, { types: ['post'] }, format, meta)` |
+| `planContentImportD1` | `planContentImport`, on both databases |
+
+No longer exported, because no app used them: `assertSanitize`, `normalizeContentInput`, `resolveContentStatus` (use `resolveContentStatuses`), `validateContentParent`, `decodeContentListQuery`, `predictPublishedContentImportCorpus`, `CONTENT_IMPORT_D1_STATEMENT_BUDGET`, `snapshotRevision`, the classes `ContentHierarchyError`, `ContentRouteError`, `ContentHeadlessError`, `ContentImportError`, `ContentExportError`, `ContentStoreContractError` and their `is…` functions (look at `error.name` and `error.code`), and the types `EntityRef`, `ListQuery`, `StoreOpts`, `ContentInput` (now `ContentWriteInput`), `FinalContentEntry` (now `ContentEntry`), `NormalizedContentInput`, `ContentAction`, `ContentPage`, `ContentRevisionPage`, `ContentCountByStatusQuery`, `ContentD1ListSnapshot`, `PreparedContentListD1`, `ContentMigrationPhase`, `ContentMaterializedDefinition`, `ContentMigrationCorpusCheckpoint`, `ContentMigrationEntryProjection`, `ContentModelMigrationPlan`, `ContentFlatCorpusReader`, `ContentAdapterKind`, `ContentStoreErrorCode`, `ContentRouteErrorCode`, `ContentHeadlessErrorCode`, `ContentEntryCompletionRow`, `NormalizedContentRegistryRecord`, `ContentDefinitionVersion`, `FlatContentEntry`, `ContentTransitionDependencies`, `ContentPermanentDeleteDependencies`, `ContentPasswordDependencies`, `ContentOperationContracts`, `ContentOperationInput`, `ContentOperationOutput`, `ContentOperationError`, `ContentOperationResult`, `ContentOperationHandlers`, `ContentHeadlessRuntime`.
+
+In `@openprim/content-react`:
+
+| Before | After |
+|---|---|
+| `ContentClient.put(input)` | `create(input)` and `update(id, patch, { version })` |
+| `ContentClient.getBySlug`, `setVisibility` | gone. Visibility is part of the `patch` |
+| `ContentClient.list(query)` gives a list | it gives `{ items, nextCursor }`, what `listEntries` returns |
+| `publish`, `unpublish`, `trash`, `restore` of the client give `{ id, slug, type }` | they give the entry. `remove` gives nothing |
+| `schedule(id, '2027-01-01T00:00:00Z')` | `schedule(id, new Date('2027-01-01T00:00:00Z'))` |
+| `useContentList(client, { type: 'post' })`: `{ entries }` | `useContentList(client, { types: ['post'] })`: `{ items, nextCursor, total }` |
+| `useContentEntry(…).setVisibility(visibility)`, `save()` without values | `save({ ...entry, visibility })` |
+| `import { ConsentBanner, useConsent, createLocalStorageConsentStorage } from '@openprim/content-react'` | `from '@openprim/content-react/consent'`, also for their types |
+| types `ContentEntry`, `ContentStatus`, `ContentVisibility` from `@openprim/content-react` | from `@openprim/content` |
+
+A visitor is asked for consent again after 12 months, or after the `maxAgeMonths` you give to `ConsentBanner` or `useConsent`.

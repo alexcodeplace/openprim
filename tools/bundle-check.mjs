@@ -55,7 +55,7 @@ console.log('TREE-SHAKE PASS: i18n core excludes /zod and /store peers')
 const utilEntry = 'tmp-util-entry.mjs'
 writeFileSync(
   utilEntry,
-  "import { encryptSecret, decryptSecret } from '@openprim/util/crypto'; globalThis.x = [encryptSecret, decryptSecret];",
+  "import { createSecretBox, sha256 } from '@openprim/util/crypto'; globalThis.x = [createSecretBox, sha256];",
 )
 
 const utilResult = await build({
@@ -117,11 +117,11 @@ for (const token of ['listSupportedTimezones', 'groupTimezonesByContinent', 'sup
 }
 console.log('TREE-SHAKE PASS: util/datetime excludes the util/timezone leaf')
 
-// @openprim/jobs core — zero heavy deps (no CF, drizzle, zod)
+// @openprim/jobs/cf-queues — zero heavy deps (no CF, drizzle, zod)
 const jobsEntry = 'tmp-jobs-entry.mjs'
 writeFileSync(
   jobsEntry,
-  "import { createJobRegistry, TerminalJobError } from '@openprim/jobs'; globalThis.x = [createJobRegistry, TerminalJobError];",
+  "import { consume, defineJobs, TerminalJobError } from '@openprim/jobs/cf-queues'; globalThis.x = [consume, defineJobs, TerminalJobError];",
 )
 
 const jobsResult = await build({
@@ -138,15 +138,15 @@ const jobsBytes = Buffer.byteLength(jobsOut, 'utf8')
 const forbidden = ['@cloudflare/', 'drizzle-orm', 'zod']
 for (const token of forbidden) {
   if (jobsOut.includes(token)) {
-    console.error(`ZERO-DEP FAIL: jobs core bundle contains forbidden token: ${token}`)
+    console.error(`ZERO-DEP FAIL: jobs/cf-queues bundle contains forbidden token: ${token}`)
     process.exit(1)
   }
 }
 if (jobsBytes > 32 * 1024) {
-  console.error(`ZERO-DEP FAIL: jobs core bundle too large (${jobsBytes} bytes)`)
+  console.error(`ZERO-DEP FAIL: jobs/cf-queues bundle too large (${jobsBytes} bytes)`)
   process.exit(1)
 }
-console.log(`ZERO-DEP PASS: jobs core bundle ${jobsBytes} bytes, no CF/db/zod`)
+console.log(`ZERO-DEP PASS: jobs/cf-queues bundle ${jobsBytes} bytes, no CF/db/zod`)
 
 // @openprim/cache core — zero host SDK deps
 const cacheCoreEntry = 'tmp-cache-core-entry.mjs'
@@ -1138,7 +1138,7 @@ console.log('TREE-SHAKE PASS: util root (errorCopy) stays import-light — no cr
 const cacheHealthEntry = 'tmp-cache-health-entry.mjs'
 writeFileSync(
   cacheHealthEntry,
-  "import { healthCheck } from '@openprim/cache/health'; globalThis.x = healthCheck;",
+  "import { cacheHealth } from '@openprim/cache/health'; globalThis.x = cacheHealth;",
 )
 const cacheHealthResult = await build({
   entryPoints: [cacheHealthEntry],
@@ -1205,7 +1205,7 @@ console.log(`TREE-SHAKE PASS: cache/snapshot ${Buffer.byteLength(cacheSnapshotOu
 const dbHealthEntry = 'tmp-db-health-entry.mjs'
 writeFileSync(
   dbHealthEntry,
-  "import { healthCheck } from '@openprim/db/health'; globalThis.x = healthCheck;",
+  "import { dbHealth } from '@openprim/db/health'; globalThis.x = dbHealth;",
 )
 const dbHealthResult = await build({
   entryPoints: [dbHealthEntry],
@@ -2126,17 +2126,6 @@ for (const forbidden of ['pg_advisory', 'drizzle-orm', 'dbCart']) {
   if (cartReducerOutput.includes(forbidden)) throw new Error(`The cart core has database code: ${forbidden}`)
 }
 console.log(`TREE-SHAKE PASS: cart core ${Buffer.byteLength(cartReducerOutput, 'utf8')} bytes, no database code`)
-
-const originalJobPoll = await build({
-  stdin: { contents: "export { claim, markJobCompleted, requeueAfterFailure } from '@openprim/jobs/db-poll';",
-    resolveDir: fileURLToPath(new URL('../packages/jobs/', import.meta.url)), sourcefile: 'original-job-poll.mjs' },
-  bundle: true, write: false, format: 'esm', platform: 'browser', logLevel: 'silent', external: ['drizzle-orm', 'drizzle-orm/pg-core'],
-})
-const originalJobPollText = originalJobPoll.outputFiles[0].text
-for (const token of ['job_lease', 'claimJobLeases', 'JOB_LEASE_LOST', 'recoverExpiredJobLeases']) {
-  if (originalJobPollText.includes(token)) throw new Error(`Original job poll imported optional lease implementation: ${token}`)
-}
-console.log(`TREE-SHAKE PASS: original job polling ${Buffer.byteLength(originalJobPollText, 'utf8')} bytes, no optional lease ownership runtime`)
 
 // Evaluation is an opt-in capability. No model defaults or unrelated transports.
 for (const [label, source, forbidden] of [

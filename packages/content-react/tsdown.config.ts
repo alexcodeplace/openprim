@@ -7,7 +7,7 @@ import { tsdownBase } from '@tooling/tsdown-config'
 // so they are never bundled.
 export default defineConfig(
   tsdownBase({
-    entry: ['src/index.tsx'],
+    entry: ['src/index.tsx', 'src/consent.ts'],
     neverBundle: [
       'react',
       'react-dom',

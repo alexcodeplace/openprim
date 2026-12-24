@@ -32,6 +32,15 @@ export function isTransactionCapabilityError(error: unknown): error is Transacti
 const transactionAuthenticatorKey = Symbol.for('@openprim/db.transaction-authenticator')
 const transactionIdentityValidatorKey = Symbol.for('@openprim/db.transaction-identity-validator')
 const clientKey = Symbol.for('@openprim/db.client')
+const transactionalKey = Symbol.for('@openprim/db.transactional')
+
+/** For a client whose class can't do transactions, and which opens them in a way of its own. */
+export function markTransactional<T extends object>(client: T): T {
+  Object.defineProperty(client, clientKey, { configurable: true, value: true })
+  return Object.defineProperty(client, transactionalKey, { value: true })
+}
+
+export const isMarkedTransactional = (client: object): boolean => Reflect.get(client, transactionalKey) === true
 
 /** Whether this client or transaction came from `@openprim/db`, from any copy of it. */
 export function isOwnHandle(handle: object): boolean {

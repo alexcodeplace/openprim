@@ -1,51 +1,29 @@
-/**
- * saas-admin blueprint · wiring seam for `@openprim/jobs`.
- *
- * build a registry with one async-cleanup handler + an in-memory
- * idempotency store. A real host backs idempotency with KV/a table and dispatches from a Queue
- * consumer; the blueprint proves the seam — register a typed handler, dispatch validates the payload
- * and runs it at-most-once per idempotency key. The cleanup env records what ran so the composition
- * test can assert the handler actually fired (not merely that dispatch returned).
- */
-import { createJobRegistry, type IdempotencyStore, type JobRegistry } from '@openprim/jobs'
-
-/** Env threaded into job handlers — here a sink the test asserts against. */
-export type CleanupEnv = { cleaned: string[] }
-
-export type CleanupPayload = { tenantId: string; userId: string }
+import { PGlite } from '@electric-sql/pglite'
+import { createJobs, jobsSchema, pushSchema, type JobsSchema } from '@openprim/jobs'
+import type { Querier } from '@openprim/db'
+import { drizzle } from 'drizzle-orm/pglite'
 
 export const CLEANUP_JOB = 'member.suspend.cleanup'
 
-/**
- * Minimal Standard Schema (pass-through). Structurally satisfies StandardSchemaV1<unknown, T>, so no
- * `@standard-schema/spec` import is needed — a real host passes a zod/valibot schema here instead.
- */
-function passthroughSchema<T>() {
-  return {
-    '~standard': {
-      version: 1 as const,
-      vendor: 'saas-admin-blueprint',
-      validate: (value: unknown) => ({ value: value as T }),
-    },
-  }
+export type CleanupPayload = { tenantId: string; userId: string }
+
+/** What an app writes with Zod or Valibot. */
+const cleanupSchema = {
+  '~standard': {
+    version: 1 as const,
+    vendor: 'saas-admin-blueprint',
+    validate: (value: unknown) => ({ value: value as CleanupPayload }),
+    types: undefined as unknown as { input: CleanupPayload; output: CleanupPayload },
+  },
 }
 
-export function createCleanupJobs(): JobRegistry<CleanupEnv> {
-  const registry = createJobRegistry<CleanupEnv>()
-  registry.register(CLEANUP_JOB, passthroughSchema<CleanupPayload>(), async (env, payload) => {
-    env.cleaned.push(payload.userId)
+/** The jobs of this example, in a database of their own. `cleaned` gets every member whose clean-up ran. */
+export async function createCleanupJobs(cleaned: string[]) {
+  const db = drizzle(new PGlite(), { schema: jobsSchema }) as unknown as Querier<JobsSchema>
+  await pushSchema(db)
+  const jobs = createJobs({
+    db,
+    handlers: { [CLEANUP_JOB]: { schema: cleanupSchema, run: ({ userId }) => { cleaned.push(userId) } } },
   })
-  return registry
-}
-
-export function createMemoryIdempotencyStore(): IdempotencyStore {
-  const marks = new Set<string>()
-  return {
-    async seen(key) {
-      return marks.has(key)
-    },
-    async mark(key) {
-      marks.add(key)
-    },
-  }
+  return { add: (payload: CleanupPayload) => jobs.add(db, CLEANUP_JOB, payload), run: jobs.run }
 }

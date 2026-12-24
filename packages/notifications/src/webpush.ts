@@ -1,4 +1,4 @@
-import { base64url } from '@openprim/util/crypto'
+import { fromBase64, toBase64Url } from '@openprim/util/crypto'
 import type { ChannelAdapter, ChannelResult, RenderedMessage } from './index.js'
 
 const RECORD_SIZE = 4096
@@ -35,15 +35,6 @@ export type WebPushCryptoIntermediates = {
   prk: Uint8Array
   cek: Uint8Array
   nonce: Uint8Array
-}
-
-function base64urlDecode(input: string): Uint8Array {
-  const padded = input.replace(/-/g, '+').replace(/_/g, '/')
-  const pad = padded.length % 4 === 0 ? '' : '='.repeat(4 - (padded.length % 4))
-  const binary = atob(padded + pad)
-  const out = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i)
-  return out
 }
 
 function concat(...parts: Uint8Array[]): Uint8Array {
@@ -83,7 +74,7 @@ function payloadBytes(payload: string | Uint8Array): Uint8Array {
 }
 
 export async function importUncompressedP256PublicKey(b64: string): Promise<CryptoKey> {
-  const raw = base64urlDecode(b64.replace(/\s+/g, ''))
+  const raw = fromBase64(b64.replace(/\s+/g, ''))
   return crypto.subtle.importKey(
     'raw',
     toArrayBuffer(raw),
@@ -94,14 +85,14 @@ export async function importUncompressedP256PublicKey(b64: string): Promise<Cryp
 }
 
 async function vapidSigningKey(vapid: WebPushVapidKeys): Promise<CryptoKey> {
-  const d = base64urlDecode(vapid.privateKey)
-  const pub = base64urlDecode(vapid.publicKey.replace(/\s+/g, ''))
+  const d = fromBase64(vapid.privateKey)
+  const pub = fromBase64(vapid.publicKey.replace(/\s+/g, ''))
   const jwk: JsonWebKey = {
     kty: 'EC',
     crv: 'P-256',
-    d: base64url(d),
-    x: base64url(pub.slice(1, 33)),
-    y: base64url(pub.slice(33, 65)),
+    d: toBase64Url(d),
+    x: toBase64Url(pub.slice(1, 33)),
+    y: toBase64Url(pub.slice(33, 65)),
   }
   return crypto.subtle.importKey(
     'jwk',
@@ -113,12 +104,12 @@ async function vapidSigningKey(vapid: WebPushVapidKeys): Promise<CryptoKey> {
 }
 
 async function vapidVerifyKey(vapidPublicKey: string): Promise<CryptoKey> {
-  const pub = base64urlDecode(vapidPublicKey.replace(/\s+/g, ''))
+  const pub = fromBase64(vapidPublicKey.replace(/\s+/g, ''))
   const jwk: JsonWebKey = {
     kty: 'EC',
     crv: 'P-256',
-    x: base64url(pub.slice(1, 33)),
-    y: base64url(pub.slice(33, 65)),
+    x: toBase64Url(pub.slice(1, 33)),
+    y: toBase64Url(pub.slice(33, 65)),
   }
   return crypto.subtle.importKey(
     'jwk',
@@ -177,8 +168,8 @@ export async function encryptWebPushPayloadWithKeyMaterial(
   opts: EncryptKeyMaterial,
 ): Promise<WebPushEncryptResult> {
   const clientPublic = await importUncompressedP256PublicKey(opts.clientP256dh)
-  const authSecret = base64urlDecode(opts.clientAuth)
-  const uaPublic = base64urlDecode(opts.clientP256dh.replace(/\s+/g, ''))
+  const authSecret = fromBase64(opts.clientAuth)
+  const uaPublic = fromBase64(opts.clientP256dh.replace(/\s+/g, ''))
   const asPublicRaw = await crypto.subtle.exportKey('raw', opts.asKeyPair.publicKey!)
   const asPublic = new Uint8Array(asPublicRaw)
 
@@ -233,8 +224,8 @@ export async function createVapidJwt(
   audience: string,
   expSeconds: number,
 ): Promise<string> {
-  const header = base64url(new TextEncoder().encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })))
-  const payload = base64url(
+  const header = toBase64Url(new TextEncoder().encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })))
+  const payload = toBase64Url(
     new TextEncoder().encode(
       JSON.stringify({ aud: audience, exp: expSeconds, sub: vapid.subject }),
     ),
@@ -249,7 +240,7 @@ export async function createVapidJwt(
       new TextEncoder().encode(signingInput),
     ),
   )
-  return `${signingInput}.${base64url(sig)}`
+  return `${signingInput}.${toBase64Url(sig)}`
 }
 
 function rawUncompressedToJwk(raw: Uint8Array, includePrivate: boolean, d?: Uint8Array): JsonWebKey {
@@ -258,10 +249,10 @@ function rawUncompressedToJwk(raw: Uint8Array, includePrivate: boolean, d?: Uint
   const jwk: JsonWebKey = {
     kty: 'EC',
     crv: 'P-256',
-    x: base64url(x),
-    y: base64url(y),
+    x: toBase64Url(x),
+    y: toBase64Url(y),
   }
-  if (includePrivate && d) jwk.d = base64url(d)
+  if (includePrivate && d) jwk.d = toBase64Url(d)
   return jwk
 }
 
@@ -270,8 +261,8 @@ export async function importRfc8291AsKeyPair(
   privateScalarB64: string,
   publicUncompressedB64: string,
 ): Promise<CryptoKeyPair> {
-  const d = base64urlDecode(privateScalarB64)
-  const pub = base64urlDecode(publicUncompressedB64.replace(/\s+/g, ''))
+  const d = fromBase64(privateScalarB64)
+  const pub = fromBase64(publicUncompressedB64.replace(/\s+/g, ''))
   const jwk = rawUncompressedToJwk(pub, true, d)
   const privateKey = await crypto.subtle.importKey(
     'jwk',
@@ -414,7 +405,7 @@ export async function verifyVapidJwt(
   if (!headerB64 || !payloadB64 || !sigB64) return false
 
   const payload = JSON.parse(
-    new TextDecoder().decode(base64urlDecode(payloadB64)),
+    new TextDecoder().decode(fromBase64(payloadB64)),
   ) as { aud?: string; exp?: number; sub?: string }
   if (payload.aud !== expectedAud) return false
   if (typeof payload.exp !== 'number' || payload.exp < Math.floor(Date.now() / 1000)) {
@@ -426,7 +417,7 @@ export async function verifyVapidJwt(
   return crypto.subtle.verify(
     { name: 'ECDSA', hash: 'SHA-256' },
     verifyKey,
-    toArrayBuffer(base64urlDecode(sigB64)),
+    toArrayBuffer(fromBase64(sigB64)),
     new TextEncoder().encode(`${headerB64}.${payloadB64}`),
   )
 }

@@ -19,7 +19,6 @@ import {
   preparePreviewContentTypeChangeD1,
   prepareRestoreContentBackupD1,
   previewContentTypeChange,
-  resolveContentStatus,
   resolveContentType,
   type ContentDefinitionD1CreationDependencies,
   type ContentBackupManifest,
@@ -32,7 +31,8 @@ import {
   type ContentTypeReassignmentCompatibility,
 } from './index.js'
 import { admin, bookType, lifecycleFixture } from './lifecycle.test-helpers.js'
-import { contentModelForwardMigrationSql } from './migrations/content-model.js'
+import { resolveContentStatus } from './status.js'
+import { pushSchema } from './tables.js'
 
 const status: ContentStatusDefinition = {
   key: 'review', label: '  Review  ', published: false, internal: false, excludeFromSearch: true,
@@ -50,17 +50,13 @@ async function fixture() {
   workers.push(worker)
   const db = createD1Client(await worker.getD1Database('DB'))
   const foundation = [
-    `CREATE TABLE content_entries (id TEXT PRIMARY KEY, slug TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL,
-      body TEXT NOT NULL, status TEXT NOT NULL, visibility TEXT NOT NULL, published_at TEXT, author TEXT NOT NULL,
-      created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
     'CREATE TABLE authority (id TEXT PRIMARY KEY, policy TEXT NOT NULL)',
     'CREATE TABLE audit (id TEXT PRIMARY KEY, event TEXT NOT NULL)',
     'CREATE TABLE outbox (id TEXT PRIMARY KEY, event TEXT NOT NULL)',
-    'CREATE TABLE content_terms (id TEXT PRIMARY KEY, taxonomy TEXT NOT NULL)',
-    'CREATE TABLE content_entry_terms (entry_id TEXT NOT NULL, term_id TEXT NOT NULL, PRIMARY KEY (entry_id, term_id))',
     "INSERT INTO authority VALUES ('admin', 'p1')",
   ]
-  for (const statement of [...foundation, ...contentModelForwardMigrationSql('d1')]) await db.execute(sql.raw(statement))
+  await pushSchema(db as never)
+  for (const statement of foundation) await db.execute(sql.raw(statement))
   return db
 }
 
@@ -419,9 +415,9 @@ describe('native D1 compatible content type changes', () => {
     const input = { key: 'book', expectedVersion: 1, patch: { taxonomies: [] }, strategies: rejectStrategies }
     await db.execute(sql`INSERT INTO content_entries (id,slug,type,title,body,status,visibility,author,created_at,updated_at)
       VALUES ('one','one','book','One','','draft','private','admin','2026-01-01','2026-01-01')`)
-    await db.execute(sql`INSERT INTO content_terms VALUES ('topic-one', 'topic')`)
+    await db.execute(sql`INSERT INTO content_terms (id, taxonomy, slug, name) VALUES ('topic-one', 'topic', 'one', 'One')`)
     const stale = await preparePreviewContentTypeChangeD1(db, admin, input, typeChangeDeps)
-    await db.execute(sql`INSERT INTO content_entry_terms VALUES ('one', 'topic-one')`)
+    await db.execute(sql`INSERT INTO content_entry_terms (entry_id, term_id) VALUES ('one', 'topic-one')`)
     await expect(db.batch(stale.items)).rejects.toSatisfy(isD1BatchError)
     const current = await preparePreviewContentTypeChangeD1(db, admin, input, typeChangeDeps)
     await db.batch(current.items)
@@ -484,8 +480,8 @@ describe('native type data migration', () => {
       VALUES ('root','root','book','Root','','draft','private','admin','2026-01-01','2026-01-01',NULL,''),
         ('child','child','book','Child','','review','private','admin','2026-01-01','2026-01-01','root','Retained excerpt'),
         ('other','other','other-type','Other','','draft','private','admin','2026-01-01','2026-01-01',NULL,'')`)
-    await db.execute(sql`INSERT INTO content_terms VALUES ('topic-one','topic'), ('category-one','category')`)
-    await db.execute(sql`INSERT INTO content_entry_terms VALUES
+    await db.execute(sql`INSERT INTO content_terms (id, taxonomy, slug, name) VALUES ('topic-one', 'topic', 'one', 'One'), ('category-one', 'category', 'one', 'One')`)
+    await db.execute(sql`INSERT INTO content_entry_terms (entry_id, term_id) VALUES
       ('child','topic-one'), ('child','category-one'), ('other','topic-one')`)
     const strategies = [
       { kind: 'mapStatus', mappings: { draft: 'review', review: 'archive' } },

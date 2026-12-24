@@ -3,7 +3,7 @@ import { createI18n, t } from '@openprim/i18n'
 import { dir } from '@openprim/i18n/rtl'
 import { formatCurrency } from '@openprim/i18n/format'
 import { plural } from '@openprim/i18n/plural'
-import { decryptSecret, encryptSecret } from '@openprim/util/crypto'
+import { createSecretBox, isSecretBoxError } from '@openprim/util/crypto'
 import { generateOpaqueToken, hashToken, verifyToken } from '@openprim/util/tokens'
 import { hashPassword, verifyPassword } from '@openprim/util/password'
 import { createPgliteClient } from '@openprim/db/pglite'
@@ -35,9 +35,11 @@ console.log('SMOKE PASS: t, rtl, format, plural all work via subpath imports')
 // @openprim/util — cross-package subpath imports resolve through exports → dist
 const utilKeyB64 = btoa(String.fromCharCode(...new Uint8Array(32).fill(0x42)))
 const wrongKeyB64 = btoa(String.fromCharCode(...new Uint8Array(32).fill(0x99)))
-const cipher = await encryptSecret('harness-secret', utilKeyB64)
-assert.equal(await decryptSecret(cipher, utilKeyB64), 'harness-secret')
-await assert.rejects(() => decryptSecret(cipher, wrongKeyB64))
+const secretBox = createSecretBox({ current: 'v1', keys: { v1: utilKeyB64 } })
+const cipher = await secretBox.seal('harness-secret', { for: 'smoke' })
+assert.equal(await secretBox.open(cipher, { for: 'smoke' }), 'harness-secret')
+await assert.rejects(() => secretBox.open(cipher, { for: 'other' }), isSecretBoxError)
+await assert.rejects(() => createSecretBox({ current: 'v1', keys: { v1: wrongKeyB64 } }).open(cipher, { for: 'smoke' }), isSecretBoxError)
 
 const token = generateOpaqueToken()
 const tokenHash = await hashToken(token)
@@ -60,43 +62,35 @@ const smokeRows = await db.$client.query('SELECT name FROM smoke_items')
 assert.equal(smokeRows.rows[0]?.name, 'smoke')
 console.log('SMOKE PASS: db/pglite round-trip via package import')
 
-// @openprim/jobs — registry dispatch + cf-queues consume ack path
-import { createJobRegistry } from '@openprim/jobs'
+// @openprim/jobs — saved in a transaction, run once, kept as failed; the same handlers for a queue
+import { createJobs, defineJobs, pushSchema as pushJobsSchema } from '@openprim/jobs'
 import { consume } from '@openprim/jobs/cf-queues'
 
-const jobsRegistry = createJobRegistry()
-let jobsHandlerRan = false
-let jobsAcked = false
-jobsRegistry.register('smoke-job', {
-  '~standard': {
-    version: 1,
-    vendor: 'smoke',
-    validate: (value) => ({ value }),
+const jobsDb = createPgliteClient()
+await pushJobsSchema(jobsDb)
+const jobsRan = []
+const jobHandlers = defineJobs({
+  'smoke-job': {
+    schema: { '~standard': { version: 1, vendor: 'smoke', validate: (value) => ({ value }) } },
+    run: ({ ok }, { id }) => { jobsRan.push(id); if (!ok) throw new Error('not ok') },
+    tries: 1,
   },
-}, async () => {
-  jobsHandlerRan = true
 })
+const smokeJobs = createJobs({ db: jobsDb, handlers: jobHandlers, onError() {} })
+const smokeJobId = await jobsDb.transaction((tx) => smokeJobs.add(tx, 'smoke-job', { ok: true }))
+assert.deepEqual(await smokeJobs.run(), { done: 1, failed: 0 })
+assert.deepEqual(await smokeJobs.run(), { done: 0, failed: 0 })
+const failedJobId = await smokeJobs.add(jobsDb, 'smoke-job', { ok: false })
+assert.deepEqual(await smokeJobs.run(), { done: 0, failed: 1 })
+assert.deepEqual((await smokeJobs.failed()).items.map(({ id, error }) => ({ id, error })), [{ id: failedJobId, error: 'Error' }])
 
-await consume(
-  jobsRegistry,
-  {
-    queue: 'smoke',
-    messages: [{
-      id: 'smoke-1',
-      timestamp: new Date(),
-      body: { type: 'smoke-job', payload: { ok: true } },
-      attempts: 1,
-      ack() { jobsAcked = true },
-      retry() {},
-    }],
-    retryAll() {},
-    ackAll() {},
-  },
-  {},
-)
-assert.equal(jobsHandlerRan, true)
+let jobsAcked = false
+await consume(jobHandlers, {
+  messages: [{ id: 'smoke-1', body: { type: 'smoke-job', payload: { ok: true } }, attempts: 1, ack() { jobsAcked = true }, retry() {} }],
+})
 assert.equal(jobsAcked, true)
-console.log('SMOKE PASS: jobs registry dispatch + consume ack via package import')
+assert.deepEqual(jobsRan, [smokeJobId, failedJobId, 'smoke-1'])
+console.log('SMOKE PASS: jobs are saved with your data, run once and are kept when they fail, also through a queue')
 
 // @openprim/cache — getOrSet miss→hit + single-flight coalesce
 import { createCache } from '@openprim/cache'
@@ -1718,7 +1712,7 @@ import { maintenanceGuard } from '@openprim/util/maintenance'
 import { errorCopy } from '@openprim/util'
 
 const smokeHealth = await aggregateHealth([
-  { name: 'db', check: async () => ({ name: 'db', status: 'ok' }) },
+  { name: 'db', check: async () => {} },
   {
     name: 'mail',
     check: async () => {
@@ -1742,44 +1736,40 @@ assert.equal(errorCopy(418).title, errorCopy(500).title) // unknown code falls b
 console.log('SMOKE PASS: util health rollup(down) + maintenance block/admin-escape + errorCopy 500-fallback')
 
 
-// @openprim/{db,cache} W2 Unit-2 — per-module healthCheck probes (db SELECT 1, cache set/get/del)
-import { healthCheck as dbHealthCheck } from '@openprim/db/health'
-import { healthCheck as cacheHealthCheck } from '@openprim/cache/health'
+// @openprim/{db,cache}/health — the checks for a health page (db SELECT 1, cache set/get/del)
+import { handleHealth } from '@openprim/util/health'
+import { dbHealth } from '@openprim/db/health'
+import { cacheHealth } from '@openprim/cache/health'
 
 const smokePglite = createPgliteClient()
 const smokeCacheBackend = createMemoryBackend()
 const smokeProbes = await aggregateHealth([
-  dbHealthCheck(smokePglite),
-  cacheHealthCheck(smokeCacheBackend),
+  dbHealth(smokePglite),
+  cacheHealth(smokeCacheBackend),
 ])
 assert.equal(smokeProbes.status, 'ok') // both reachable
 assert.equal(smokeProbes.checks.find((c) => c.name === 'db')?.status, 'ok')
 assert.equal(smokeProbes.checks.find((c) => c.name === 'cache')?.status, 'ok')
-assert.equal(await smokeCacheBackend.get('__health_probe__'), undefined) // probe key cleaned up
 
-// info-disclosure floor: a failing db probe reports a GENERIC detail, never the raw driver error
-const smokeDbDown = await dbHealthCheck({
+// a database that does not answer is a 503, without the error of the driver
+const smokeDbDown = await handleHealth([dbHealth({
   execute: async () => {
     throw new Error('postgres://user:hunter2@db.internal/prod')
   },
-}).check()
-assert.equal(smokeDbDown.status, 'down')
-assert.equal(smokeDbDown.detail, 'query failed')
-assert.ok(!String(smokeDbDown.detail).includes('hunter2'))
+})])
+assert.equal(smokeDbDown.status, 503)
+assert.ok(!(await smokeDbDown.text()).includes('hunter2'))
 
-console.log('SMOKE PASS: db/cache healthCheck probes ok-rollup + probe-key cleanup + db down-path detail scrub')
+console.log('SMOKE PASS: a health page asks the database and the cache, and keeps errors to itself')
 
 
 // @openprim/content W2 capability extensions — settings KV, privacy consent, migrate backup/restore (admin-gated at the seam)
 import { createDbSettingsStore, settingsTableSql, settingsSchema, SettingsValidationError } from '@openprim/content/settings'
 import { parseConsent } from '@openprim/content/privacy'
 import { exportContent, importContent, ContentMigrateError } from '@openprim/content/migrate'
-import { contentRevisionsMigrationSql } from '@openprim/content/revisions'
-import { contentTaxonomyMigrationSql } from '@openprim/content/taxonomy'
-import { contentModelForwardMigrationSql, contentSchema } from '@openprim/content'
+import { contentSchema, pushSchema as pushContentSchema } from '@openprim/content'
 
-// ContentAuthzError identity via structural name guard (cross-package convention — never instanceof across dist boundaries)
-const isAuthzError = (e) => e instanceof Error && e.name === 'ContentAuthzError'
+const isAuthzError = (e) => e instanceof Error && e.name === 'ContentAuthorizationError'
 
 // settings — typed KV round-trip + prototype-pollution key floor (security)
 const contentSettingsDb = createPgliteClient({ schema: settingsSchema })
@@ -1799,34 +1789,16 @@ assert.equal(smokeConsent.categories.analytics, true) // non-necessary categorie
 
 // migrate — admin-gated full dump + restore round-trip over packaged dist → db/dist → pglite
 const contentMigrateDb = createPgliteClient({ schema: contentSchema })
-await contentMigrateDb.$client.exec(`
-  CREATE TABLE content_entries (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    slug text NOT NULL, type text NOT NULL, title text NOT NULL,
-    body text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'draft',
-    visibility text NOT NULL DEFAULT 'public', published_at timestamptz(3),
-    author text NOT NULL,
-    category jsonb NOT NULL DEFAULT '[]'::jsonb, tag jsonb NOT NULL DEFAULT '[]'::jsonb,
-    created_at timestamptz(3) NOT NULL DEFAULT NOW(), updated_at timestamptz(3) NOT NULL DEFAULT NOW()
-  );
-  CREATE UNIQUE INDEX content_entries_type_slug_uq ON content_entries (type, slug);
-`)
-for (const statement of contentModelForwardMigrationSql('postgres')) {
-  await contentMigrateDb.$client.exec(statement)
-}
-// U2 revisions + U4 hierarchical taxonomy: exportContent calls termsForEntry (JOINs
-// content_entry_terms→content_terms); the taxonomy migration ALTERs content_revisions, so revisions runs first.
-await contentMigrateDb.$client.exec(contentRevisionsMigrationSql())
-await contentMigrateDb.$client.exec(contentTaxonomyMigrationSql())
-const contentAdmin = { id: 'admin-1', canEditAny: true, canPublish: true }
+await pushContentSchema(contentMigrateDb)
+const contentAdmin = { userId: 'admin-1', capabilities: ['content.export', 'content.import'] }
 const contentSanitize = (raw) => raw.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
 
-// non-admin export is rejected fail-closed (info-disclosure floor) — zero rows read
+// an export needs its right
 let exportRejected = false
-try { await exportContent(contentMigrateDb, { actor: { id: 'u', canEditAny: false } }) } catch (e) { exportRejected = isAuthzError(e) }
+try { await exportContent(contentMigrateDb, { userId: 'u' }) } catch (e) { exportRejected = isAuthzError(e) }
 assert.equal(exportRejected, true)
 
-// admin import → export round-trip; import requires BOTH canEditAny && canPublish
+// import → export round-trip
 const smokeArchive = {
   version: 1,
   exportedAt: '2026-06-19T00:00:00.000Z',
@@ -1837,17 +1809,17 @@ const smokeArchive = {
     terms: [], createdAt: new Date(), updatedAt: new Date(),
   }],
 }
-const smokeImport = await importContent(contentMigrateDb, smokeArchive, { actor: contentAdmin, mode: 'merge', sanitize: contentSanitize })
+const smokeImport = await importContent(contentMigrateDb, contentAdmin, smokeArchive, { mode: 'merge', sanitize: contentSanitize })
 assert.equal(smokeImport.imported, 1)
-const smokeExport = await exportContent(contentMigrateDb, { actor: contentAdmin })
+const smokeExport = await exportContent(contentMigrateDb, contentAdmin)
 assert.equal(smokeExport.entries.length, 1)
 assert.equal(smokeExport.entries[0].author, 'orig-author') // full-fidelity restore
 assert.ok(!smokeExport.entries[0].body.includes('<script>')) // sanitized on restore (XSS floor)
 
-// canEditAny WITHOUT canPublish cannot force-publish via restore (escalation floor)
+// an import needs its own right
 let importEscalationRejected = false
 try {
-  await importContent(contentMigrateDb, smokeArchive, { actor: { id: 'u', canEditAny: true, canPublish: false }, mode: 'merge', sanitize: contentSanitize })
+  await importContent(contentMigrateDb, { userId: 'u', capabilities: ['content.export'] }, smokeArchive, { mode: 'merge', sanitize: contentSanitize })
 } catch (e) { importEscalationRejected = isAuthzError(e) }
 assert.equal(importEscalationRejected, true)
 
@@ -1856,7 +1828,7 @@ let replaceGuardOk = false
 try {
   await importContent(
     { select: () => contentMigrateDb.select(), insert: () => contentMigrateDb.insert(), delete: () => contentMigrateDb.delete(), execute: (q) => contentMigrateDb.execute(q) },
-    smokeArchive, { actor: contentAdmin, mode: 'replace', sanitize: contentSanitize },
+    contentAdmin, smokeArchive, { mode: 'replace', sanitize: contentSanitize },
   )
 } catch (e) { replaceGuardOk = e instanceof ContentMigrateError }
 assert.equal(replaceGuardOk, true)
@@ -2936,7 +2908,6 @@ await import('../packages/affiliate-react/tools/programs-smoke.mjs')
 
 await import('../packages/commerce-marketplace/tools/public-catalog-smoke.mjs')
 
-await import('../packages/jobs/tools/leases-smoke.mjs')
 
 await import('../packages/auth/tools/user-reactivation-smoke.mjs')
 

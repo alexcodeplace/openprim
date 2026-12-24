@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm'
 import type { TransactionalDatabase } from '@openprim/db'
-import type { JobRegistry } from '@openprim/jobs'
+import { defineJobs } from '@openprim/jobs'
 import { getPurchase, reconcilePurchasePrograms, PURCHASE_CHANGED_EVENT, purchaseChangedEventSchema,
   type PurchaseActor } from '@openprim/commerce-checkout/purchase'
 import { getOrderRefund } from '@openprim/commerce-orders/finance'
@@ -29,11 +29,9 @@ export interface MarketplaceEventContext<S extends MarketplaceDocumentsSchema> {
   invoices: InvoiceDocumentRuntime
 }
 
-/** Host-owned registration only. Domain claims, amounts and effects stay with their native owners. */
-export function registerMarketplacePurchaseEvents<E, S extends MarketplaceDocumentsSchema>(
-  registry: JobRegistry<E>, context: MarketplaceEventContext<S>,
-): void {
-  if (!registry || typeof registry.register !== 'function' || !context || !context.db
+/** Handlers for `createJobs({ …, outbox: true })`. Domain claims, amounts and effects stay with their native owners. */
+export function marketplacePurchaseJobs<S extends MarketplaceDocumentsSchema>(context: MarketplaceEventContext<S>) {
+  if (!context || !context.db
     || typeof context.db.transaction !== 'function' || !context.documents?.purchase || !context.invoices?.provider
     || !context.serviceActor || context.serviceActor.isAdmin !== true || typeof context.serviceActor.userId !== 'string'
     || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(context.serviceActor.userId)) {
@@ -55,7 +53,7 @@ export function registerMarketplacePurchaseEvents<E, S extends MarketplaceDocume
       }
     }
   }
-  registry.register(PURCHASE_CHANGED_EVENT, purchaseChangedEventSchema, async (_env, payload) => {
+  return defineJobs({ [PURCHASE_CHANGED_EVENT]: { schema: purchaseChangedEventSchema, run: async (payload) => {
     const purchase = await getPurchase(db, actor, payload.purchaseId)
     if (!purchase || purchase.orderId !== payload.orderId || purchase.state !== 'paid') {
       throw new MarketplaceBlueprintError('BLUEPRINT_SOURCE')
@@ -86,6 +84,6 @@ export function registerMarketplacePurchaseEvents<E, S extends MarketplaceDocume
       const refundId = payload.event.refundId
       await issue(await db.transaction(tx => prepareMarketplaceRefundDocuments(tx, documents, purchase.id, refundId)))
     }
-    // dispatchOutboxRow stamps completion only after this entire handler succeeds; failures remain retryable.
-  })
+    // The job is completed only after this entire handler succeeds. Until then it is tried again.
+  } } })
 }

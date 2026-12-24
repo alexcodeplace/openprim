@@ -2,6 +2,7 @@ import type { MailAdapter } from '@openprim/mail'
 import { createMail } from '@openprim/mail'
 import { timingSafeEqual } from '@openprim/util/crypto'
 import { hashToken } from '@openprim/util/tokens'
+import type { RateLimit } from './types.js'
 
 export type OtpRecord = {
   codeHash: string
@@ -39,10 +40,10 @@ export type OtpEmailConfig = {
   ttlMs?: number
   maxAttempts?: number
   /**
-   * Called with the trimmed, lowercased address before a code is issued. Every new code comes with a full set of
-   * attempts, so this limit also bounds how many guesses one address gets.
+   * Asked before a code is issued, with the address in the key. Every new code comes with a full set of attempts, so this limit also bounds how
+   * many guesses one address gets.
    */
-  rateLimit?: (email: string) => Promise<boolean>
+  rateLimit?: RateLimit
 }
 
 export class OtpError extends Error {}
@@ -101,7 +102,7 @@ export function createOtpEmail(config: OtpEmailConfig) {
     ): Promise<{ expiresAt: number }> {
       const email = normalizeEmail(rawEmail)
       if (!email) throw new OtpAddressError('invalid email address')
-      if (config.rateLimit && !(await config.rateLimit(email))) {
+      if (config.rateLimit && !(await config.rateLimit.limit({ key: `auth:code:${email}` })).success) {
         throw new OtpRateLimitedError('rate limited')
       }
       const code = randomCode()

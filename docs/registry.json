@@ -763,22 +763,13 @@
           "name": "privacy"
         },
         {
-          "name": "revisions"
-        },
-        {
           "name": "schema"
-        },
-        {
-          "name": "search-sqlite"
         },
         {
           "name": "settings"
         },
         {
           "name": "taxonomy"
-        },
-        {
-          "name": "taxonomy/migrate"
         }
       ]
     },
@@ -797,6 +788,9 @@
       "subpaths": [
         {
           "name": "."
+        },
+        {
+          "name": "consent"
         }
       ]
     },
@@ -831,7 +825,7 @@
           "name": "locking"
         },
         {
-          "name": "neon-http"
+          "name": "neon"
         },
         {
           "name": "neon-serverless"
@@ -841,9 +835,6 @@
         },
         {
           "name": "postgres-js"
-        },
-        {
-          "name": "postgres/neon-http"
         },
         {
           "name": "postgres/neon-serverless"
@@ -856,6 +847,9 @@
         },
         {
           "name": "postgres/postgres-js"
+        },
+        {
+          "name": "rate-limit"
         },
         {
           "name": "set-based"
@@ -1170,19 +1164,10 @@
           "name": "cf-queues"
         },
         {
-          "name": "db-poll"
-        },
-        {
-          "name": "db-poll/leases"
-        },
-        {
           "name": "do-runner"
         },
         {
           "name": "outbox"
-        },
-        {
-          "name": "retry"
         },
         {
           "name": "wake"

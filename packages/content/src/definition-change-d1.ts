@@ -10,7 +10,7 @@ import {
   type ContentDefinitionImpact,
   type StoredImpactPlan,
 } from './definition-lifecycle.js'
-import { canonicalContentMigrationHash } from './migrations/content-model.js'
+import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { ContentDefinitionError, type ContentDefinitionExecutor } from './registry.js'
 
 export type D1DefinitionDb = Pick<D1Client, 'prepare' | 'execute'>

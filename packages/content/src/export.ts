@@ -1,7 +1,8 @@
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import { isForbiddenTransferCredential } from './transfer-credentials.js'
 import { authorizeContentAction, type ContentPrincipal } from './authz.js'
-import { canonicalContentMigrationHash } from './migrations/content-model.js'
+import { canonicalContentMigrationHash } from './canonical-hash.js'
+import { finishedImport } from './rows.js'
 import { normalizeContentTypeDefinition, type ContentTypeDefinition, type ResolvedContentType } from './registry.js'
 import { assertActiveContentTransaction, type ContentSchemaValue, type ContentTransaction } from './schema.js'
 import { normalizeContentStatusDefinition, type ContentStatusDefinition, type ResolvedContentStatus } from './status.js'
@@ -11,7 +12,6 @@ export interface ContentExportOverride { readonly reason:string; readonly operat
 export interface ContentExportAudit { recordOverride(tx:ContentTransaction,principal:ContentPrincipal,typeKeys:readonly string[],override:ContentExportOverride):Promise<void> }
 export type ContentExportErrorCode='validation'|'not-found'|'forbidden'|'integrity'|'limit'
 export class ContentExportError extends Error { override readonly name='ContentExportError'; constructor(readonly code:ContentExportErrorCode,readonly detail:string,readonly field?:string){super(`content export ${code}: ${detail}${field?` (${field})`:''}`)} }
-export function isContentExportError(error:unknown):error is ContentExportError{return error instanceof ContentExportError}
 const fail=(code:ContentExportErrorCode,detail:string,field?:string):never=>{throw new ContentExportError(code,detail,field)}
 
 const TYPE_KEY=/^[a-z][a-z0-9_-]*$/
@@ -50,17 +50,6 @@ export interface ContentExportSnapshotReader {
   execute(query: SQLWrapper): Promise<unknown>
 }
 
-type ContentExportTable =
-  | 'content_type_definitions' | 'content_status_definitions' | 'content_definition_versions'
-  | 'content_entries' | 'content_terms' | 'content_revisions'
-
-function committed(table: ContentExportTable): SQLWrapper {
-  const owner = sql.raw(table + '.host_session_id')
-  return sql`(${owner} IS NULL OR EXISTS (
-    SELECT 1 FROM content_import_journal AS transfer
-    WHERE transfer.host_session_id = ${owner} AND transfer.state = 'published'
-  ))`
-}
 
 export async function exportContent(
   tx: ContentTransaction,
@@ -101,25 +90,25 @@ async function readContent(
     }
     : sqlList
   const requested=[...new Set(input.typeKeys.map((value,index)=>typeKey(value,`typeKeys.${index}`)))].sort();if(requested.length===0||requested.length>input.limits.maxDefinitions)fail('limit','typeKeys exceed export definition limit','typeKeys')
-  const typeRows=await execute<CurrentDefinitionRow>(db,sql`SELECT key,origin,version,active,current_revision AS "currentRevision",canonical_hash AS "canonicalHash",definition,shadowed_db_version AS "shadowedDbVersion" FROM content_type_definitions WHERE key IN (${boundList(requested)}) AND ${committed('content_type_definitions')} ORDER BY key`)
+  const typeRows=await execute<CurrentDefinitionRow>(db,sql`SELECT key,origin,version,active,current_revision AS "currentRevision",canonical_hash AS "canonicalHash",definition,shadowed_db_version AS "shadowedDbVersion" FROM content_type_definitions WHERE key IN (${boundList(requested)}) AND ${finishedImport('content_type_definitions')} ORDER BY key`)
   if(typeRows.length!==requested.length){const found=new Set(typeRows.map((row)=>row.key)),missing=requested.find((key)=>!found.has(key));fail('not-found',`content type ${missing??'unknown'} is unavailable`,'typeKeys')}
   const currentTypes=new Map(typeRows.map((row)=>[row.key,resolvedType(row)])),overridden:string[]=[]
   for(const key of requested){const type=currentTypes.get(key)!;if(d1&&!type.active)fail('not-found','content type is unavailable for export');authorizeContentAction({principal,type,operation:'read'});if(type.canExport)continue;if(d1||!input.overrideCanExport)fail('forbidden',`content type ${key} does not allow export`);authorizeContentAction({principal,type,operation:'manageType'});overridden.push(key)}
   let override:ContentExportOverride|undefined
   if(overridden.length){const reason=bounded(input.overrideCanExport!.reason,'overrideCanExport.reason',512),operationId=bounded(input.overrideCanExport!.operationId,'overrideCanExport.operationId',256);override=Object.freeze({reason,operationId})}
 
-  const entryRows=await execute<EntryRow>(db,sql`SELECT id,slug,type,title,body,status,visibility,published_at AS "publishedAt",author,created_at AS "createdAt",updated_at AS "updatedAt",parent_id AS "parentId",menu_order AS "menuOrder",template_key AS "templateKey",excerpt,featured_media AS "featuredMedia",comment_status AS "commentStatus",ping_status AS "pingStatus",sticky,format,deleted_at AS "deletedAt",last_edited_by AS "lastEditedBy",type_definition_revision AS "typeDefinitionRevision",status_definition_revision AS "statusDefinitionRevision",EXISTS (SELECT 1 FROM content_password_credentials c WHERE c.entry_id=content_entries.id) AS "passwordProtected" FROM content_entries WHERE type IN (${boundList(requested)}) AND ${committed('content_entries')} ORDER BY id`)
+  const entryRows=await execute<EntryRow>(db,sql`SELECT id,slug,type,title,body,status,visibility,published_at AS "publishedAt",author,created_at AS "createdAt",updated_at AS "updatedAt",parent_id AS "parentId",menu_order AS "menuOrder",template_key AS "templateKey",excerpt,featured_media AS "featuredMedia",comment_status AS "commentStatus",ping_status AS "pingStatus",sticky,format,deleted_at AS "deletedAt",last_edited_by AS "lastEditedBy",type_definition_revision AS "typeDefinitionRevision",status_definition_revision AS "statusDefinitionRevision",EXISTS (SELECT 1 FROM content_password_credentials c WHERE c.entry_id=content_entries.id) AS "passwordProtected" FROM content_entries WHERE type IN (${boundList(requested)}) AND ${finishedImport('content_entries')} ORDER BY id`)
   if(entryRows.length>input.limits.maxEntries)fail('limit','entries exceed export maxEntries')
-  const typeVersionRows=await execute<VersionRow>(db,sql`SELECT definition_kind AS kind,definition_key AS key,revision,canonical_hash AS "canonicalHash",definition,origin,created_at AS "createdAt" FROM content_definition_versions WHERE definition_kind='type' AND definition_key IN (${boundList(requested)}) AND ${committed('content_definition_versions')} ORDER BY definition_key,revision`)
+  const typeVersionRows=await execute<VersionRow>(db,sql`SELECT definition_kind AS kind,definition_key AS key,revision,canonical_hash AS "canonicalHash",definition,origin,created_at AS "createdAt" FROM content_definition_versions WHERE definition_kind='type' AND definition_key IN (${boundList(requested)}) AND ${finishedImport('content_definition_versions')} ORDER BY definition_key,revision`)
   const typeVersionMap=new Map(typeVersionRows.map((row)=>[`type:${row.key}:${Number(row.revision)}`,row]))
   for(const row of typeRows)if(!typeVersionMap.has(`type:${row.key}:${Number(row.currentRevision)}`))fail('integrity',`current type ${row.key} has no immutable revision`)
   const referencedTypeDefinitions=[...typeRows.map((row)=>normalizeContentTypeDefinition(parseJson(row.definition,'type.definition') as ContentTypeDefinition)),...typeVersionRows.map((row)=>normalizeContentTypeDefinition(parseJson(row.definition,'type.version.definition') as ContentTypeDefinition))]
   const explicitStatusKeys=referencedTypeDefinitions.flatMap((definition)=>definition.statusKeys??[]),statusKeys=[...new Set([...explicitStatusKeys,...entryRows.map((row)=>row.status)])].sort()
   const taxonomyKeys=[...new Set(referencedTypeDefinitions.flatMap((definition)=>definition.taxonomies))].sort()
-  const statusRows=statusKeys.length?await execute<CurrentDefinitionRow>(db,sql`SELECT key,origin,version,active,current_revision AS "currentRevision",canonical_hash AS "canonicalHash",definition,shadowed_db_version AS "shadowedDbVersion" FROM content_status_definitions WHERE key IN (${boundList(statusKeys)}) AND ${committed('content_status_definitions')} ORDER BY key`):[]
+  const statusRows=statusKeys.length?await execute<CurrentDefinitionRow>(db,sql`SELECT key,origin,version,active,current_revision AS "currentRevision",canonical_hash AS "canonicalHash",definition,shadowed_db_version AS "shadowedDbVersion" FROM content_status_definitions WHERE key IN (${boundList(statusKeys)}) AND ${finishedImport('content_status_definitions')} ORDER BY key`):[]
   if(statusRows.length!==statusKeys.length)fail('integrity','selected corpus references an unavailable status')
   const currentStatuses=new Map(statusRows.map((row)=>[row.key,row]))
-  const statusVersionRows=statusKeys.length?await execute<VersionRow>(db,sql`SELECT definition_kind AS kind,definition_key AS key,revision,canonical_hash AS "canonicalHash",definition,origin,created_at AS "createdAt" FROM content_definition_versions WHERE definition_kind='status' AND definition_key IN (${boundList(statusKeys)}) AND ${committed('content_definition_versions')} ORDER BY definition_key,revision`):[]
+  const statusVersionRows=statusKeys.length?await execute<VersionRow>(db,sql`SELECT definition_kind AS kind,definition_key AS key,revision,canonical_hash AS "canonicalHash",definition,origin,created_at AS "createdAt" FROM content_definition_versions WHERE definition_kind='status' AND definition_key IN (${boundList(statusKeys)}) AND ${finishedImport('content_definition_versions')} ORDER BY definition_key,revision`):[]
   const versionRows=Object.freeze([...typeVersionRows,...statusVersionRows]),versionMap=new Map(versionRows.map((row)=>[`${row.kind}:${row.key}:${Number(row.revision)}`,row]))
   for(const row of statusRows)if(!versionMap.has(`status:${row.key}:${Number(row.currentRevision)}`))fail('integrity',`current status ${row.key} has no immutable revision`)
 
@@ -129,11 +118,11 @@ async function readContent(
 
   const entryIds = entryRows.map((row) => row.id)
   const entryScope = d1
-    ? sql`SELECT id FROM content_entries WHERE type IN (${boundList(requested)}) AND ${committed('content_entries')}`
+    ? sql`SELECT id FROM content_entries WHERE type IN (${boundList(requested)}) AND ${finishedImport('content_entries')}`
     : boundList(entryIds)
   const assignments=entryIds.length?await execute<AssignmentRow>(db,sql`SELECT entry_id AS "entryId",term_id AS "termId" FROM content_entry_terms WHERE entry_id IN (${entryScope}) ORDER BY entry_id,term_id`):[]
   const assignmentIds=[...new Set(assignments.map((row)=>row.termId))]
-  const termRows=taxonomyKeys.length?await execute<TermRow>(db,sql`SELECT id,taxonomy,slug,name,parent_id AS "parentId",depth,created_at AS "createdAt" FROM content_terms WHERE taxonomy IN (${boundList(taxonomyKeys)}) AND ${committed('content_terms')} ORDER BY taxonomy,depth,id`):[]
+  const termRows=taxonomyKeys.length?await execute<TermRow>(db,sql`SELECT id,taxonomy,slug,name,parent_id AS "parentId",depth,created_at AS "createdAt" FROM content_terms WHERE taxonomy IN (${boundList(taxonomyKeys)}) AND ${finishedImport('content_terms')} ORDER BY taxonomy,depth,id`):[]
   if(termRows.length>Math.max(input.limits.maxEntries*10,input.limits.maxDefinitions))fail('limit','taxonomy terms exceed export limit')
   const termIds=new Set(termRows.map((row)=>row.id));for(const id of assignmentIds)if(!termIds.has(id))fail('integrity',`entry assignment references term ${id} outside selected type taxonomies`)
   const terms=Object.freeze(termRows.map((row)=>storage({id:row.id,taxonomy:row.taxonomy,slug:row.slug,name:row.name,parentId:row.parentId,depth:Number(row.depth),createdAt:iso(row.createdAt,'term.createdAt')},'term')))
@@ -142,7 +131,7 @@ async function readContent(
   const entries=Object.freeze(entryRows.map((row)=>storage({id:row.id,slug:row.slug,type:row.type,title:row.title,body:row.body,status:row.status,visibility:row.visibility,publishedAt:row.publishedAt===null?null:iso(row.publishedAt,'entry.publishedAt'),author:row.author,createdAt:iso(row.createdAt,'entry.createdAt'),updatedAt:iso(row.updatedAt,'entry.updatedAt'),parentId:row.parentId,menuOrder:Number(row.menuOrder),templateKey:row.templateKey,excerpt:row.excerpt,featuredMedia:row.featuredMedia===null?null:storage(parseJson(row.featuredMedia,'entry.featuredMedia'),'entry.featuredMedia'),commentStatus:row.commentStatus,pingStatus:row.pingStatus,sticky:bool(row.sticky),format:row.format,deletedAt:row.deletedAt===null?null:iso(row.deletedAt,'entry.deletedAt'),lastEditedBy:row.lastEditedBy,typeDefinitionRevision:Number(row.typeDefinitionRevision),statusDefinitionRevision:Number(row.statusDefinitionRevision),termIds:Object.freeze(assignmentMap.get(row.id)??[]),...(bool(row.passwordProtected)?{passwordProtected:true}:{})},'entry')))
 
   const revisions:ContentSchemaValue[]=[]
-  if(input.includeRevisions&&entryIds.length){const rows=await execute<RevisionRow>(db,sql`SELECT id,entry_id AS "entryId",seq,title,body,slug,type,term_ids AS "termIds",snapshot,editor,created_at AS "createdAt" FROM content_revisions WHERE entry_id IN (${entryScope}) AND ${committed('content_revisions')} ORDER BY entry_id,seq,id`);if(rows.length>input.limits.maxRevisions)fail('limit','revisions exceed export maxRevisions');for(const row of rows)revisions.push(storage({id:row.id,entryId:row.entryId,seq:Number(row.seq),title:row.title,body:row.body,slug:row.slug,type:row.type,termIds:stringArray(row.termIds,'revision.termIds'),...(row.snapshot===null?{}:{snapshot:storage(parseJson(row.snapshot,'revision.snapshot'),'revision.snapshot')}),editor:row.editor,createdAt:iso(row.createdAt,'revision.createdAt')},'revision'))}
+  if(input.includeRevisions&&entryIds.length){const rows=await execute<RevisionRow>(db,sql`SELECT id,entry_id AS "entryId",seq,title,body,slug,type,term_ids AS "termIds",snapshot,editor,created_at AS "createdAt" FROM content_revisions WHERE entry_id IN (${entryScope}) AND ${finishedImport('content_revisions')} ORDER BY entry_id,seq,id`);if(rows.length>input.limits.maxRevisions)fail('limit','revisions exceed export maxRevisions');for(const row of rows)revisions.push(storage({id:row.id,entryId:row.entryId,seq:Number(row.seq),title:row.title,body:row.body,slug:row.slug,type:row.type,termIds:stringArray(row.termIds,'revision.termIds'),...(row.snapshot===null?{}:{snapshot:storage(parseJson(row.snapshot,'revision.snapshot'),'revision.snapshot')}),editor:row.editor,createdAt:iso(row.createdAt,'revision.createdAt')},'revision'))}
 
   const types=Object.freeze(typeRows.map((row)=>definitionBundle(row,versionRows.filter((version)=>version.kind==='type'&&version.key===row.key))))
   const statuses=Object.freeze(statusRows.map((row)=>definitionBundle(row,versionRows.filter((version)=>version.kind==='status'&&version.key===row.key))))

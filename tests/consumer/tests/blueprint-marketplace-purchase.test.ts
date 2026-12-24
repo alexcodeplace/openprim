@@ -2,11 +2,11 @@ import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
-import { asc, eq, isNull } from 'drizzle-orm'
+import { eq, isNull } from 'drizzle-orm'
 import { formatCurrency } from '@openprim/i18n/format'
 import { formatPayoutAmount } from '@openprim/billing/payouts'
-import { createJobRegistry } from '@openprim/jobs'
-import { dispatchOutboxRow, outboxTable } from '@openprim/jobs/outbox'
+import { createJobs, jobsTable, pushSchema as pushJobs } from '@openprim/jobs'
+import { outboxTable } from '@openprim/jobs/outbox'
 import { ledgerEntries } from '@openprim/ledger'
 import { accountCredits, getAccountBalance } from '@openprim/ledger/accounts'
 import { inventoryItem } from '@openprim/commerce-inventory'
@@ -25,13 +25,13 @@ import { listProgramConversions, programConversion } from '@openprim/affiliate/c
 import { PurchaseProvider, usePurchase, revivePurchaseResponse, type PurchaseBrowserClient } from '@openprim/commerce-checkout-react/purchase'
 import { SellerSettlementProvider, useSellerSettlement, reviveSellerWorkspace, type SellerWorkspaceClient } from '@openprim/commerce-marketplace-react/settlement'
 import { ProgramProvider, usePrograms, reviveProgramWorkspace, type ProgramBrowserClient, type ProgramWorkspace } from '@openprim/affiliate-react'
-import { registerMarketplacePurchaseEvents, MarketplaceBlueprintError, isMarketplaceBlueprintError } from '../src/blueprints/marketplace/wiring/purchase-events.js'
+import { marketplacePurchaseJobs, MarketplaceBlueprintError, isMarketplaceBlueprintError } from '../src/blueprints/marketplace/wiring/purchase-events.js'
 import { setupMarketplace, type MarketplaceFixture } from './support/marketplace/setup.js'
 import { invoiceReceipt, payoutReceipt } from './support/marketplace/schema.js'
 import { databaseTime } from './support/marketplace/source.js'
 
 let fx: MarketplaceFixture
-beforeAll(async () => { fx = await setupMarketplace() })
+beforeAll(async () => { fx = await setupMarketplace(); await pushJobs(fx.db) })
 afterAll(async () => { await fx?.stop() })
 const encoded = (value: unknown): string => JSON.stringify(value, (_key, part: unknown) => typeof part === 'bigint' ? part.toString() : part)
 const wire = (value: unknown): unknown => JSON.parse(encoded(value))
@@ -86,10 +86,9 @@ describe('independent complete marketplace blueprint', () => {
     }
   })
 
-  it('validates the privileged worker identity before registering any event handler', () => {
-    const registry = createJobRegistry<Record<string, never>>()
+  it('validates the privileged worker identity before it gives out any event handler', () => {
     const base = { db: fx.db, documents: fx.documents, invoices: fx.providers.invoices }
-    expect(() => registerMarketplacePurchaseEvents(registry, { ...base, serviceActor: { userId: fx.outsider } })).toThrow(MarketplaceBlueprintError)
+    expect(() => marketplacePurchaseJobs({ ...base, serviceActor: { userId: fx.outsider } })).toThrow(MarketplaceBlueprintError)
     const error = new MarketplaceBlueprintError('BLUEPRINT_SOURCE')
     expect(isMarketplaceBlueprintError(error)).toBe(true)
     expect(isMarketplaceBlueprintError({ name: error.name, code: error.code, message: error.message })).toBe(true)
@@ -126,15 +125,25 @@ describe('independent complete marketplace blueprint', () => {
     const events = await db.select().from(outboxTable).where(eq(outboxTable.aggregateId, paid.id))
     expect(events).toHaveLength(1)
     const originalEvent = events[0]!
-    const registry = createJobRegistry<Record<string, never>>()
     const serviceActor = { ...fx.admin }
-    registerMarketplacePurchaseEvents(registry, { db, documents, invoices: providers.invoices, serviceActor })
-    // Registration captures its authenticated service identity, not a later caller mutation.
+    let lastError: unknown
+    const jobs = createJobs({
+      db, outbox: true, handlers: marketplacePurchaseJobs({ db, documents, invoices: providers.invoices, serviceActor }), onError: (error) => { lastError = error },
+    })
+    const [done, failed] = [{ done: 1, failed: 0 }, { done: 0, failed: 1 }]
+    const originalJob = async () => (await db.select().from(jobsTable).where(eq(jobsTable.id, originalEvent.id)))[0]
+    /** Runs a job that has failed before its next try is due. */
+    const again = async () => {
+      await db.update(jobsTable).set({ scheduledFor: new Date() }).where(eq(jobsTable.id, originalEvent.id))
+      return jobs.run()
+    }
+    // The handlers capture their authenticated service identity, not a later caller mutation.
     serviceActor.userId = fx.outsider; serviceActor.isAdmin = false
     providers.controls.failInvoice = true
     providers.controls.hideInvoiceReceipt = true
-    await expect(dispatchOutboxRow(registry, db, originalEvent, {}, { strict: true })).rejects.toMatchObject({ code: 'BLUEPRINT_DOCUMENT_UNRESOLVED' })
-    expect((await db.select().from(outboxTable).where(eq(outboxTable.id, originalEvent.id)))[0]?.processedAt).toBeNull()
+    expect(await jobs.run()).toEqual(failed)
+    expect(lastError).toMatchObject({ code: 'BLUEPRINT_DOCUMENT_UNRESOLVED' })
+    expect(await originalJob()).toMatchObject({ status: 'pending', attempts: 1 })
     const originalRemoteInvoices = await db.select().from(invoiceReceipt)
     expect(originalRemoteInvoices).toHaveLength(1)
     expect(providers.controls.invoiceCalls).toBe(1)
@@ -143,17 +152,20 @@ describe('independent complete marketplace blueprint', () => {
     expect(sellersBeforeRetry).toHaveLength(2)
     expect(earnedBeforeRetry.length).toBeGreaterThanOrEqual(4)
     providers.controls.failInvoice = false
-    await expect(dispatchOutboxRow(registry, db, originalEvent, {}, { strict: true })).rejects.toMatchObject({ code: 'BLUEPRINT_DOCUMENT_UNRESOLVED' })
-    expect((await db.select().from(outboxTable).where(eq(outboxTable.id, originalEvent.id)))[0]?.processedAt).toBeNull()
+    expect(await again()).toEqual(failed)
+    expect(lastError).toMatchObject({ code: 'BLUEPRINT_DOCUMENT_UNRESOLVED' })
+    expect(await originalJob()).toMatchObject({ status: 'pending', attempts: 2 })
     expect(providers.controls.invoiceCalls).toBe(1)
     expect(providers.controls.invoiceReads).toBe(1)
     expect(await db.select().from(invoiceReceipt)).toEqual(originalRemoteInvoices)
     providers.controls.hideInvoiceReceipt = false
-    expect(await dispatchOutboxRow(registry, db, originalEvent, {}, { strict: true })).toBe('dispatched')
+    expect(await again()).toEqual(done)
     expect(providers.controls.invoiceCalls).toBe(2)
     expect(providers.controls.invoiceReads).toBe(2)
-    expect(await dispatchOutboxRow(registry, db, originalEvent, {}, { strict: true })).toBe('skipped')
-    await registry.dispatch({}, { type: PURCHASE_CHANGED_EVENT, payload: originalEvent.payload }, { strict: true })
+    expect(await again()).toEqual({ done: 0, failed: 0 })
+    const replay = originalEvent.payload as Parameters<typeof jobs.add>[2]
+    await jobs.add(db, PURCHASE_CHANGED_EVENT, replay)
+    expect(await jobs.run()).toEqual(done)
     expect((await db.select().from(accountCredits)).map(row => row.id).sort()).toEqual(earnedBeforeRetry.map(row => row.id).sort())
     expect((await db.select().from(sellerEarning)).map(row => row.id).sort()).toEqual(sellersBeforeRetry.map(row => row.id).sort())
     expect(await db.select().from(invoiceReceipt)).toHaveLength(2)
@@ -178,10 +190,7 @@ describe('independent complete marketplace blueprint', () => {
     expect((await getAccountBalance(db, friendTarget)).withdrawableMinor).toBe(0n)
     expect((await getSellerBalances(db, fx.sellerA.actor))[0]?.withdrawableMinor).toBe(0n)
 
-    const deliverPending = async () => {
-      const pending = await db.select().from(outboxTable).where(isNull(outboxTable.processedAt)).orderBy(asc(outboxTable.createdAt), asc(outboxTable.id))
-      for (const event of pending) await dispatchOutboxRow(registry, db, event, {}, { strict: true })
-    }
+    const deliverPending = async () => { expect((await jobs.run()).failed).toBe(0) }
     for (const shipment of paid.shipments) {
       const seller = shipment.vendorId === fx.sellerA.vendorId ? fx.sellerA : fx.sellerB
       const actor = { userId: seller.actor.userId, vendorId: seller.vendorId }
@@ -276,12 +285,15 @@ describe('independent complete marketplace blueprint', () => {
     expect(providers.controls.chargeCalls).toBe(3)
 
     const totalsBeforeForgedEvent = await db.select().from(ledgerEntries)
-    await expect(registry.dispatch({}, { type: PURCHASE_CHANGED_EVENT, payload: { purchaseId: paid.id, orderId: crypto.randomUUID(), event: { kind: 'paid' } } }, { strict: true }))
-      .rejects.toMatchObject({ code: 'BLUEPRINT_SOURCE' })
-    await expect(registry.dispatch({}, { type: PURCHASE_CHANGED_EVENT, payload: { purchaseId: paid.id, orderId: paid.orderId,
-      event: { kind: 'refund', refundId: crypto.randomUUID() } } }, { strict: true })).rejects.toMatchObject({ code: 'BLUEPRINT_SOURCE' })
-    await expect(registry.dispatch({}, { type: PURCHASE_CHANGED_EVENT, payload: { purchaseId: paid.id, orderId: paid.orderId,
-      event: { kind: 'shipment', shipmentId: paid.shipments[0]!.shipmentId, operationId: 'invented-operation' } } }, { strict: true })).rejects.toMatchObject({ code: 'BLUEPRINT_SOURCE' })
+    for (const forged of [
+      { purchaseId: paid.id, orderId: crypto.randomUUID(), event: { kind: 'paid' } },
+      { purchaseId: paid.id, orderId: paid.orderId, event: { kind: 'refund', refundId: crypto.randomUUID() } },
+      { purchaseId: paid.id, orderId: paid.orderId, event: { kind: 'shipment', shipmentId: paid.shipments[0]!.shipmentId, operationId: 'invented-operation' } },
+    ] as (typeof replay)[]) {
+      await jobs.add(db, PURCHASE_CHANGED_EVENT, forged)
+      expect(await jobs.run()).toEqual(failed)
+      expect(lastError).toMatchObject({ code: 'BLUEPRINT_SOURCE' })
+    }
     expect(await db.select().from(ledgerEntries)).toHaveLength(totalsBeforeForgedEvent.length)
 
     // Compiled browser entrypoints consume the same real data; SSR must not call a transport.
