@@ -1,9 +1,9 @@
 import type { OrdersSchema } from '@openprim/commerce-orders'
-import { checkPromo, type CheckPromoInput, type PromoOffer, type PromotionsSchema } from '@openprim/commerce-promotions'
+import { checkPromo, type PromotionsSchema } from '@openprim/commerce-promotions'
 import type { PostgresTransaction } from '@openprim/db'
 import { onePerCart } from './one-per-cart.js'
 import { priceCheckout } from './price.js'
-import { releaseCode } from './promo-code.js'
+import { useOf } from './promo-code.js'
 import { copyCheckoutInput } from './request.js'
 import type { CheckoutDeps, CheckoutInput, CheckoutQuote } from './types.js'
 
@@ -19,24 +19,10 @@ export async function quoteCheckout<S extends OrdersSchema>(
   const cartOf = deps.onePerCart && onePerCart(deps, deps.onePerCart, { buyerUserId: copied.buyerRef.userId, cartId: input.cart.id, idempotencyKey: '' })
   return deps.db.transaction(async (tx) => {
     const { quote } = await priceCheckout(deps, tx, copied, async (question) => {
+      // The buyer went to pay and came back. A new order ends that one and gets its code, so its use doesn't count.
       const open = await cartOf?.open(tx as unknown as PostgresTransaction<OrdersSchema>)
-      return open ? checkWithout(tx, open, question) : checkPromo(tx as unknown as PostgresTransaction<PromotionsSchema>, question)
+      return checkPromo(tx as unknown as PostgresTransaction<PromotionsSchema>, open ? { ...question, checkoutId: await useOf(open) } : question)
     })
     return quote
   })
-}
-
-/** The buyer went to pay and came back. A new order would end that one and give its code back, so its use doesn't count. */
-async function checkWithout<S extends OrdersSchema>(tx: PostgresTransaction<S>, orderId: string, question: CheckPromoInput): Promise<PromoOffer> {
-  let offer: PromoOffer | undefined
-  try {
-    await tx.transaction(async (undone) => {
-      await releaseCode(undone, orderId)
-      offer = await checkPromo(undone as unknown as PostgresTransaction<PromotionsSchema>, question)
-      throw new Error('undo')
-    })
-  } catch (error) {
-    if (!offer) throw error
-  }
-  return offer!
 }
