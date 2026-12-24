@@ -9,9 +9,9 @@ import { pushSchema as fulfillmentMigration } from '@openprim/commerce-fulfillme
 import { pushManualSchema } from '@openprim/commerce-marketplace/manual'
 import { pushSchema as promotionsMigration } from '@openprim/commerce-promotions'
 import { pushAccountsSchema } from '@openprim/ledger/accounts'
-import { pushProgramsSchema, createProgramLink, recordProgramClick } from '@openprim/affiliate/programs'
-import { pushProgramConversionsSchema } from '@openprim/affiliate/conversions'
-import { pushWelcomeSchema, issueReferralWelcome } from '@openprim/affiliate/welcome'
+import { pushProgramsSchema, createProgramLink, recordProgramClick } from '@openprim/commerce-marketplace/programs'
+import { pushProgramConversionsSchema } from '@openprim/commerce-marketplace/conversions'
+import { pushWelcomeSchema, issueReferralWelcome } from '@openprim/commerce-marketplace/welcome'
 import { purchaseDbSchema, pushPurchaseSchema } from '@openprim/commerce-marketplace/purchase'
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
 

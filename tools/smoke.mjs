@@ -2904,16 +2904,16 @@ await import('../packages/affiliate/tools/payout-accounts-smoke.mjs')
 
 // Independent physical delivery/pickup proof through published entrypoints and real PostgreSQL locks.
 await import('../packages/commerce-marketplace/tools/manual-smoke.mjs')
-await import('../packages/affiliate/tools/programs-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/programs-smoke.mjs')
 
-await import('../packages/affiliate/tools/conversions-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/conversions-smoke.mjs')
 
-await import('../packages/affiliate/tools/signup-screening-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/signup-screening-smoke.mjs')
 
-await import('../packages/affiliate/tools/welcome-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/welcome-smoke.mjs')
 
 
-await import('../packages/affiliate/tools/signup-conversions-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/signup-conversions-smoke.mjs')
 
 await import('../packages/commerce-marketplace/tools/commitments-smoke.mjs')
 

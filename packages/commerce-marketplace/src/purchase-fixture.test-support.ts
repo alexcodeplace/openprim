@@ -9,9 +9,9 @@ import { pushSchema as pushFulfillment, type Address } from '@openprim/commerce-
 import { pushManualSchema } from './manual.js'
 import { pushSchema as pushPromotions } from '@openprim/commerce-promotions'
 import { pushAccountsSchema } from '@openprim/ledger/accounts'
-import { pushProgramsSchema } from '@openprim/affiliate/programs'
-import { pushProgramConversionsSchema } from '@openprim/affiliate/conversions'
-import { pushWelcomeSchema, type WelcomeSignupReader } from '@openprim/affiliate/welcome'
+import { pushProgramsSchema } from './programs.js'
+import { pushProgramConversionsSchema } from './conversions.js'
+import { pushWelcomeSchema, type WelcomeSignupReader } from './welcome.js'
 import type { AdapterConfig } from '@openprim/affiliate/fraud'
 import { purchaseDbSchema, pushPurchaseSchema, type PurchaseComposition, type PreparePurchaseInput,
   type PurchaseAttributionFacts, type PurchaseDbSchema } from './purchase.js'

@@ -77,6 +77,21 @@
       "types": "./dist/manual.d.ts",
       "import": "./dist/manual.js",
       "default": "./dist/manual.js"
+    },
+    "./programs": {
+      "types": "./dist/programs.d.ts",
+      "import": "./dist/programs.js",
+      "default": "./dist/programs.js"
+    },
+    "./conversions": {
+      "types": "./dist/conversions.d.ts",
+      "import": "./dist/conversions.js",
+      "default": "./dist/conversions.js"
+    },
+    "./welcome": {
+      "types": "./dist/welcome.d.ts",
+      "import": "./dist/welcome.js",
+      "default": "./dist/welcome.js"
     }
   },
   "files": [

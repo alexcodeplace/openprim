@@ -11,11 +11,7 @@
       "deps": [
         "@openprim/billing",
         "@openprim/db",
-        "@openprim/ledger",
-        "@openprim/util"
-      ],
-      "optional_deps": [
-        "@openprim/commerce-promotions"
+        "@openprim/ledger"
       ],
       "peer": [
         "drizzle-orm"
@@ -25,25 +21,16 @@
           "name": "."
         },
         {
-          "name": "conversions"
-        },
-        {
           "name": "fraud"
         },
         {
           "name": "payouts"
         },
         {
-          "name": "programs"
-        },
-        {
           "name": "schema"
         },
         {
           "name": "security"
-        },
-        {
-          "name": "welcome"
         }
       ]
     },
@@ -53,6 +40,7 @@
       "description": "React hooks for a partner dashboard: links, earnings and payout requests.",
       "deps": [
         "@openprim/affiliate",
+        "@openprim/commerce-marketplace",
         "@openprim/ledger",
         "@openprim/util"
       ],
@@ -589,6 +577,9 @@
           "name": "commitments"
         },
         {
+          "name": "conversions"
+        },
+        {
           "name": "documents"
         },
         {
@@ -604,10 +595,16 @@
           "name": "paypal"
         },
         {
+          "name": "programs"
+        },
+        {
           "name": "purchase"
         },
         {
           "name": "settlement"
+        },
+        {
+          "name": "welcome"
         }
       ]
     },

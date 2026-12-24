@@ -1,7 +1,6 @@
 import type { FraudAdapter, EarnCtx, SignupCtx, FraudSignal, AdapterConfig } from '../types.js'
 import { sql } from 'drizzle-orm'
 import { referralsTable } from '../../schema.js'
-import { readProgramEarnEvidence } from '../program-evidence.js'
 import { countResult } from '../count-result.js'
 
 export const ipClusterAdapter: FraudAdapter<EarnCtx | SignupCtx> = {
@@ -15,13 +14,14 @@ export const ipClusterAdapter: FraudAdapter<EarnCtx | SignupCtx> = {
     let ipHash: string | undefined
     let db: EarnCtx['db']
 
-    let modern = false
+    let countProgram: (() => Promise<number>) | undefined
     if ('purchaseId' in ctx) {
       const earnCtx = ctx as EarnCtx
       db = earnCtx.db
       if (earnCtx.programConversionId !== undefined) {
-        modern = true
-        ipHash = (await readProgramEarnEvidence(earnCtx)).ipHash
+        const evidence = await earnCtx.evidence()
+        ipHash = evidence.ipHash
+        countProgram = () => earnCtx.countBuyersWithIp(evidence.ipHash, windowHours)
       } else {
         // Legacy EARN retains the original referral-owned IP evidence.
         const [row] = await db
@@ -39,18 +39,12 @@ export const ipClusterAdapter: FraudAdapter<EarnCtx | SignupCtx> = {
 
     if (!ipHash) return null
 
-    const result: unknown = await db.execute(modern ? sql`
-      SELECT COUNT(DISTINCT buyer_user_id) AS cnt
-      FROM affiliate_program_conversion
-      WHERE ip_hash = ${ipHash}
-        AND attributed_at >= NOW() - (INTERVAL '1 hour' * ${windowHours})
-    ` : sql`
+    const cnt = countProgram ? await countProgram() : countResult(await db.execute(sql`
       SELECT COUNT(*) AS cnt
       FROM referrals
       WHERE ip_hash_referee = ${ipHash}
         AND created_at >= NOW() - (INTERVAL '1 hour' * ${windowHours})
-    `)
-    const cnt = countResult(result)
+    `))
 
     if (cnt < threshold) return null
 

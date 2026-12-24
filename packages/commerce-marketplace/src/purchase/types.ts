@@ -7,7 +7,7 @@ import type { Address } from '@openprim/commerce-fulfillment'
 import type { ShippingService } from '@openprim/commerce-fulfillment/shipping'
 import type { ManualShipmentCommand } from '../manual.js'
 import type { CommissionPolicy } from '@openprim/affiliate'
-import type { ProgramConversion, ProgramFraudHostStore, ProgramRewardPolicy } from '@openprim/affiliate/conversions'
+import type { ProgramConversion, ProgramFraudHostStore, ProgramRewardPolicy } from '../conversions.js'
 import type { TaxRateEvidence } from '@openprim/tax/line-pricing'
 import type { PurchaseDbSchema } from './schema.js'
 

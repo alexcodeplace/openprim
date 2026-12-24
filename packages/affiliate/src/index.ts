@@ -22,6 +22,8 @@ export {
   type ComputeCommissionInput,
 } from './commission.js'
 
+export { evaluateReferralSignup } from './signup-screening.js'
+
 export { type ReferralSettings, type AdapterOverride } from './settings.js'
 
 export { pushSchema } from './migrate.js'

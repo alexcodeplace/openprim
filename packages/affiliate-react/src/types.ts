@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
 import type { EnrollAffiliateInput, CreateProgramLinkInput, SetProgramLinkActiveInput,
-  ProgramEnrollment, ProgramLinkPage, ProgramLinkCursor } from '@openprim/affiliate/programs'
-import type { ProgramConversionPage, ProgramConversionCursor } from '@openprim/affiliate/conversions'
-import type { ReferralWelcome } from '@openprim/affiliate/welcome'
+  ProgramEnrollment, ProgramLinkPage, ProgramLinkCursor } from '@openprim/commerce-marketplace/programs'
+import type { ProgramConversionPage, ProgramConversionCursor } from '@openprim/commerce-marketplace/conversions'
+import type { ReferralWelcome } from '@openprim/commerce-marketplace/welcome'
 import type { ReviewedPayout } from '@openprim/affiliate/payouts'
 import type { AccountBalance } from '@openprim/ledger/accounts'
 import type { ProgramBindingError } from './errors.js'

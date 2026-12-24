@@ -1976,11 +1976,11 @@ console.log(`TREE-SHAKE PASS: commission math ${Buffer.byteLength(commissionMath
 // A receipt-only conversion consumer must not acquire the optional promotion implementation.
 const conversionOnlyBundle = await build({
   stdin: {
-    contents: "import { freezeProgramConversion, reconcileProgramConversion } from '@openprim/affiliate/conversions'; globalThis.conversions = [freezeProgramConversion, reconcileProgramConversion];",
-    resolveDir: fileURLToPath(new URL('../packages/affiliate/', import.meta.url)), sourcefile: 'conversion-only-proof.mjs',
+    contents: "import { freezeProgramConversion, reconcileProgramConversion } from '@openprim/commerce-marketplace/conversions'; globalThis.conversions = [freezeProgramConversion, reconcileProgramConversion];",
+    resolveDir: fileURLToPath(new URL('../packages/commerce-marketplace/', import.meta.url)), sourcefile: 'conversion-only-proof.mjs',
   },
   bundle: true, write: false, format: 'esm', platform: 'browser', logLevel: 'silent', metafile: true,
-  external: ['drizzle-orm', 'drizzle-orm/*', '@openprim/db', '@openprim/ledger', '@openprim/ledger/*'],
+  external: ['drizzle-orm', 'drizzle-orm/*', '@openprim/db', '@openprim/ledger', '@openprim/ledger/*', '@openprim/affiliate', '@openprim/affiliate/*'],
 })
 const conversionOnlyOutput = conversionOnlyBundle.outputFiles[0].text
 for (const token of ['@openprim/commerce-promotions', 'createPromotion', 'sealPromotionPolicy', 'promo_recipient', 'promo_reservation']) {
