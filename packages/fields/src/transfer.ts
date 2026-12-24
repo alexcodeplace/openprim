@@ -9,7 +9,7 @@ import { fieldsRequestHash, type CodeFieldsRegistrySnapshot } from './definition
 import * as files from './export.js'
 import * as engine from './import.js'
 import type {
-  FieldsExportManifest, FieldsImportCommand, FieldsImportConflict, FieldsImportEvent, FieldsImportJournal, FieldsImportPlan, FieldsImportRemappers, OnFieldsImportChange,
+  FieldsExportManifest, FieldsImportCommand, FieldsImportEvent, FieldsImportJournal, FieldsImportPlan, FieldsImportRemappers, OnFieldsImportChange,
 } from './import.js'
 import { toEntity, type RecordRef } from './model.js'
 import { inTransaction, orSayChanged, type FieldsDb, type Reader } from './one-write.js'
