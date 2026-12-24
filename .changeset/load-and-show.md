@@ -7,5 +7,5 @@ Ask your own routes, and show what they answer. `httpJson('/api')` sends and rea
 
 ```tsx
 const api = httpJson('/api')
-const { items, hasMore, loadMore } = useList(({ cursor }) => api.get('/orders', { query: { cursor } }))
+const { items, hasMore, loadMore } = useList(({ cursor }) => api.get<Page<Order>>('/orders', { query: { cursor } }))
 ```

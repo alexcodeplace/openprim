@@ -45,6 +45,22 @@ describe('useLoad', () => {
     expect(signals).toHaveLength(2)
   })
 
+  it('says that it loads as soon as the values change, and loads again when they change back before the answer', async () => {
+    const load = vi.fn((id: string) => (id === 'b' ? new Promise<string>(() => {}) : Promise.resolve(`order ${id}`)))
+    const seen: Array<[string, boolean]> = []
+    const { result, rerender } = renderHook(({ id }) => {
+      const loaded = useLoad(() => load(id), [id])
+      seen.push([id, loaded.loading])
+      return loaded
+    }, { initialProps: { id: 'a' } })
+    await waitFor(() => expect(result.current).toMatchObject({ data: 'order a', loading: false }))
+    rerender({ id: 'b' })
+    expect(seen.filter(([id]) => id === 'b').map(([, loading]) => loading)).not.toContain(false)
+    rerender({ id: 'a' })
+    await waitFor(() => expect(result.current).toMatchObject({ data: 'order a', loading: false }))
+    expect(load.mock.calls).toEqual([['a'], ['b'], ['a']])
+  })
+
   it('does not ask for what the server has loaded, also when React runs effects twice', async () => {
     const load = vi.fn(async () => 'from the browser')
     const { result } = renderHook(() => useLoad<string | null>(load, [], { initialData: null }), { wrapper: StrictMode })
@@ -147,6 +163,17 @@ describe('useCall', () => {
 
     await act(async () => { await expect(result.current.run('')).rejects.toThrow('no name') })
     expect(result.current.error?.message).toBe('no name')
+  })
+
+  it('runs until the last one is done, and leaves out the late error of an older one', async () => {
+    const ends: Array<{ resolve(): void; reject(reason: Error): void }> = []
+    const { result } = renderHook(() => useCall(() => new Promise<void>((resolve, reject) => { ends.push({ resolve, reject }) })))
+    act(() => { void result.current.run() })
+    act(() => { void result.current.run() })
+    await act(async () => ends[1]!.resolve())
+    expect(result.current).toMatchObject({ pending: true, error: null })
+    await act(async () => ends[0]!.reject(new Error('too late')))
+    expect(result.current).toMatchObject({ pending: false, error: null })
   })
 
   it('needs nobody to catch the error', async () => {

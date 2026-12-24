@@ -60,6 +60,22 @@ describe('httpJson', () => {
     expect(await refused(httpJson('/api', { noAnswer: 'Are you online?' }).get('/'))).toMatchObject({ code: 'NO_ANSWER', message: 'Are you online?' })
   })
 
+  it('says when something else has answered, and takes an empty answer', async () => {
+    answers(new Response('<h1>Bad gateway</h1>', { status: 502 }))
+    expect(await refused(httpJson('/api').get('/'))).toMatchObject({ code: 'NOT_OURS', status: 502 })
+    answers(new Response('<h1>Sign in</h1>'))
+    expect(await refused(httpJson('/api').get('/'))).toMatchObject({ code: 'NOT_OURS', status: 200 })
+    answers(new Response(''))
+    expect(await httpJson('/api').get('/')).toBeUndefined()
+  })
+
+  it('sends the query in a browser that does not count it', async () => {
+    const fetch = answers(Response.json({}))
+    vi.spyOn(URLSearchParams.prototype, 'size', 'get').mockReturnValue(undefined as unknown as number)
+    await httpJson('/api').get('/orders', { query: { status: 'open' } }).finally(() => vi.restoreAllMocks())
+    expect(fetch.mock.calls[0]![0]).toBe('/api/orders?status=open')
+  })
+
   it('passes on that you cancelled', async () => {
     const cancelled = new DOMException('gone', 'AbortError')
     answers(cancelled)
