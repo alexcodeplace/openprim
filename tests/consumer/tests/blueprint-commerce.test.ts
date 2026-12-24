@@ -6,22 +6,15 @@
  * real flow and the SEAMS BETWEEN THEM hold. The flow is the product lifecycle — list, then sell:
  *
  *   uploads (is this product image real?) + search (index it)
- *     → tax (split the inclusive price PRE-CHARGE — Pattern C)
- *       → billing.settleCharge (inject the ledger seam — Pattern B)
- *         → ledger (record +gross in the append-only journal)
+ *     → tax (split the price into net and VAT, before the payment)
+ *       → billing.settleCharge (charge once, and book it in the ledger)
  *
  * Two headline properties under test:
- *  1. MONEY IDEMPOTENCY (hard floor) — settling the SAME chargeKey twice records exactly ONE journal
- *     entry. billing keys the ledger write `idempotencyKey(['charge', chargeKey])` and ledger
- *     onConflictDoNothing's it, so a provider redelivery / double-submit can never double-credit.
- *  2. CATALOG FAIL-CLOSED (trust boundary) — a forged product image is rejected at the upload gate
- *     BEFORE the product is listed or charged: nothing indexed, nothing in the ledger.
- *
- * Pattern A (invoice-on-charge) is shown as billing config: the provider's `emitsInvoiceOnCharge` flag
- * + the `documentUrls` invoice on the settled result — NOT a `@openprim/invoicing` module.
+ *  1. MONEY: charging the SAME chargeKey twice takes and books the money once.
+ *  2. A forged product image is refused BEFORE the product is listed or charged: nothing indexed, nothing in the ledger.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
-import { settleCharge, type ChargeRequest } from '@openprim/billing'
+import { settleCharge } from '@openprim/billing'
 import {
   RejectedImageError,
   validateProductImage,
@@ -29,22 +22,16 @@ import {
 } from '../src/blueprints/commerce/wiring/uploads'
 import { createProductIndex, type ProductIndex } from '../src/blueprints/commerce/wiring/search'
 import { resolveInclusiveOrderTax } from '../src/blueprints/commerce/wiring/tax'
-import { createCommerceLedger, type CommerceLedger } from '../src/blueprints/commerce/wiring/ledger'
+import { createPayments, type Payments } from '../src/blueprints/commerce/wiring/payments'
 import { createCaptureProvider, type CaptureProvider } from '../src/blueprints/commerce/wiring/billing'
-import {
-  createCommerceIntentStore,
-  type CommerceIntentStore,
-} from '../src/blueprints/commerce/wiring/intent'
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
-const ORDER_DATE = '2026-06-16' // host-resolved YYYY-MM-DD legal date (Pattern-C date contract)
+const ORDER_DATE = '2026-06-16' // host-resolved YYYY-MM-DD legal date in the country of the shop
 
 type CommerceDeps = {
   index: ProductIndex
-  ledger: CommerceLedger
+  payments: Payments
   payment: CaptureProvider
-  /** Durable charge-intent store (floor #6) — persists across settles to make replay charge-once. */
-  intentStore: CommerceIntentStore
 }
 
 type ListAndSellInput = {
@@ -71,23 +58,14 @@ async function runListAndSell(deps: CommerceDeps, input: ListAndSellInput) {
   deps.index.add({ id: input.productId, title: input.title, description: input.description })
 
   // ── SELL ─────────────────────────────────────────────────────────────────
-  // 3. TAX (Pattern C) — split the inclusive gross into net + vat PRE-CHARGE; the host owns the amount.
+  // 3. TAX — net and VAT of the price, before anybody pays.
   const tax = resolveInclusiveOrderTax(input.grossAgorot, ORDER_DATE)
-  // 4. BILLING → LEDGER (Pattern B) — settle the gross; the injected ledger seam records +gross.
-  //    billing's wire amount is integer minor-units (number); tax/ledger are bigint agorot — the host
-  //    bridges with Number(gross) at the seam (gross is whole agorot, safely an integer).
-  const req: ChargeRequest = {
-    chargeKey: input.chargeKey,
-    amount: Number(tax.gross),
-    currency: 'ILS',
-    metadata: { productId: input.productId },
-  }
-  const charge = await settleCharge(req, {
-    provider: deps.payment.provider,
-    ledger: deps.ledger.seam,
-    db: deps.ledger.db,
-    intentStore: deps.intentStore,
-  })
+  // 4. BILLING — takes the money and books it, once for each `chargeKey`.
+  const { ledger, intentStore } = deps.payments
+  const charge = await settleCharge(
+    { chargeKey: input.chargeKey, amount: tax.gross, currency: 'ILS', metadata: { productId: input.productId } },
+    { provider: deps.payment.provider, ledger, intentStore },
+  )
 
   return { mime, tax, charge }
 }
@@ -104,21 +82,11 @@ function svgScriptBytes(): Uint8Array {
   )
 }
 
-describe('blueprint: commerce — list+sell composes uploads/search → tax → billing → ledger (Pattern B/C, money-idempotent)', () => {
+describe('blueprint: commerce — list+sell composes uploads/search → tax → billing → ledger', () => {
   let deps: CommerceDeps
-  let index: ProductIndex
-  let ledger: CommerceLedger
-  let payment: CaptureProvider
-  let intentStore: CommerceIntentStore
 
   beforeEach(async () => {
-    index = createProductIndex()
-    ledger = await createCommerceLedger()
-    payment = createCaptureProvider()
-    // Built ONCE per composition (like the ledger): the durable intent persists across settles, so a
-    // same-chargeKey replay claims 'settled' and short-circuits before the provider (floor #6).
-    intentStore = createCommerceIntentStore()
-    deps = { index, ledger, payment, intentStore }
+    deps = { index: createProductIndex(), payments: await createPayments(), payment: createCaptureProvider() }
   })
 
   function validInput(overrides?: Partial<ListAndSellInput>): ListAndSellInput {
@@ -133,46 +101,28 @@ describe('blueprint: commerce — list+sell composes uploads/search → tax → 
     }
   }
 
-  it('valid product: listed (indexed) → taxed inclusive → charged → ledger journal credited +gross, with invoice (Pattern A)', async () => {
+  it('valid product: listed (indexed) → taxed inclusive → charged → booked in the ledger, with an invoice from the provider', async () => {
     const res = await runListAndSell(deps, validInput())
     expect(res.mime).toBe('image/png')
 
-    // TAX (Pattern C, inclusive) — gross splits into net + vat, and they reconcile to the gross
     expect(res.tax.net).toBe(10_000n)
     expect(res.tax.vat).toBe(1_800n)
     expect(res.tax.net + res.tax.vat).toBe(res.tax.gross)
 
-    // BILLING — settled, and the provider emitted an invoice (Pattern A: emitsInvoiceOnCharge config)
-    expect(res.charge.kind).toBe('settled')
-    if (res.charge.kind === 'settled') {
-      expect(res.charge.amount).toBe(11_800)
-      expect(res.charge.documentUrls).toEqual(['https://invoice.test/order-1.pdf'])
-    }
-    expect(payment.charges).toHaveLength(1)
+    expect(res.charge).toMatchObject({ kind: 'settled', amount: 11_800n, documentUrls: ['https://invoice.test/order-1.pdf'] })
+    expect(deps.payment.charges).toHaveLength(1)
+    expect(await deps.payments.booked()).toMatchObject([{ delta: 11_800n }])
 
-    // LEDGER (Pattern B) — exactly one journal entry, summing to +gross agorot
-    const journal = await ledger.journal()
-    expect(journal.count).toBe(1)
-    expect(journal.sum).toBe(11_800n)
-
-    // SEARCH — the product is findable
-    const found = await index.search('keyboard')
+    const found = await deps.index.search('keyboard')
     expect(found.groups[0]?.hits[0]?.id).toBe('sku-1')
   })
 
-  it('money idempotency (hard floor): re-settling the SAME chargeKey records exactly ONE ledger entry', async () => {
+  it('takes and books the money once when the same charge comes twice', async () => {
     const input = validInput()
     await runListAndSell(deps, input)
-    // a provider redelivery / double-submit of the SAME charge — same chargeKey ⇒ same durable intent
     await runListAndSell(deps, input)
-
-    const journal = await ledger.journal()
-    expect(journal.count).toBe(1) // onConflictDoNothing collapsed the duplicate — no double-credit
-    expect(journal.sum).toBe(11_800n)
-    // floor #6 (0587629): the durable intent is already 'settled' on the replay, so settleCharge
-    // short-circuits BEFORE the provider — the card is never charged a second time. Idempotency is
-    // now enforced AHEAD of the provider call (durable claim), not only behind it at the ledger seam.
-    expect(payment.charges).toHaveLength(1)
+    expect(await deps.payments.booked()).toMatchObject([{ delta: 11_800n }])
+    expect(deps.payment.charges).toHaveLength(1)
   })
 
   it('forged product image (script-bearing SVG): rejected at the upload trust boundary → not listed, not charged', async () => {
@@ -181,10 +131,9 @@ describe('blueprint: commerce — list+sell composes uploads/search → tax → 
     ).rejects.toBeInstanceOf(RejectedImageError)
 
     // fail-closed — the product never reached the catalog or the money path
-    const found = await index.search('keyboard')
+    const found = await deps.index.search('keyboard')
     expect(found.groups).toHaveLength(0)
-    const journal = await ledger.journal()
-    expect(journal.count).toBe(0)
-    expect(payment.charges).toHaveLength(0)
+    expect(await deps.payments.booked()).toEqual([])
+    expect(deps.payment.charges).toHaveLength(0)
   })
 })

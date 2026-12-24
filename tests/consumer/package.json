@@ -92,7 +92,6 @@
     "@openprim/affiliate": "workspace:*",
     "@openprim/commerce-marketplace": "workspace:^",
     "@openprim/invoicing": "workspace:^",
-    "@openprim/commerce-checkout-react": "workspace:^",
     "@openprim/commerce-marketplace-react": "workspace:^",
     "@openprim/affiliate-react": "workspace:^"
   }

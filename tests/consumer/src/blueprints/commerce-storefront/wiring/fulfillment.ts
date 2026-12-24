@@ -3,17 +3,16 @@
  *
  * Adapter-minimalism: inline fakes for StorageAdapter + CarrierAdapter over the host db.
  */
-import {
-  pushSchema,
-  type Address,
-  type BuyLabelArgs,
-  type CarrierAdapter,
-  type CarrierTrackResult,
-  type FulfillmentDbSchema,
-  type FulfillmentNotification,
-  type FulfillmentPorts,
-  type Label,
-  type StorageAdapter,
+import type {
+  Address,
+  BuyLabelArgs,
+  CarrierAdapter,
+  CarrierTrackResult,
+  FulfillmentDbSchema,
+  FulfillmentNotification,
+  FulfillmentPorts,
+  Label,
+  StorageAdapter,
 } from '@openprim/commerce-fulfillment'
 import type { Order, OrderLine } from '@openprim/commerce-orders'
 import type { TransactionalDatabase } from '@openprim/db'
@@ -65,10 +64,7 @@ export type FakeFulfillmentPorts = FulfillmentPorts & {
   notifications: FulfillmentNotification[]
 }
 
-export async function createFakeFulfillmentPorts(
-  db: TransactionalDatabase<FulfillmentDbSchema>,
-): Promise<FakeFulfillmentPorts> {
-  await pushSchema(db)
+export function createFakeFulfillmentPorts(db: TransactionalDatabase<FulfillmentDbSchema>): FakeFulfillmentPorts {
   const storage = createFakeStorage()
   const carrier = createFakeCarrier()
   const notifications: FulfillmentNotification[] = []

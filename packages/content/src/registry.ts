@@ -538,7 +538,7 @@ export async function planCreateContentDefinition<T extends { key: string }, R>(
   const now = new Date().toISOString()
   const result = Object.freeze(resolveResult(definition, canonicalHash))
   const event: ContentDefinitionEvent = {
-    id: crypto.randomUUID(), version: 1, kind: 'dbDefinitionCreated', operationId, principalId: actor.userId,
+    id: crypto.randomUUID(), version: 1, kind: 'dbDefinitionCreated', operationId, userId: actor.userId,
     definitionKind: kind, definitionKey: key, definitionHash: canonicalHash, revision: 1, authorizationPolicyVersion: policyVersion,
   }
   return {

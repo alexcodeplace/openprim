@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { checkAntiSpam, issueRenderToken, verifyRenderToken } from './antispam.js'
+import { checkAntiSpam } from './antispam.js'
+import { issueRenderToken, verifyRenderToken } from './render-token.js'
 import type { FormDef } from './types.js'
 
 const SECRET = 'render-secret'

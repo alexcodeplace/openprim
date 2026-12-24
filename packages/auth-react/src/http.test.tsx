@@ -126,4 +126,17 @@ describe('httpAuth and handleAuth', () => {
     vi.stubGlobal('fetch', async () => new Response('<h1>Bad gateway</h1>', { status: 502 }))
     await expect(client.getCurrentUser()).rejects.toMatchObject({ code: 'AUTH_CLIENT_ERROR', message: expect.stringContaining('502') })
   })
+
+  it('take a page that is not ours for a failure, also when it answers with 200', async () => {
+    const calls: (() => Promise<unknown>)[] = [
+      () => client.getCurrentUser(), () => client.signIn({ email: 'ann@example.com', password: 'right password' }), () => client.signOut(),
+      () => client.signUp({ email: 'new@example.com' }), () => client.requestPasswordReset('ann@example.com'), () => client.resetPassword('good', 'a new password'),
+    ]
+    vi.stubGlobal('fetch', async () => new Response('<h1>Welcome</h1>'))
+    for (const call of calls) expect(isAuthClientError(await call().catch((error: unknown) => error))).toBe(true)
+    for (const body of ['null', '{}', '[]', '"user"']) {
+      vi.stubGlobal('fetch', async () => new Response(body))
+      expect(isAuthClientError(await client.getCurrentUser().catch((error: unknown) => error)), body).toBe(true)
+    }
+  })
 })

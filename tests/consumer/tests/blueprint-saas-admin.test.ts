@@ -50,7 +50,7 @@ async function runAdminSuspend(
   assertCan(authed, 'member:suspend')
 
   // ---- past the gate only ----  (the member-row mutation itself is host domain, not the blueprint's)
-  const refund = prorationRefundIntent(input.tenantId, input.targetMemberId, 1250) // billing touch ($12.50 in minor units)
+  const refund = prorationRefundIntent(input.tenantId, input.targetMemberId, 1250n) // billing touch: 12.50 USD
   const logged = await logAudit(deps.auditDb, {
     actorId: authed.userId,
     actorType: 'user',

@@ -1,6 +1,5 @@
 import { bigint, boolean, integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 import { marketplaceDocumentsSchema } from '@openprim/commerce-marketplace/documents'
-import type { AdapterConfig } from '@openprim/affiliate/fraud'
 import type { InvoiceDocumentResult } from '@openprim/invoicing'
 
 // Independently owned source facts only. All stock, funding and earning tables belong to the modules.
@@ -17,9 +16,6 @@ export const registration = pgTable('blueprint_registration', {
 })
 export const card = pgTable('blueprint_card', {
   userId: uuid('user_id').notNull().references(() => customer.id), fingerprint: text('fingerprint').notNull(),
-})
-export const fraudSettings = pgTable('blueprint_fraud_settings', {
-  id: integer('id').primaryKey(), config: jsonb('config').$type<Record<string, AdapterConfig>>().notNull(),
 })
 export const chargeReceipt = pgTable('blueprint_provider_charge', {
   key: text('key').primaryKey(), ref: text('ref').notNull().unique(), amount: bigint('amount', { mode: 'bigint' }).notNull(),
@@ -41,6 +37,6 @@ export const payoutReceipt = pgTable('blueprint_provider_payout', {
   payoutId: uuid('payout_id').primaryKey(), original: text('original').notNull(), providerRef: text('provider_ref').notNull().unique(),
   paid: boolean('paid').notNull().default(false),
 })
-export const blueprintSchema = { ...marketplaceDocumentsSchema, customer, registration, card, fraudSettings,
+export const blueprintSchema = { ...marketplaceDocumentsSchema, customer, registration, card,
   chargeReceipt, refundReceipt, invoiceAccount, invoiceReceipt, payoutReceipt }
 export type BlueprintSchema = typeof blueprintSchema

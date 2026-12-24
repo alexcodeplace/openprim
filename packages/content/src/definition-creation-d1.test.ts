@@ -88,10 +88,10 @@ describe('native D1 definition creation', () => {
     expect(await db.execute(sql`SELECT event FROM outbox ORDER BY json_extract(event, '$.definitionKind')`)).toEqual(audit)
     expect(audit.map(row => JSON.parse(row.event))).toEqual([
       { id: expect.any(String), version: 1, kind: 'dbDefinitionCreated', operationId: statusInput.operationId,
-        principalId: admin.userId, definitionKind: 'status', definitionKey: 'review', definitionHash: workflow.result.canonicalHash,
+        userId: admin.userId, definitionKind: 'status', definitionKey: 'review', definitionHash: workflow.result.canonicalHash,
         revision: 1, authorizationPolicyVersion: 'p1' },
       { id: expect.any(String), version: 1, kind: 'dbDefinitionCreated', operationId: typeInput.operationId,
-        principalId: admin.userId, definitionKind: 'type', definitionKey: 'book', definitionHash: type.result.canonicalHash,
+        userId: admin.userId, definitionKind: 'type', definitionKey: 'book', definitionHash: type.result.canonicalHash,
         revision: 1, authorizationPolicyVersion: 'p1' },
     ])
     await expect(prepareCreateContentStatusD1(db, admin, { ...statusInput, definition: { ...status, label: 'Other' } }, deps))

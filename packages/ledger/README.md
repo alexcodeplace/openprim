@@ -9,7 +9,8 @@ Drizzle Kit, export the tables from your schema file instead. `pushAccountsSchem
 
 `appendEntry(tx, { key, delta, currency, reason })` saves an entry, once for each key. `dbLedger(db)` is the same ledger as one value that
 knows its database, and `@openprim/billing` books payments and refunds with it. Pass a transaction, and the entry is saved together with your
-own changes or not at all:
+own changes or not at all. The client has to be able to do transactions: for Neon, that is `neon(url, schema)` from `@openprim/db/neon`. With
+Drizzle's own client for Neon over HTTP you get a `LedgerTransactionError`:
 
 ```ts
 await db.transaction(async (tx) => {

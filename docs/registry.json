@@ -387,8 +387,7 @@
         "@openprim/db"
       ],
       "optional_deps": [
-        "@openprim/i18n-content",
-        "@openprim/i18n-translator"
+        "@openprim/i18n-content"
       ],
       "peer": [
         "drizzle-orm"

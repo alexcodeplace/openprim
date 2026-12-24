@@ -11,9 +11,8 @@
  * floor: nothing created/destroyed). The flow, spanning BOTH presets:
  *
  *   community/auth (may this buyer order?) ─ GATE
- *     → commerce/tax (split inclusive gross PRE-CHARGE, Pattern C)
- *       → commerce/billing PROVIDER.charge (the buyer pays the gross — NOT settleCharge: the
- *          single-party funnel would record +gross; a marketplace needs the domain split instead)
+ *     → commerce/tax (net and VAT of the price, before the payment)
+ *       → commerce/billing PROVIDER.charge (the buyer pays the gross. `settleCharge` would book it as one entry)
  *         → marketplace/split (TWO ledger entries: seller payout + platform take, summing to gross)
  *           → community/audit (record the settled order)
  *             → community/notifications (notify the SELLER — email channel composes mail)
@@ -27,12 +26,12 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { RoleDeniedError, type Auth, type AuthRequest } from '@openprim/auth'
 import { listAudit, logAudit } from '@openprim/audit'
-import { type ChargeRequest } from '@openprim/billing'
+import { dbLedger } from '@openprim/ledger'
 // ── reused commerce wiring (the commerce half of the union — imported, NOT re-authored) ──
 import { validateProductImage, type ProductImage } from '../src/blueprints/commerce/wiring/uploads'
 import { createProductIndex, type ProductIndex } from '../src/blueprints/commerce/wiring/search'
 import { resolveInclusiveOrderTax } from '../src/blueprints/commerce/wiring/tax'
-import { createCommerceLedger, type CommerceLedger } from '../src/blueprints/commerce/wiring/ledger'
+import { createPayments, type Payments } from '../src/blueprints/commerce/wiring/payments'
 import { createCaptureProvider, type CaptureProvider } from '../src/blueprints/commerce/wiring/billing'
 // ── reused community wiring (the community half of the union — imported, NOT re-authored) ──
 import { bearer, createExampleAuth } from '../src/blueprints/community/wiring/auth'
@@ -43,23 +42,19 @@ import {
 } from '../src/blueprints/community/wiring/notifications'
 import { createAuditDb, type AuditDb } from '../src/blueprints/community/wiring/audit'
 // ── authored compose-distinct wiring (the ONLY new seams — §4.1.1) ──
-import {
-  computeSplit,
-  readSplitEntries,
-  recordMarketplaceSplit,
-} from '../src/blueprints/marketplace/wiring/split'
+import { computeSplit, recordSplit } from '../src/blueprints/marketplace/wiring/split'
 import { orderSettledEvent, type OrderSettledEvent } from '../src/blueprints/marketplace/wiring/realtime'
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
-const ORDER_DATE = '2026-06-16' // host-resolved YYYY-MM-DD legal date (Pattern-C date contract)
-const COMMISSION_BPS = 1000 // platform commission = 10.00% of net
+const ORDER_DATE = '2026-06-16' // in the country of the shop
+const COMMISSION_PERCENT = 10
 
 const ROLES = { visitor: ['catalog:read'], buyer: ['order:create'] }
 
 type MarketplaceDeps = {
   auth: Auth<keyof typeof ROLES>
   index: ProductIndex
-  ledger: CommerceLedger
+  payments: Payments
   payment: CaptureProvider
   mail: CaptureMail
   notifications: FollowerNotifications
@@ -98,30 +93,20 @@ async function runMarketplacePurchase(deps: MarketplaceDeps, input: PurchaseInpu
   // 1. AUTH GATE (community) — who sent this, and are they a buyer (throws if not).
   const buyer = await deps.auth.require(input.request, 'buyer', new Headers())
 
-  // 2. TAX (commerce, Pattern C) — split the inclusive gross into net + vat BEFORE the charge.
+  // 2. TAX (commerce) — net and VAT of the price, before anybody pays.
   const tax = resolveInclusiveOrderTax(input.grossAgorot, ORDER_DATE)
 
-  // 3. BILLING PROVIDER (commerce) — the buyer pays the gross. We call the PROVIDER seam directly, NOT
-  //    billing.settleCharge: settleCharge funnels a single +gross into one ledger entry, but a
-  //    marketplace must SPLIT the proceeds — so the host composes provider.charge + its own ledger
-  //    split (the split is domain, extract-skill §2). Real provider idempotency is the host's job via
-  //    `chargeKey`; the fake records every call.
-  const chargeReq: ChargeRequest = {
+  // 3. BILLING PROVIDER (commerce) — the buyer pays the gross. A real provider takes the money once for each `chargeKey`.
+  const charge = await deps.payment.provider.charge({
     chargeKey: input.orderId,
-    amount: Number(tax.gross),
+    amount: tax.gross,
     currency: 'ILS',
     metadata: { orderId: input.orderId, sellerId: input.sellerId, productId: input.productId },
-  }
-  const charge = await deps.payment.provider.charge(chargeReq)
-
-  // 4. SPLIT (marketplace compose-distinct) — allocate gross across seller + platform; record TWO
-  //    idempotent ledger entries that sum to gross.
-  const split = computeSplit({ net: tax.net, vat: tax.vat, commissionBps: COMMISSION_BPS })
-  const recorded = await recordMarketplaceSplit(deps.ledger.db, {
-    orderId: input.orderId,
-    sellerId: input.sellerId,
-    split,
   })
+
+  // 4. SPLIT (marketplace) — two entries in the ledger, saved together.
+  const split = computeSplit({ net: tax.net, vat: tax.vat, commissionPercent: COMMISSION_PERCENT })
+  const recorded = await deps.payments.db.transaction((tx) => recordSplit(dbLedger(tx), { orderId: input.orderId, sellerId: input.sellerId, split }))
 
   // 5. AUDIT (community) — record the settled order (logAudit never throws; decoupled post-commit).
   await logAudit(deps.auditDb, {
@@ -177,7 +162,7 @@ describe('blueprint: marketplace — commerce ∪ community compose; one charge 
         'tok-browser': { userId: 'u-browser', sessionId: 's-browser', roles: ['visitor'] },
       }),
       index: createProductIndex(),
-      ledger: await createCommerceLedger(),
+      payments: await createPayments(),
       payment: createCaptureProvider(),
       mail,
       // The §4.1.1 sanctioned reuse-edit: community's notifications seam, parameterized for the
@@ -215,7 +200,7 @@ describe('blueprint: marketplace — commerce ∪ community compose; one charge 
 
     const res = await runMarketplacePurchase(deps, validPurchase())
 
-    // TAX (Pattern C) — inclusive gross splits into net + vat
+    // TAX — inclusive gross splits into net + vat
     expect(res.tax.net).toBe(10_000n)
     expect(res.tax.vat).toBe(1_800n)
 
@@ -225,23 +210,15 @@ describe('blueprint: marketplace — commerce ∪ community compose; one charge 
     expect(res.split.sellerNet + res.split.platformTake).toBe(res.split.gross) // money floor: nothing lost
     expect(res.split.gross).toBe(11_800n)
 
-    // BILLING — the buyer paid the gross once, with a provider invoice (Pattern A)
-    expect(res.charge.kind).toBe('settled')
-    if (res.charge.kind === 'settled') expect(res.charge.amount).toBe(11_800)
+    // BILLING — the buyer paid the gross once
+    expect(res.charge).toMatchObject({ kind: 'settled', amount: 11_800n })
     expect(deps.payment.charges).toHaveLength(1)
 
-    // LEDGER — exactly TWO journal entries (the split), summing to the gross
-    const journal = await deps.ledger.journal()
-    expect(journal.count).toBe(2)
-    expect(journal.sum).toBe(11_800n)
-    // …and the breakdown PERSISTED with the right party tags (not just computed in memory)
-    const entries = await readSplitEntries(deps.ledger.db)
-    const sellerEntry = entries.find((e) => e.reason === 'seller_payout')
-    const platformEntry = entries.find((e) => e.reason === 'platform_take')
-    expect(sellerEntry?.delta).toBe(9_000n)
-    expect(sellerEntry?.ref?.party).toBe('seller')
-    expect(platformEntry?.delta).toBe(2_800n)
-    expect(platformEntry?.ref?.party).toBe('platform')
+    // LEDGER — two entries, which are together what the buyer paid
+    expect(await deps.payments.booked()).toEqual([
+      { delta: 9_000n, reason: 'seller_payout', ref: { orderId: 'order-9', sellerId: 'u-seller' } },
+      { delta: 2_800n, reason: 'platform_take', ref: { orderId: 'order-9' } },
+    ])
 
     // AUDIT — one settled-order row attributed to the buyer
     const page = await listAudit(deps.auditDb, { entityType: 'order', action: 'order.settle' })
@@ -271,12 +248,9 @@ describe('blueprint: marketplace — commerce ∪ community compose; one charge 
     await runMarketplacePurchase(deps, validPurchase())
     const second = await runMarketplacePurchase(deps, validPurchase()) // provider redelivery / double-submit
 
-    // LEDGER — still TWO entries (onConflictDoNothing collapsed the re-allocation), not four
-    const journal = await deps.ledger.journal()
-    expect(journal.count).toBe(2)
-    expect(journal.sum).toBe(11_800n)
-    expect(second.recorded.sellerInserted).toBe(false) // the re-run inserted nothing
-    expect(second.recorded.platformInserted).toBe(false)
+    // LEDGER — still two entries, not four
+    expect(await deps.payments.booked()).toHaveLength(2)
+    expect(second.recorded).toBe(false)
 
     // COMMS — the seller was notified ONCE; the second event id collided → deduped (no second email)
     expect(deps.notifications.inApp).toHaveLength(1)
@@ -295,8 +269,7 @@ describe('blueprint: marketplace — commerce ∪ community compose; one charge 
 
     // fail-closed: no charge, no ledger split, no seller notice, no audit — the gate ran before any of it
     expect(deps.payment.charges).toHaveLength(0)
-    const journal = await deps.ledger.journal()
-    expect(journal.count).toBe(0)
+    expect(await deps.payments.booked()).toEqual([])
     expect(deps.notifications.inApp).toHaveLength(0)
     expect(mail.sent).toHaveLength(0)
     const page = await listAudit(deps.auditDb, { entityType: 'order', action: 'order.settle' })

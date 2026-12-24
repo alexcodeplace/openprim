@@ -1,5 +1,5 @@
-import { fromDrizzle } from '@openprim/db'
-import { isD1Client } from '@openprim/db/locking'
+import { fromDrizzle, type Querier } from '@openprim/db'
+import { isD1Client, supportsPostgresTransactions } from '@openprim/db/locking'
 import { isD1BatchError, type D1Client } from '@openprim/db/sqlite/d1'
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import type { PgDatabase } from 'drizzle-orm/pg-core'
@@ -19,7 +19,10 @@ export interface PlannedWrite<T> {
 export const D1_ATTEMPTS = 5
 
 /** Any Drizzle client or transaction, and those of `@openprim/db`. */
-export const postgres = (db: ContentDb) => fromDrizzle(db as unknown as PgDatabase<any, ContentSchema>)
+export function postgres(db: ContentDb) {
+  if (!supportsPostgresTransactions(db as Querier<ContentSchema>)) throw new TypeError('this database client has no transactions. For Neon, use neon(url, schema) from @openprim/db/neon. For another Drizzle client that has them, use fromDrizzle(client) from @openprim/db')
+  return fromDrizzle(db as unknown as PgDatabase<any, ContentSchema>)
+}
 
 /** What a D1 batch says when one of its checks no longer holds. */
 export const changedMeanwhile = (error: unknown): boolean => isD1BatchError(error) && error.detail.includes('malformed JSON')

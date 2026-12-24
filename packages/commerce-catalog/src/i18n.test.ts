@@ -8,7 +8,6 @@ import {
   UnknownLocaleError,
   upsertLanguage,
 } from '@openprim/i18n-content'
-import * as i18nTranslator from '@openprim/i18n-translator'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
 import { pushSchema as pushCatalogSchema } from './migrate.js'
 import { localizeProducts, filterVisibleInLocale, productVisibleInLocale } from './i18n.js'
@@ -203,7 +202,7 @@ describe('commerce-catalog i18n', () => {
       value: '',
     })
 
-    const statusSpy = vi.spyOn(i18nTranslator, 'getEntityTranslationStatusFor')
+    const statusSpy = vi.spyOn(i18nContent, 'getEntityTranslationStatusFor')
 
     const visible = await filterVisibleInLocale(
       db as never,

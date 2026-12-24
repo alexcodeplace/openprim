@@ -61,7 +61,7 @@ await applyFieldGroupChange(db, actor, { key: 'specs', impactToken: token, strat
 
 `authorization` has two functions of yours, which throw when this person may not do it. Blocks and options pages have the same calls: `createFieldBlock`, `previewFieldBlockChange`, `applyFieldBlockChange`, `createOptionsPage`, `updateOptionsPage`, `previewOptionsPageDeactivation` and `applyOptionsPageDeactivation`.
 
-To delete the values as well, make a backup with `exportFieldsBackup` and pass `backups`, which says where it is. `restoreFieldsBackup` brings them back. On D1, the backup has to be in a table, and `backups.read` has to read it with the `db` it gets.
+To delete the values as well, make a backup with `exportFieldsBackup` and pass `backups`, which says where it is. `restoreFieldsBackup` brings them back. On D1, the backup has to be in a table, and `backups.verify` and `backups.read` have to read it with the `db` they get.
 
 ## From an older version
 

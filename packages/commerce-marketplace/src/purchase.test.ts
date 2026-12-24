@@ -95,6 +95,14 @@ describe('complete physical purchase composition', () => {
     expect(await db.select().from(outboxTable)).toHaveLength(1)
   })
 
+  it('needs the settings for fraud checks only for partner programs', async () => {
+    const without = <T extends PurchaseComposition<PurchaseFixtureSchema>>(config: T) => ({ ...config, fraudHost: undefined, fraudConfig: undefined })
+    expect(await prepare(without(deps()))).toMatchObject({ state: 'ready' })
+    const { config, proof } = await partners()
+    await expect(prepare(without(config), request('second'), proof)).rejects.toMatchObject({ code: 'PURCHASE_INVALID_INPUT', field: 'fraudHost' })
+    await expect(prepare({ ...config, fraudConfig: undefined }, request('second'), proof)).rejects.toMatchObject({ code: 'PURCHASE_INVALID_INPUT', field: 'fraudConfig' })
+  })
+
   it('accepts a payment whose provider reports the time in whole seconds, but not one from before the commit', async () => {
     const view = await prepare()
     await claim(view)

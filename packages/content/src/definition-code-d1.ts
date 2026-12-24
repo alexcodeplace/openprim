@@ -415,7 +415,7 @@ export async function prepareApplyContentCodeReconciliationD1(
   const affectedCounts = Object.fromEntries(impacts.flatMap(impact => Object.entries(impact.affectedCounts)
     .map(([metric, count]) => [impact.definitionKind + ':' + impact.key + ':' + metric, count])))
   const event: ContentDefinitionEvent = {
-    id: crypto.randomUUID(), version: 1, kind: 'codeRegistryReconciled', operationId: input.operationId, principalId: actor.userId,
+    id: crypto.randomUUID(), version: 1, kind: 'codeRegistryReconciled', operationId: input.operationId, userId: actor.userId,
     fromVersion: plan.currentVersion, toVersion: proposal.next.version,
     impactToken: input.planToken, nextCanonicalHash: plan.nextCanonicalHash,
     changedKeys: Object.freeze(registryWrites.changedKeys.sort()),

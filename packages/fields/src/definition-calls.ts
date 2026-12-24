@@ -1,9 +1,7 @@
-import { fromDrizzle } from '@openprim/db'
 import { isD1Client } from '@openprim/db/locking'
 import { isD1BatchError, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/sqlite/d1'
 import type { Actor } from '@openprim/util/actor'
 import { sql, type SQLWrapper } from 'drizzle-orm'
-import type { PgDatabase } from 'drizzle-orm/pg-core'
 import * as blocks from './blocks.js'
 import type {
   CodeFieldBlock, FieldBlockChangeStrategy, FieldBlockDefinition, FieldBlockDefinitionImpact, FieldBlockDefinitionPatch, ResolvedFieldBlock,
@@ -16,7 +14,7 @@ import {
   type FieldsDestructiveEvent, type FieldsGroupMigrationEvent, type ResolvedFieldGroup,
 } from './definition-lifecycle.js'
 import { exportOptionsPageBackup } from './export.js'
-import { D1_ATTEMPTS, type FieldsDb } from './one-write.js'
+import { D1_ATTEMPTS, inTransaction, type FieldsDb } from './one-write.js'
 import * as pages from './options.js'
 import type {
   CodeOptionsPage, OptionsPageDeactivateStrategy, OptionsPageDefinition, OptionsPageImpact, OptionsPagePatch, ResolvedOptionsPage,
@@ -62,8 +60,6 @@ export interface FieldsBackupTarget {
 type Client = D1Client<FieldsSchema>
 interface Told { event?: FieldsDefinitionEvent }
 
-const inTransaction = <T>(db: FieldsDb, run: (tx: FieldsTransaction) => Promise<T>): Promise<T> =>
-  fromDrizzle(db as unknown as PgDatabase<any, FieldsSchema>).transaction((tx) => run(tx as unknown as FieldsTransaction))
 const read = <T>(db: FieldsDb, d1: (db: Client) => Promise<T>, pg: (tx: FieldsTransaction) => Promise<T>): Promise<T> =>
   isD1Client(db) ? d1(db) : inTransaction(db, pg)
 const contextOf = (actor: Actor, options: FieldsDefinitionOptions): FieldsContext => ({ ...options, actor })
@@ -74,7 +70,7 @@ async function change<T extends FieldsDefinitionChange['after']>(
   d1: (db: Client, told: Told) => Promise<D1PreparedContribution<T>>, pg: (tx: FieldsTransaction, told: Told) => Promise<T>,
 ): Promise<T> {
   const queriesFor = (after: T, { event }: Told, repeated: boolean): readonly SQLWrapper[] => {
-    const key = after && 'key' in after ? after.key : what.key
+    const key = after && 'key' in after ? after.key : event && 'definitionKey' in event ? event.definitionKey : what.key
     if (key !== what.key && !what.action.endsWith('.created')) throw new FieldsLifecycleError('validation', 'the preview is of another definition', 'key')
     return repeated ? [] : onChange?.({ ...what, key, userId: actor.userId, at: new Date(), after, ...(event ? { detail: event } : {}) }) ?? []
   }
@@ -111,10 +107,12 @@ const notedOnPostgres = (told: Told) => ({
 })
 const deletionOnD1 = (client: Client, told: Told, backups: FieldsBackupStore | undefined) => backups && {
   ...notedOnD1(told),
-  prepareBackup: async (db: Pick<D1Client, 'prepare'>, input: FieldsBackupVerificationInput) => ({
-    manifest: await backups.verify(client, input.backupId, input.expectedScopeHash, input.corpusVersion, input.corpusHash, input.counts),
-    items: nothing(db),
-  }),
+  // What it reads is checked again in the batch that deletes the values. Without anything read, the deletion is refused.
+  prepareBackup: async (_db: Pick<D1Client, 'prepare'>, input: FieldsBackupVerificationInput) => {
+    const { reader, prepareGuards } = groups.observeBackupRestoreD1(client)
+    const manifest = await backups.verify(reader, input.backupId, input.expectedScopeHash, input.corpusVersion, input.corpusHash, input.counts)
+    return { manifest, items: prepareGuards() }
+  },
 }
 const deletionOnPostgres = (told: Told, backups: FieldsBackupStore | undefined) => backups && { backups, effects: notedOnPostgres(told) }
 

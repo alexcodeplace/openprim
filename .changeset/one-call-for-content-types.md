@@ -21,6 +21,7 @@ The calls that create and change content types and statuses work the same on Pos
 | `effects: { audit: { record(tx, event) }, outbox: { enqueue(tx, event) } }` | `onChange: (event) => [sql\`…\`]`, also as the argument of `publishContentImport`, `rollbackContentImport` and `reversePublishedContentImport` where `effects` was |
 | `authorize(db, actor, key)` for D1, which gives `{ policyVersion, items }` | `authorization.assert(db, actor, action, key)`, which gives `{ policyVersion }`. What it reads with this `db` is checked again by itself |
 | `prepareAudit(db, event)`, `prepareOutbox(db, event)` | `onChange` |
+| `event.principalId` of a change or an import | `event.userId` |
 | types `ContentDefinitionEffects`, `ContentDefinitionAudit`, `ContentDefinitionOutbox`, `ContentImportLifecycleEffects` | `OnDefinitionChange`, `OnContentImportChange` |
 | types `ContentDefinitionD1CreationDependencies`, `ContentTypeD1Dependencies`, `ContentStatusD1Dependencies`, `ContentBackupRestoreD1Dependencies`, `ContentCodeReconciliationD1Dependencies` | `DefinitionChangeOptions` |
 

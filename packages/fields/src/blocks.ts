@@ -1721,7 +1721,7 @@ async function prepareBlockPurgeD1(db: D1BlockDb, current: CurrentBlockRow, corp
   const prepared = await effects.prepareBackup(preparer, { ...verification, blockKey, payload })
   const backup = verifyFieldsBackupManifest(verification, prepared?.manifest)
   if (backup.byteCount !== byteCount || !prepared.items?.length) throw new FieldsLifecycleError('backup-invalid', 'block purge requires exact backup bytes and witness')
-  const event: FieldsDestructiveEvent = Object.freeze({ operationId: command.operationId, principalId: command.authorized.actor.userId,
+  const event: FieldsDestructiveEvent = Object.freeze({ operationId: command.operationId, userId: command.authorized.actor.userId,
     definitionKind: 'block', definitionKey: blockKey, strategy, authorizationPolicyVersion: policyVersion, corpusVersion: corpus.version,
     corpusHash: corpus.hash, previewToken: impactToken, affectedCounts: counts, backup })
   const [audit, outbox] = await Promise.all([effects.prepareAudit(preparer, event), effects.prepareOutbox(preparer, event)])
@@ -1916,7 +1916,7 @@ export async function prepareRestoreFieldBlockBackupD1(db: D1BlockDb, blockKey: 
   const destination = await blockRestoreDestinationD1(reader, source)
   if (destination.hash !== destinationCorpusHash) throw new FieldsLifecycleError('corpus-drift', 'block backup destination changed')
   const { writes, revision, canonicalHash } = await blockRestoreWritesD1(reader, source, destination, new Date().toISOString())
-  const event: FieldsBackupRestoreEvent = Object.freeze({ kind: 'backupRestored', operationId, principalId: authorized.actor.userId,
+  const event: FieldsBackupRestoreEvent = Object.freeze({ kind: 'backupRestored', operationId, userId: authorized.actor.userId,
     authorizationPolicyVersion: policyVersion, manifest, destinationCorpusHash, restoredCounts })
   const [audit, outbox] = await Promise.all([input.prepareAudit(prepare, event), input.prepareOutbox(prepare, event)])
   if (!audit?.length || !outbox?.length) throw new FieldsLifecycleError('capability-unavailable', 'block restore requires prepared audit and outbox')
@@ -2022,7 +2022,7 @@ export async function applyFieldBlockChange(
     }, options.destructive.backups)
     const event = Object.freeze({
       operationId: input.operationId,
-      principalId: authorized.actor.userId,
+      userId: authorized.actor.userId,
       definitionKind: 'block' as const,
       definitionKey: blockKey,
       strategy: strategyStorage(strategy),

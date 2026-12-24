@@ -1,6 +1,7 @@
 import { and, desc, eq, lt, sql, type SQLWrapper } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import { isD1Client, supportsPostgresTransactions } from '@openprim/db/locking'
+import { isD1BatchError } from '@openprim/db/sqlite/d1'
 import { assertCan, type Actor } from '@openprim/util/actor'
 import { validateSubmission, toRecord } from './validate.js'
 import { checkAntiSpam } from './antispam.js'
@@ -165,15 +166,24 @@ export async function deleteSubmission(client: FormsDb, actor: Actor, formId: st
     await remove(db)
     return
   }
-  const queries = onChange({ action: 'submission.removed', formId, id, userId: actor.userId, at: new Date() })
+  const queries = () => onChange({ action: 'submission.removed', formId, id, userId: actor.userId, at: new Date() })
   if (isD1Client(client)) {
-    await client.batch([client.prepare(remove(db)), ...queries.map((query) => client.prepare(query))])
+    if (!await find(client, formId, id)) return
+    try {
+      await client.batch([
+        client.prepare(sql`SELECT CASE WHEN EXISTS (SELECT 1 FROM form_submissions WHERE id = ${id} AND form_id = ${formId}) THEN 1 ELSE json_extract('not-json', '$') END AS ok`),
+        client.prepare(remove(db)), ...queries().map((query) => client.prepare(query)),
+      ])
+    } catch (error) {
+      // Somebody else was faster, and theirs is the change to tell.
+      if (!isD1BatchError(error) || !error.detail.includes('malformed JSON') || await find(client, formId, id)) throw error
+    }
     return
   }
-  if (!supportsPostgresTransactions(db)) throw new TypeError('onChange needs a database client with transactions')
+  if (!supportsPostgresTransactions(db)) throw new TypeError('this database client has no transactions. For Neon, use neon(url, schema) from @openprim/db/neon. For another Drizzle client that has them, use fromDrizzle(client) from @openprim/db')
   await db.transaction(async (tx) => {
-    await remove(tx)
-    for (const query of queries) await tx.execute(query)
+    const removed = await remove(tx).returning({ id: formSubmissions.id })
+    if (removed.length > 0) for (const query of queries()) await tx.execute(query)
   })
 }
 

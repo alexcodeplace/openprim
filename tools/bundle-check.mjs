@@ -1063,7 +1063,7 @@ console.log('TREE-SHAKE PASS: forms core (define/validate) excludes drizzle/db')
 const formsAntispamEntry = 'tmp-forms-antispam-entry.mjs'
 writeFileSync(
   formsAntispamEntry,
-  "import { checkAntiSpam, issueRenderToken, verifyRenderToken } from '@openprim/forms/antispam'; globalThis.x = [checkAntiSpam, issueRenderToken, verifyRenderToken];",
+  "import { checkAntiSpam, issueRenderToken } from '@openprim/forms/antispam'; globalThis.x = [checkAntiSpam, issueRenderToken];",
 )
 
 const formsAntispamResult = await build({

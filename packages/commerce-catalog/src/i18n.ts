@@ -1,14 +1,12 @@
 import type { Querier } from '@openprim/db'
 import {
   UnknownLocaleError,
+  getEntityTranslationStatusFor,
   getTranslationsFor,
   listLanguages,
+  type EntityTranslationStatus,
   type I18nContentSchema,
 } from '@openprim/i18n-content'
-import {
-  getEntityTranslationStatusFor,
-  type EntityTranslationStatus,
-} from '@openprim/i18n-translator'
 import { product, type CatalogSchema } from './schema.js'
 
 export type ProductRow = typeof product.$inferSelect

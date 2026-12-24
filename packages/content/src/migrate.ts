@@ -1,5 +1,6 @@
 import * as drizzle from 'drizzle-orm'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
+import { supportsPostgresTransactions } from '@openprim/db/locking'
 import { planTerms, readArchiveTerm, writeTerms, type ArchiveMode } from './archive-terms.js'
 import { assertCan, type Actor } from '@openprim/util/actor'
 import {
@@ -88,9 +89,7 @@ const isTrue = (value: unknown): boolean => value === true || value === 1 || val
 function assertTransactional(
   db: Querier<ContentSchema> | TransactionalDatabase<ContentSchema>,
 ): asserts db is TransactionalDatabase<ContentSchema> {
-  if (typeof (db as { transaction?: unknown }).transaction !== 'function') {
-    throw new ContentMigrateError('replace mode requires a TransactionalDatabase')
-  }
+  if (!supportsPostgresTransactions(db as Querier<ContentSchema>)) throw new ContentMigrateError('this database client has no transactions. For Neon, use neon(url, schema) from @openprim/db/neon. For another Drizzle client that has them, use fromDrizzle(client) from @openprim/db')
 }
 
 function isUniqueViolation(e: unknown): boolean {
