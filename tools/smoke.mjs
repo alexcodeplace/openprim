@@ -1823,6 +1823,30 @@ assert.match(sentWebhooks[0].headers.get('webhook-signature'), /^v1,/)
 assert.equal((await smokeWebhooks.deliveries(webhookAdmin, smokeWebhook.id)).deliveries[0].state, 'delivered')
 console.log('SMOKE PASS: a webhook is signed and sent once, and a private address is refused')
 
+// @openprim/sandbox — code of a customer sees its input and the functions it was given, and nothing of this process.
+import { threadSandbox } from '../packages/sandbox/dist/adapters/node.js'
+
+const runInSandbox = (name) => smokeSandbox.run(
+  { place: 'smoke', digest: 'smoke-1', name, input: 'Dana', limits: { steps: 100, memoryBytes: 8 * 1024 * 1024, calls: 5, timeMs: 8_000 } },
+  {
+    code: async () => `export default {
+      greet: async (name, host) => 'Hello ' + name + ' from ' + await host.call('city', name),
+      peek: () => [typeof process, typeof require, typeof fetch, typeof globalThis.constructor.constructor('return this')().process],
+      forever: () => { for (;;); },
+    }`,
+    call: async (method) => (method === 'city' ? 'Haifa' : null),
+  },
+)
+const smokeSandbox = threadSandbox()
+const greeted = await runInSandbox('greet')
+assert.equal(greeted.ok && greeted.value, 'Hello Dana from Haifa')
+const peeked = await runInSandbox('peek')
+assert.deepEqual(peeked.ok ? peeked.value : peeked.fault, peeked.ok ? ['undefined', 'undefined', 'undefined', 'undefined'] : 'code')
+const endless = await runInSandbox('forever')
+assert.equal(endless.ok, false)
+assert.equal(endless.fault, 'code')
+console.log('SMOKE PASS: foreign code runs with limits and sees nothing of the process')
+
 
 // @openprim/content W2 capability extensions — settings KV, migrate backup/restore (admin-gated at the seam); and @openprim/consent
 import { dbSettings, settingsTableSql, settingsSchema, SettingsValidationError } from '@openprim/content/settings'

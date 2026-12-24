@@ -1,5 +1,8 @@
 {
   "@openprim/billing": {
     "peer:@openprim/ledger": "The app passes its ledger to billing. An older ledger leaves out the fields billing needs to find a refund that is booked already, so the package manager has to refuse it. It's optional, because billing also runs without a ledger."
+  },
+  "@openprim/sandbox": {
+    "sideEffects": "The file of the thread starts to work when it is imported. With `false`, a bundler drops an import that is only there for that, and no code ever runs."
   }
 }

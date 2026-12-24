@@ -75,6 +75,8 @@ const INSIDE = [
   ['affiliate', ['FraudHoldError', 'FraudContextError']],
   // It would tell strangers who has an account.
   ['auth', ['EmailTakenError']],
+  // The first one goes to code in the sandbox, which nobody trusts, and never to a visitor. The other never leaves its file.
+  ['sandbox', ['SandboxCallError', 'RunEnded']],
   // Caught in the file that throws it.
   ['content', ['ArchiveConflict', 'ContentHierarchyError']],
   ['commerce-checkout', ['CartTaken']],
