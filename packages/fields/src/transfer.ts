@@ -3,6 +3,7 @@ import { batchOnce, readTogether } from '@openprim/db/one-write'
 import type { D1Client, D1PreparedContribution } from '@openprim/db/sqlite/d1'
 import type { Actor } from '@openprim/util/actor'
 import { sql } from 'drizzle-orm'
+import { createReusableBlockResolver } from './blocks.js'
 import type { FieldsDefinitionOptions } from './definition-calls.js'
 import { fieldsRequestHash, type CodeFieldsRegistrySnapshot } from './definition-lifecycle.js'
 import * as files from './export.js'
@@ -50,8 +51,16 @@ export interface FieldsImportOptions extends FieldsDefinitionOptions {
 
 export interface FieldsImportJob {
   id: string
-  /** `applying`: continue it. `staged`: everything is here, and nobody sees it until it is published. */
-  state: 'applying' | 'staged' | 'published' | 'undone'
+  /**
+   * `applying`: continue it. `staged`: everything is here, and nobody sees it until it is published. `publishing` and `undoing`: make the
+   * same call again until it is `published` or `undone`.
+   */
+  state: 'applying' | 'staged' | 'publishing' | 'published' | 'undoing' | 'undone'
+}
+
+export interface FieldsImportPreview extends Pick<FieldsImportPlan, 'counts' | 'conflicts'> {
+  /** Why D1 cannot take the file, with the size and the number of statements. */
+  tooBig?: string
 }
 
 const LIMITS = { maxBytes: 100_000_000, maxDefinitions: 1_000, maxEntities: 10_000, maxRevisions: 100_000, maxBlockNodes: 100_000, maxDepth: 24 }
@@ -59,7 +68,7 @@ const POLICIES = { refuse: 'reject', keep: 'preserveDestination', replace: 'repl
 const PER_STEP = 100
 const JOB_STATES: Record<FieldsImportJournal['state'], FieldsImportJob['state']> = {
   planned: 'applying', applying: 'applying', staged: 'staged', published: 'published',
-  rollingBack: 'undone', rolledBack: 'undone', reversing: 'undone', reversed: 'undone', failed: 'undone',
+  rollingBack: 'undoing', rolledBack: 'undone', reversing: 'undoing', reversed: 'undone', failed: 'undone',
 }
 const refuse = (code: engine.FieldsImportErrorCode, message: string, field?: string): never => { throw new engine.FieldsImportError(code, message, field) }
 
@@ -69,11 +78,15 @@ export function exportFields(db: FieldsDb, actor: Actor, { groups, records = [],
   return readTogether<FieldsSchema, FieldsExportManifest>(db, (reader) => (isD1Client(reader) ? files.exportFieldsD1 : files.exportFields)(reader, selection, contextOf(actor, options)))
 }
 
-/** What `startFieldsImport` would do. Everything but `exists` stops it, because something would be left out. */
-export async function previewFieldsImport(db: FieldsDb, actor: Actor, input: FieldsImportInput, options: FieldsImportOptions): Promise<Pick<FieldsImportPlan, 'counts' | 'conflicts'>> {
+/** What `startFieldsImport` would do. `tooBig` stops it, and every conflict but `exists`, because something would be left out. */
+export async function previewFieldsImport(db: FieldsDb, actor: Actor, input: FieldsImportInput, options: FieldsImportOptions): Promise<FieldsImportPreview> {
   const file = await open(actor, input, options)
-  const { counts, conflicts } = await (isD1Client(db) ? file.plan(db) : inTransaction(db, (tx) => file.plan(tx)))
-  return { counts, conflicts }
+  if (!isD1Client(db)) {
+    const { counts, conflicts } = await inTransaction(db, (tx) => file.plan(tx))
+    return { counts, conflicts }
+  }
+  const plan = await file.plan(db), tooBig = await file.tooBig(db, plan)
+  return { counts: plan.counts, conflicts: plan.conflicts, ...(tooBig ? { tooBig } : {}) }
 }
 
 /**
@@ -87,6 +100,8 @@ export async function startFieldsImport(db: FieldsDb, actor: Actor, { id = crypt
     if (known) return known.journal.manifestHash === file.manifestHash ? known.journal : refuse('operation-conflict', 'this id belongs to the import of another file', 'id')
     const plan = await file.plan(reader, POLICIES[onConflict]), missing = plan.conflicts.filter(({ kind }) => kind !== 'exists')
     if (missing.length > 0) refuse('validation', `the import would leave something out: ${describe(missing)}`, 'file')
+    const tooBig = isD1Client(db) ? await file.tooBig(db, plan) : undefined
+    if (tooBig) refuse('limit', tooBig, 'file')
     const staging = { hostSessionId: id, visibility: 'hiddenUntilPublish' } as const, command = commandFor(plan, null, operationId)
     return {
       kind: 'started', plan,
@@ -219,10 +234,14 @@ async function open(actor: Actor, { file, types, remap }: FieldsImportInput, opt
   const entityTypes = types ?? [...new Set([...entities, ...revisions, ...blockDocuments].map(({ sourceRef }) => sourceRef.entityType))]
   if (entityTypes.length === 0) refuse('validation', 'the file has no records, so `types` has to say which types of records its definitions are for', 'types')
   const same = async <T>(value: T) => value
-  const remappers: FieldsImportRemappers = { entity: same, user: same, media: same, term: same, reusableBlock: same, ...remap }
-  const plan = (reader: Reader, policy: engine.FieldsImportConflictPolicy = 'replaceMapped') =>
-    (isD1Client(reader as FieldsDb) ? engine.planFieldsImportD1 : engine.planFieldsImport)(reader, { tenantKey: 'site', entityTypes }, parsed, policy, remappers, registry, code, context)
-  return { registry, code, context, manifestHash: parsed.manifestHash, plan }
+  const plan = (reader: Reader, policy: engine.FieldsImportConflictPolicy = 'replaceMapped') => {
+    // The text of a shared block is not in the file, so it has to be here.
+    const shared = createReusableBlockResolver(reader), reusableBlock = async (id: string) => await shared.resolve(id, context) ? id : null
+    const remappers: FieldsImportRemappers = { entity: same, user: same, media: same, term: same, reusableBlock, ...remap }
+    return (isD1Client(reader as FieldsDb) ? engine.planFieldsImportD1 : engine.planFieldsImport)(reader, { tenantKey: 'site', entityTypes }, parsed, policy, remappers, registry, code, context)
+  }
+  const tooBig = (client: Client, plan: FieldsImportPlan) => engine.tooBigForD1(client, plan, registry, code, context)
+  return { registry, code, context, manifestHash: parsed.manifestHash, plan, tooBig }
 }
 
 const describe = (conflicts: readonly FieldsImportConflict[]) => conflicts.slice(0, 5).map(({ sourceKey, kind }) => `${sourceKey} (${kind})`).join(', ') + (conflicts.length > 5 ? ` and ${conflicts.length - 5} more` : '')
