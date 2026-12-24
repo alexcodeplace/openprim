@@ -38,14 +38,18 @@ export const seller = pgTable('purchase_test_seller', {
   id: uuid('id').primaryKey(), ownerId: uuid('owner_id').notNull(), status: text('status').$type<'pending' | 'approved' | 'suspended'>().notNull(),
   origin: jsonb('origin').$type<Address>().notNull(), services: jsonb('services').$type<StoredService[]>().notNull(),
 })
-export const screeningSettings = pgTable('purchase_test_screening', { id: text('id').primaryKey(), config: jsonb('config').$type<Record<string, AdapterConfig>>().notNull() })
+export const fraudConfig: Record<string, AdapterConfig> = {
+  'email-canonical': { enabled: false }, 'email-disposable': { enabled: false },
+  'phone-linetype': { enabled: false }, 'email-catchall-domain': { enabled: false },
+  'bot-signup': { enabled: false }, 'ip-reputation': { enabled: false },
+}
 export const signupRecord = pgTable('purchase_test_signup', {
   userId: uuid('user_id').primaryKey(), eventId: text('event_id').notNull(), receiptId: uuid('receipt_id'), visitorRef: text('visitor_ref'),
   email: text('email').notNull(), phone: text('phone'), botScore: integer('bot_score'),
   createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
 })
-export type PurchaseFixtureSchema = PurchaseDbSchema & { customer: typeof customer; seller: typeof seller; screeningSettings: typeof screeningSettings; signupRecord: typeof signupRecord }
-export const purchaseFixtureSchema: PurchaseFixtureSchema = { ...purchaseDbSchema, customer, seller, screeningSettings, signupRecord }
+export type PurchaseFixtureSchema = PurchaseDbSchema & { customer: typeof customer; seller: typeof seller; signupRecord: typeof signupRecord }
+export const purchaseFixtureSchema: PurchaseFixtureSchema = { ...purchaseDbSchema, customer, seller, signupRecord }
 export type PurchaseFixtureDb = ReturnType<typeof createPgliteClient<PurchaseFixtureSchema>>
 export const signupReader: WelcomeSignupReader<PurchaseFixtureSchema> = {
   async readSignup(tx, userId) {
@@ -79,22 +83,18 @@ export function deps(): PurchaseComposition<PurchaseFixtureSchema> {
       if (input.context.programKey !== 'partners' || input.context.policyVersion !== 'partners-v1') throw new Error('Unknown explicit policy')
       return input.amountPaidMinor * 2n / 100n
     } },
+    fraudConfig,
     fraudHost(tx) { return {
-      async findExistingUserIdByEmailCanonical(email) { return (await tx.select().from(customer).where(eq(customer.canonicalEmail, email)))[0]?.id },
-      async listReferrerCardFingerprints() { return [] },
-      async getUserCardFingerprint() { return null },
-      async countDistinctReferrersForRefereeCardFingerprint() { return 0 },
-      async getPurchaseCreatedAt(id) {
+      async users(ids) {
+        const rows = await tx.select().from(customer).where(inArray(customer.id, ids))
+        return rows.map(row => ({ id: row.id, phoneIndex: row.phone, emailIndex: row.canonicalEmail, visitorRef: row.visitor, cardFingerprints: [] }))
+      },
+      async userIdsWithCard() { return [] },
+      async purchasedAt(id) {
         const [row] = await tx.select({ createdAt: order.createdAt }).from(order).where(eq(order.id, id)).limit(1)
         return row ? new Date(row.createdAt) : null
       },
-      async getUserIdentityRingFields(id) { const [row] = await tx.select().from(customer).where(eq(customer.id, id)); return row ? { phoneIndex: row.phone, emailCanonicalIndex: row.canonicalEmail } : null },
-      async getUserPhoneIndex(id) { return (await tx.select().from(customer).where(eq(customer.id, id)))[0]?.phone },
-      async countSignupsByEmailDomainInWindow() { return 0 },
-      async getLinkConversionStats() { return { clicks: 0, conversions: 0 } },
-      async getPhoneBlindIndexes(ids) { return tx.select({ userId: customer.id, phoneBlindIndex: customer.phone }).from(customer).where(inArray(customer.id, ids)) },
-      async getFraudConfig() { return (await tx.select().from(screeningSettings).where(eq(screeningSettings.id, 'policy')))[0]?.config ?? null },
-      async getUserVisitorReference(id) { return (await tx.select().from(customer).where(eq(customer.id, id)))[0]?.visitor ?? null },
+      async linkStats() { return { clicks: 0, conversions: 0 } },
     } },
   }
 }
@@ -112,7 +112,6 @@ export async function makePurchaseFixture(): Promise<PurchaseFixtureDb> {
   const statements = [
     sql`CREATE TABLE purchase_test_customer (id uuid PRIMARY KEY, status text NOT NULL, member boolean NOT NULL,
       phone text, canonical_email text, visitor text)`,
-    sql`CREATE TABLE purchase_test_screening (id text PRIMARY KEY, config jsonb NOT NULL)`,
     sql`CREATE TABLE purchase_test_signup (user_id uuid PRIMARY KEY REFERENCES purchase_test_customer(id), event_id text UNIQUE NOT NULL, receipt_id uuid, visitor_ref text, email text NOT NULL, phone text, bot_score integer, created_at timestamptz(3) NOT NULL DEFAULT now())`,
     sql`CREATE TABLE purchase_test_seller (id uuid PRIMARY KEY, owner_id uuid NOT NULL, status text NOT NULL, origin jsonb NOT NULL, services jsonb NOT NULL)`,
     sql`CREATE TABLE affiliate_enrollments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL UNIQUE,
@@ -146,15 +145,7 @@ export async function resetPurchaseFixture(db: PurchaseFixtureDb): Promise<void>
     affiliate_program_click, affiliate_program_terms, affiliate_enrollments, referral_links, referrals, fraud_events,
     ledger_account, ledger_entries, wallet_balances, wallet_vesting, ledger_entry_vesting,
     manual_shipment_event, manual_shipment, shipment, outbox, variant_price, variant, product_category, product,
-    purchase_test_signup, purchase_test_customer, purchase_test_seller, purchase_test_screening CASCADE`)
-  await db.insert(screeningSettings).values({ id: 'policy', config: {
-    'email-canonical': { enabled: false }, 'email-disposable': { enabled: false },
-    'phone-linetype': { enabled: false }, 'email-catchall-domain': { enabled: false },
-    'bot-signup': { enabled: false }, 'ip-reputation': { enabled: false },
-    'ip-cluster': { enabled: true }, 'velocity-conversion': { enabled: true },
-    'phone-required-earn': { enabled: true }, 'identity-ring': { enabled: true },
-    'payment-instrument': { enabled: true }, 'device-fingerprint': { enabled: true },
-  } })
+    purchase_test_signup, purchase_test_customer, purchase_test_seller CASCADE`)
   for (const id of [BUYER, OTHER, OWNER_A, OWNER_B, REFERRER]) await db.insert(customer).values({ id, status: 'active', member: false,
     phone: `verified-${id}`, canonicalEmail: `email-${id}`, visitor: `visitor-${id}` })
   for (const [id, ownerId, amount] of [[VENDOR_A, OWNER_A, '100'], [VENDOR_B, OWNER_B, '0']] as const) {

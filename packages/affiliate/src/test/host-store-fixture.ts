@@ -6,7 +6,6 @@ import { queryRows, type QueryRows } from './query-rows.js'
 import { date, integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 import { eq, inArray, sql } from 'drizzle-orm'
 import type { FraudDb } from '../fraud/types.js'
-import type { AdapterConfig } from '../fraud/types.js'
 import type { FraudHostStore } from '../fraud/host-store.js'
 
 /** PGLite harness drizzle stubs — mirror host-owned tables, test-only. */
@@ -47,47 +46,37 @@ export const hostHarnessTables = {
   referralLinkStatsDailyTable,
 }
 
-export function createPgliteFraudHostStore(db: FraudDb): FraudHostStore {
+export function createPgliteFraudHostStore(db: FraudDb): Required<FraudHostStore> {
   return {
-    async findExistingUserIdByEmailCanonical(canonical) {
-      const rows = await db
-        .select({ id: usersTable.id })
+    async users(ids) {
+      const found = await db
+        .select({ id: usersTable.id, phoneIndex: usersTable.phoneIndex, emailIndex: usersTable.emailCanonicalIndex })
         .from(usersTable)
-        .where(eq(usersTable.emailCanonicalIndex, canonical))
-        .limit(1)
-      return rows[0]?.id
-    },
-
-    async listReferrerCardFingerprints(referrerUserId) {
-      const rows = await db
-        .select({ fingerprint: paymentMethodsTable.cardFingerprint })
+        .where(inArray(usersTable.id, ids))
+      const cards = await db
+        .select({ userId: paymentMethodsTable.userId, fingerprint: paymentMethodsTable.cardFingerprint })
         .from(paymentMethodsTable)
-        .where(eq(paymentMethodsTable.userId, referrerUserId))
-      return rows.map((row) => row.fingerprint)
+        .where(inArray(paymentMethodsTable.userId, ids))
+      return found.map((user) => ({
+        ...user,
+        cardFingerprints: cards.flatMap((card) => card.userId === user.id && card.fingerprint ? [card.fingerprint] : []),
+      }))
     },
 
-    async getUserCardFingerprint(userId) {
+    async userIdsWithEmail(email) {
+      const rows = await db.select({ id: usersTable.id }).from(usersTable).where(eq(usersTable.emailCanonicalIndex, email))
+      return rows.map((row) => row.id)
+    },
+
+    async userIdsWithCard(fingerprint) {
       const rows = await db
-        .select({ fingerprint: paymentMethodsTable.cardFingerprint })
+        .select({ userId: paymentMethodsTable.userId })
         .from(paymentMethodsTable)
-        .where(eq(paymentMethodsTable.userId, userId))
-        .limit(1)
-      return rows[0]?.fingerprint
+        .where(eq(paymentMethodsTable.cardFingerprint, fingerprint))
+      return rows.map((row) => row.userId)
     },
 
-    async countDistinctReferrersForRefereeCardFingerprint(cardFingerprint, excludeRefereeUserId) {
-      const result = (await db.execute(sql`
-        SELECT COUNT(DISTINCT r.referrer_user_id) AS cnt
-        FROM referrals r
-        JOIN payment_methods pm ON pm.user_id = r.referee_user_id
-        WHERE pm.card_fingerprint = ${cardFingerprint}
-          AND r.referee_user_id != ${excludeRefereeUserId}
-        LIMIT 1
-      `)) as QueryRows<{ cnt: string }>
-      return Number(queryRows(result)[0]?.cnt ?? 0)
-    },
-
-    async getPurchaseCreatedAt(purchaseId) {
+    async purchasedAt(purchaseId) {
       const rows = await db
         .select({ createdAt: purchasesTable.createdAt })
         .from(purchasesTable)
@@ -96,28 +85,7 @@ export function createPgliteFraudHostStore(db: FraudDb): FraudHostStore {
       return rows[0]?.createdAt ?? null
     },
 
-    async getUserIdentityRingFields(userId) {
-      const rows = await db
-        .select({
-          phoneIndex: usersTable.phoneIndex,
-          emailCanonicalIndex: usersTable.emailCanonicalIndex,
-        })
-        .from(usersTable)
-        .where(eq(usersTable.id, userId))
-        .limit(1)
-      return rows[0] ?? null
-    },
-
-    async getUserPhoneIndex(userId) {
-      const rows = await db
-        .select({ phoneIndex: usersTable.phoneIndex })
-        .from(usersTable)
-        .where(eq(usersTable.id, userId))
-        .limit(1)
-      return rows[0]?.phoneIndex
-    },
-
-    async countSignupsByEmailDomainInWindow(domain, windowHours) {
+    async signupsByDomain(domain, windowHours) {
       const result = (await db.execute(sql`
         SELECT COUNT(*) AS cnt
         FROM users
@@ -127,7 +95,7 @@ export function createPgliteFraudHostStore(db: FraudDb): FraudHostStore {
       return Number(queryRows(result)[0]?.cnt ?? 0)
     },
 
-    async getLinkConversionStats(referrerUserId, windowDays) {
+    async linkStats(referrerUserId, windowDays) {
       const result = (await db.execute(sql`
         SELECT
           COALESCE(SUM(ls.clicks), 0)  AS clicks,
@@ -142,26 +110,6 @@ export function createPgliteFraudHostStore(db: FraudDb): FraudHostStore {
         clicks: Number(row?.clicks ?? 0),
         conversions: Number(row?.conversions ?? 0),
       }
-    },
-
-    async getPhoneBlindIndexes(userIds) {
-      if (userIds.length === 0) return []
-      const rows = await db
-        .select({ userId: usersTable.id, phoneBlindIndex: usersTable.phoneIndex })
-        .from(usersTable)
-        .where(inArray(usersTable.id, userIds))
-      return rows.map((row) => ({ userId: row.userId, phoneBlindIndex: row.phoneBlindIndex ?? null }))
-    },
-
-    async getFraudConfig() {
-      const result = (await db.execute(sql`
-        SELECT fraud_config AS "fraudConfig"
-        FROM referral_settings
-        WHERE id = 1
-        LIMIT 1
-      `)) as QueryRows<{ fraudConfig: Record<string, AdapterConfig> | null }>
-      if (queryRows(result).length === 0) return null
-      return queryRows(result)[0]!.fraudConfig ?? {}
     },
   }
 }

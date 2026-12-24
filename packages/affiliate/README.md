@@ -137,6 +137,49 @@ An unknown outcome without a reference requires investigation. A server-authoriz
 
 Use `isPayoutError` from `@openprim/billing/payouts`, `isAccountError` from `@openprim/ledger/accounts`, and `isPayoutFundingMigrationError` from the payouts entrypoint. Cross-package error handling uses structural guards, not `instanceof`. Provider errors and returned state must not expose credentials or raw financial payloads in client responses.
 
+## Looking for fraud
+
+`bindReferralOnSignup` checks who signs up through a link, and `processReferralEarn` checks a purchase before it books a commission. Your
+app answers what only it knows, and passes its settings:
+
+```ts
+import { bindReferralOnSignup } from '@openprim/affiliate'
+import type { FraudHostStore } from '@openprim/affiliate/fraud'
+
+const host: FraudHostStore = {
+  // Always needed. Say null for what you don't know.
+  users: async (ids) => (await findUsers(tx, ids)).map((user) => ({
+    id: user.id,
+    phoneIndex: user.phoneHash,
+    emailIndex: user.canonicalEmail,
+    cardFingerprints: user.cards.map((card) => card.fingerprint),
+  })),
+  userIdsWithEmail: (email) => findUserIdsByCanonicalEmail(tx, email),
+}
+
+await bindReferralOnSignup(tx, {
+  linkId, refereeUserId: user.id, refereeEmail: user.email, host,
+  fraudConfig: { 'email-catchall-domain': { enabled: false } },
+})
+```
+
+A check is on until `fraudConfig` switches it off. Some of them need one more function from you, and an error names it when it's missing:
+
+| Check | Runs at | Needs |
+| --- | --- | --- |
+| `email-canonical` | sign-up | `userIdsWithEmail(email)` |
+| `email-catchall-domain` | sign-up | `signupsByDomain(domain, hours)` |
+| `payment-instrument` | purchase | `userIdsWithCard(fingerprint)` |
+| `velocity-conversion` | purchase | `purchasedAt(purchaseId)` and `linkStats(userId, days)` |
+| `identity-ring`, `phone-required-earn` | purchase | nothing more |
+| `device-fingerprint`, `ip-cluster` | both | nothing more |
+| `bot-signup`, `ip-reputation`, `email-disposable`, `phone-linetype` | sign-up | nothing more |
+
+- **Store the address as `canonicalizeEmail` writes it,** or a hash of that. Then `an.na+shop@gmail.com` and `anna@gmail.com` are one person.
+- **Call `registerFraudAdapters()` once when your server starts.** `processReferralEarn` holds a commission
+  when there is nothing to check it with.
+- `isSelfReferral(await fraudParties(host, { referrerUserId, refereeUserId }))` says whether two accounts are the same person.
+
 ## Verification
 
 The payout tests cover both funding sources, migration, replay, refund and freeze handling, partial results, and unknown outcomes. The root smoke gate exercises the public API against PostgreSQL.
@@ -149,7 +192,7 @@ When an economically significant flow requires completed checks, pass
 then holds and quarantines the binding instead of silently approving it. Invalid
 flag values are rejected before effects, and the chosen requirement is captured
 before asynchronous work. Existing real detector outcomes and hard identity checks
-still apply. Missing settings remain an explicit error. A replay of an already
+still apply. A replay of an already
 quarantined referral never clears it merely because the data reader is healthy now.
 
 The existing fraud subpath exposes the corresponding `requireEvaluation: true`

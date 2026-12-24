@@ -38,7 +38,6 @@ export function composition() {
     markets: [{ key: 'market', version: 'market-v1', currency: 'EUR', priceMode: 'inclusive', destinationCountries: ['DE'],
       holdSeconds: 900, provider: 'fixture-rail', creditPurposes: ['referral-credit'], programKeys: [] }],
     programs: [], commission: { resolve() { throw new Error('No program configured in this seller-only fixture') } },
-    fraudHost() { throw new Error('No referral program should request a fraud verdict in this fixture') },
   }
 }
 export async function setup(db) {

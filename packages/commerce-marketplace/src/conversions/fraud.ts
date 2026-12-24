@@ -1,5 +1,4 @@
-import { registerFraudAdapters, runFraudPipeline, type FraudAction, type ProgramEarnCtx } from '@openprim/affiliate/fraud'
-import { copyFraudConfiguration } from './fraud-configuration.js'
+import { registerFraudAdapters, runFraudPipeline, type AdapterConfig, type FraudAction, type FraudParties, type ProgramEarnCtx } from '@openprim/affiliate/fraud'
 import type { ProgramFraudHostStore } from './types.js'
 import type { ConversionRow } from './rows.js'
 import type { ProgramConversionsSchema } from './schema.js'
@@ -11,25 +10,15 @@ import * as validate from './validate.js'
 function optionalEvidence(value: unknown, field: string): string | undefined {
   return value === null || value === undefined ? undefined : validate.text(value, field, 256)
 }
-export interface ScreeningResult { action: FraudAction; codes: string[]; missingConfig: boolean }
+export interface ScreeningResult { action: FraudAction; codes: string[] }
 /** Existing detectors evaluate real stored conversion evidence; this is not a second fraud engine. */
-export async function screenConversion<S extends ProgramConversionsSchema>(tx: PostgresTransaction<S>, host: ProgramFraudHostStore, row: ConversionRow, budget: bigint): Promise<ScreeningResult> {
-  if (row.beneficiaryUserId === null) throw new ProgramConversionError('CONVERSION_INTEGRITY')
-  const supplied = await host.getFraudConfig()
-  if (supplied === null) return { action: 'hold', codes: [], missingConfig: true }
-  const fraudConfig = copyFraudConfiguration(supplied)
-  if (typeof host.getUserVisitorReference !== 'function') throw new ProgramConversionError('CONVERSION_INTEGRITY')
-  const visitorBuyer = await host.getUserVisitorReference(row.buyerUserId)
-  const visitorReferrer = await host.getUserVisitorReference(row.beneficiaryUserId)
-  const cardBuyer = await host.getUserCardFingerprint(row.buyerUserId)
-  const referrerCards = await host.listReferrerCardFingerprints(row.beneficiaryUserId)
-  if (!Array.isArray(referrerCards) || referrerCards.length > 256 || visitorBuyer === undefined || visitorReferrer === undefined) throw new ProgramConversionError('CONVERSION_INTEGRITY')
-  const ctx: ProgramEarnCtx = { db: tx, host, programConversionId: row.id,
-    referrerUserId: row.beneficiaryUserId, refereeUserId: row.buyerUserId, purchaseId: row.checkoutId,
+export async function screenConversion<S extends ProgramConversionsSchema>(tx: PostgresTransaction<S>, host: ProgramFraudHostStore,
+  fraudConfig: Record<string, AdapterConfig>, parties: FraudParties, row: ConversionRow, budget: bigint): Promise<ScreeningResult> {
+  const { referrer, referee } = parties
+  if (referrer.visitorRef === undefined || referee.visitorRef === undefined) throw new ProgramConversionError('CONVERSION_INVALID_INPUT', 'fraudHost.users.visitorRef')
+  const ctx: ProgramEarnCtx = { db: tx, host, ...parties, programConversionId: row.id, purchaseId: row.checkoutId,
     currency: row.currency, platformNetMinor: budget, ...conversionEvidence(tx, row),
-    visitorIdReferee: optionalEvidence(visitorBuyer, 'visitorReferee'), visitorIdReferrer: optionalEvidence(visitorReferrer, 'visitorReferrer'),
-    cardFingerprintReferee: optionalEvidence(cardBuyer, 'cardFingerprint'),
-    cardFingerprintReferrer: optionalEvidence(referrerCards[0], 'cardFingerprint') }
+    visitorIdReferee: optionalEvidence(referee.visitorRef, 'visitorReferee'), visitorIdReferrer: optionalEvidence(referrer.visitorRef, 'visitorReferrer') }
   registerFraudAdapters()
   const result = await runFraudPipeline({ point: 'EARN', ctx, userId: row.buyerUserId, fraudConfig, db: tx, persistEvents: false })
   const codes: string[] = []
@@ -43,5 +32,5 @@ export async function screenConversion<S extends ProgramConversionsSchema>(tx: P
   }
   const unique = [...new Set(codes)].sort()
   if (unique.length > 64) throw new ProgramConversionError('CONVERSION_INTEGRITY')
-  return { action: result.action, codes: unique, missingConfig: false }
+  return { action: result.action, codes: unique }
 }

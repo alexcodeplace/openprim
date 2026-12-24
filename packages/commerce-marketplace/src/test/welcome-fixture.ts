@@ -2,7 +2,7 @@ import { eq, sql } from 'drizzle-orm'
 import { integer, pgTable, text, uuid } from 'drizzle-orm/pg-core'
 import { createPgliteClient } from '@openprim/db/pglite'
 import type { PostgresTransaction } from '@openprim/db'
-import type { AdapterConfig, FraudHostStore } from '@openprim/affiliate/fraud'
+import type { FraudHostStore } from '@openprim/affiliate/fraud'
 import { pushSchema as pushPromotionsSchema } from '@openprim/commerce-promotions'
 import { createProgramLink, recordProgramClick } from '../programs.js'
 import { welcomeDbSchema, pushWelcomeSchema, type WelcomeSignupReader, type ReferralWelcomePolicy } from '../welcome.js'
@@ -30,14 +30,9 @@ export const signupReader: WelcomeSignupReader<WelcomeFixtureSchema> = {
 export function signupFraudHost(tx: PostgresTransaction<WelcomeFixtureSchema>, unavailable = false): FraudHostStore {
   const base = createPgliteFraudHostStore(tx)
   return { ...base,
-    async getFraudConfig() {
-      const result: unknown = await tx.execute(sql`SELECT fraud_config FROM referral_settings WHERE id=1`)
-      const rows = Array.isArray(result) ? result : (result as { rows?: { fraud_config?: Record<string, AdapterConfig> | null }[] }).rows
-      return rows?.[0]?.fraud_config ?? null
-    },
-    async findExistingUserIdByEmailCanonical(canonical: string) {
+    async userIdsWithEmail(email: string) {
       if (unavailable) throw new Error('private-welcome-directory-token')
-      return base.findExistingUserIdByEmailCanonical(canonical)
+      return base.userIdsWithEmail(email)
     },
   }
 }
@@ -70,7 +65,6 @@ export async function resetWelcomeFixture(db: WelcomeFixtureDb): Promise<void> {
   await db.execute(sql`TRUNCATE affiliate_welcome_review, affiliate_welcome_grant, fraud_events, welcome_test_signup,
     promo_reservation_line, promo_reservation, promo_recipient, promo_user_usage, promo CASCADE`)
   await resetConversionFixture(db)
-  await db.execute(sql`UPDATE referral_settings SET fraud_config='{}'::jsonb WHERE id=1`)
 }
 export async function touch(db: WelcomeFixtureDb, ownerUserId = BENEFICIARY, programKey = 'friends') {
   const visitorRef = `welcome_visitor_${crypto.randomUUID()}`

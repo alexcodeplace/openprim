@@ -41,7 +41,7 @@ const COOKIE_SECONDS = 30 * 24 * 60 * 60
 const COOKIE_NAME = /^[\w!#$%&'*+.^`|~-]+$/
 const LOCAL = /^(?:localhost|.+\.localhost|127\.0\.0\.1|\[::1\])$/
 
-function originsOf(given: string | readonly string[]): string[] {
+export function originsOf(given: string | readonly string[]): string[] {
   const origins = (typeof given === 'string' ? [given] : [...given]).map((each) => {
     const url = URL.canParse(each) ? new URL(each) : undefined
     if (url?.protocol === 'https:' || (url?.protocol === 'http:' && LOCAL.test(url.hostname))) return url.origin

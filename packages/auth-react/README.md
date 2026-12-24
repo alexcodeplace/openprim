@@ -9,9 +9,11 @@ npm install @openprim/auth-react react react-dom
 ```
 
 ```tsx
-import { AuthProvider, RequireCapability, useCurrentUser, useSignIn, type AuthClient } from '@openprim/auth-react'
+import { AuthProvider, httpAuth, RequireCapability, useCurrentUser, useSignIn } from '@openprim/auth-react'
 
-export function Account({ client }: { client: AuthClient }) {
+const client = httpAuth('/api/auth') // where `handleAuth` of @openprim/auth/http answers
+
+export function Account() {
   return (
     <AuthProvider client={client}>
       <SignIn />
@@ -31,8 +33,7 @@ function SignIn() {
       onSubmit={(event) => {
         event.preventDefault()
         const form = new FormData(event.currentTarget)
-        // A failure is also in `error`, so the rejection needs no second handler.
-        signIn({ email: String(form.get('email')), password: String(form.get('password')) }).catch(() => {})
+        void signIn({ email: String(form.get('email')), password: String(form.get('password')) })
       }}
     >
       <input name="email" type="email" aria-label="Email" required />
@@ -44,6 +45,32 @@ function SignIn() {
 }
 ```
 
-If your server already knows who is signed in, pass it along: `<AuthProvider client={client} initialUser={user}>`, with `null` for nobody. The page then shows the right thing at once and saves a request.
+- **`error.message` is what your server says,** in its words. Only when no answer comes, the browser has a text of its own: `httpAuth(url, { noAnswer: '…' })`.
+  An `AuthClientError` also has a `code`, and `fields` for the places next to your inputs.
+- Every call also throws, so you can wait for it: `await signOut(); navigate('/')`. If you don't wait, there is nothing to catch.
+- If your server already knows who is signed in, pass it along: `<AuthProvider client={client} initialUser={user}>`, with `null` for nobody. The page
+  then shows the right thing at once and saves a request.
+- `RequireRole` and `RequireCapability` decide what to show. What somebody may do is up to your routes, with `auth.require`.
 
-You'll write the `AuthClient`, where each method calls a route on your server. [`@openprim/auth`](https://www.npmjs.com/package/@openprim/auth) handles the server side. `RequireRole` and `RequireCapability` decide what to show, so check the same permission in your routes too.
+## New accounts and forgotten passwords
+
+Both ask for the email only, and your server sends a link. Behind it is your page where they choose the password:
+
+```tsx
+const { signUp } = useSignUp()
+await signUp({ email })              // null: nobody is signed in yet
+
+const { request, reset } = usePasswordReset()
+await request(email)
+
+const secret = new URLSearchParams(location.hash.slice(1)).get('secret') ?? ''
+await reset(secret, password)        // on the page behind the link, for both. Then they sign in
+```
+
+Show the same after `signUp` and `request`, whatever happened: "We have sent you an email if this address is right." The server doesn't say who has an
+account, and your page can't know it either.
+
+## A server of your own
+
+Any object with the calls of `AuthClient` works in place of `httpAuth`. Leave out `signUp`, `requestPasswordReset` and `resetPassword` if your site
+doesn't have them. If your `signUp` signs people in at once, return the user, and the hooks know it.

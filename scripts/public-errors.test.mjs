@@ -21,7 +21,7 @@ const INSIDE = [
   ['content', ['ContentRouteError', 'ContentHeadlessError']],
   ['i18n', ['I18nConfigError']],
   ['inventory', ['InventoryTransactionRequiredError']],
-  ['ledger', ['LedgerIsolationError']],
+  ['ledger', ['LedgerIsolationError', 'LedgerTransactionError']],
   ['mail', ['MailValidationError']],
   ['marketing', ['ComplianceError', 'UnsupportedOperation']],
   ['metering', ['MeteringValidationError']],
@@ -30,7 +30,7 @@ const INSIDE = [
   ['uploads', ['PresignHeaderError']],
   ['util', ['BudgetExceededError', 'ConfigError', 'InvalidInstantError', 'InvalidTimeZoneError', 'CacheHeaderError', 'IdempotencyValidationError', 'PreloadError', 'RelativeUrlError', 'HtmlTemplateContextError', 'SecretBoxError']],
   // Something broke inside, such as a table, a stored value or the database.
-  ['affiliate', ['PayoutLedgerMismatchError', 'PayoutFundingMigrationError', 'ReferralSettingsNotFoundError']],
+  ['affiliate', ['PayoutLedgerMismatchError', 'PayoutFundingMigrationError']],
   ['auth', ['PasswordHasherError']],
   ['billing', ['BillingMigrateError']],
   ['commerce-cart', ['CartMigrateError']],

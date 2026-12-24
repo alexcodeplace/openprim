@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { InsufficientBalanceError, isInsufficientBalanceError, isLedgerIsolationError, LedgerIsolationError } from './errors.js'
+import { InsufficientBalanceError, isInsufficientBalanceError, isLedgerIsolationError, isLedgerTransactionError, LedgerIsolationError, LedgerTransactionError } from './errors.js'
 
 describe('isInsufficientBalanceError', () => {
   // Structural discriminant, not instanceof: two deduped package copies must
@@ -16,6 +16,14 @@ describe('isInsufficientBalanceError', () => {
     expect(isInsufficientBalanceError(undefined)).toBe(false)
     expect(isInsufficientBalanceError({ _ledgerError: 'VestingInvariantError' })).toBe(false)
     expect(isInsufficientBalanceError('InsufficientBalanceError')).toBe(false)
+  })
+})
+
+describe('isLedgerTransactionError', () => {
+  it('knows its own error and no other, and says what to use', () => {
+    expect(isLedgerTransactionError(new LedgerTransactionError())).toBe(true)
+    expect(isLedgerTransactionError(new LedgerIsolationError())).toBe(false)
+    expect(new LedgerTransactionError()).toMatchObject({ code: 'LEDGER_TRANSACTION', message: expect.stringMatching(/neon\(url, schema\).*fromDrizzle\(db\)/) as string })
   })
 })
 

@@ -23,7 +23,7 @@ resetFraudAdapterRegistrationForTest()
 const harness = await startNativeProofDatabase(schema, prepare)
 const { db, pool } = harness
 const commission = { resolve: ({ amountPaidMinor }) => amountPaidMinor / 10n }
-const deps = { source: reader, fraudHost }
+const deps = { source: reader, fraudHost, fraudConfig: {} }
 let interleavings = 0
 function policy(patch = {}) {
   return { programKey: 'partners', version: 'proof-v1', kind: 'affiliate', currency: 'USD', attributionModel: 'last-click',

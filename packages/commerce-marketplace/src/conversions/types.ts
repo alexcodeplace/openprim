@@ -1,6 +1,6 @@
 import type { PostgresTransaction } from '@openprim/db'
 import type { CommissionPolicy } from '@openprim/affiliate'
-import type { FraudHostStore } from '@openprim/affiliate/fraud'
+import type { AdapterConfig, FraudHostStore, FraudUser } from '@openprim/affiliate/fraud'
 import type { ProgramConversionsSchema } from './schema.js'
 
 export interface ProgramPurchaseLine {
@@ -29,8 +29,12 @@ export interface ProgramPurchaseFacts {
 export interface ProgramPurchaseReader<S extends ProgramConversionsSchema> {
   readPurchase(tx: PostgresTransaction<S>, checkoutId: string, programKey: string): Promise<ProgramPurchaseFacts | null>
 }
+export interface ProgramFraudUser extends FraudUser {
+  /** The browser this user came with, as you saved it, or null. */
+  visitorRef: string | null
+}
 export interface ProgramFraudHostStore extends FraudHostStore {
-  getUserVisitorReference(userId: string): Promise<string | null>
+  users(ids: string[]): Promise<ProgramFraudUser[]>
 }
 export interface ProgramRewardPolicy {
   programKey: string
@@ -63,8 +67,11 @@ export interface FreezeProgramConversionDependencies<S extends ProgramConversion
 export interface ReconcileProgramConversionDependencies<S extends ProgramConversionsSchema> {
   source: ProgramPurchaseReader<S>
   fraudHost(tx: PostgresTransaction<S>): ProgramFraudHostStore
+  /** Your settings for each fraud check. A check that isn't named is on. */
+  fraudConfig: Record<string, AdapterConfig>
 }
 export type ProgramConversionState = 'frozen' | 'waiting' | 'held' | 'credited' | 'reversed' | 'excluded' | 'cancelled'
+/** `FRAUD_CONFIG_MISSING` is only in rows that were saved before the settings became a value. Reconciling checks them again. */
 export type ProgramConversionReason = 'NO_ATTRIBUTION' | 'NO_ELIGIBLE_REWARD' | 'SELF_REFERRAL'
   | 'FIRST_PURCHASE_PENDING' | 'NOT_FIRST_PURCHASE' | 'ORDER_LIMIT' | 'EARNING_WINDOW_EXPIRED'
   | 'MEMBERSHIP_INACTIVE' | 'FRAUD_CONFIG_MISSING' | 'FRAUD_HOLD' | 'FRAUD_BLOCK'

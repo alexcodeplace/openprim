@@ -9,15 +9,18 @@ import {
   seedReferralSettings,
 } from '../test/fixtures.js';
 import { createPgliteFraudHostStore } from '../test/host-store-fixture.js';
+import { fraudParties } from './host-store.js';
 
 let testDb: TestDb;
 const testHost = () => createPgliteFraudHostStore(testDb);
+const parties = (referrerUserId: string, refereeUserId: string) => fraudParties(testHost(), { referrerUserId, refereeUserId });
 
 // Lazily import adapters after mock registration
 const getDeviceFingerprint = () => import('./adapters/device-fingerprint.js');
 const getIpCluster = () => import('./adapters/ip-cluster.js');
 const getIdentityRing = () => import('./adapters/identity-ring.js');
 const getVelocityConversion = () => import('./adapters/velocity-conversion.js');
+const getPaymentInstrument = () => import('./adapters/payment-instrument.js');
 
 /** Default enabled AdapterConfig */
 const enabledCfg = { enabled: true };
@@ -236,8 +239,7 @@ describe('DB-touching fraud adapters integration', () => {
           db: testDb,
           host: testHost(),
           referralId,
-          referrerUserId: referrerId,
-          refereeUserId: refereeId,
+          ...(await parties(referrerId, refereeId)),
           purchaseId: crypto.randomUUID(),
           platformNetAgorot: 1000,
         },
@@ -256,8 +258,7 @@ describe('DB-touching fraud adapters integration', () => {
           db: testDb,
           host: testHost(),
           referralId: crypto.randomUUID(),
-          referrerUserId: userId,
-          refereeUserId: userId,
+          ...(await parties(userId, userId)),
           purchaseId: crypto.randomUUID(),
           platformNetAgorot: 1000,
         },
@@ -288,8 +289,7 @@ describe('DB-touching fraud adapters integration', () => {
           db: testDb,
           host: testHost(),
           referralId: crypto.randomUUID(),
-          referrerUserId: referrerId,
-          refereeUserId: refereeId,
+          ...(await parties(referrerId, refereeId)),
           purchaseId: crypto.randomUUID(),
           platformNetAgorot: 1000,
         },
@@ -310,8 +310,7 @@ describe('DB-touching fraud adapters integration', () => {
           db: testDb,
           host: testHost(),
           referralId: crypto.randomUUID(),
-          referrerUserId: userId,
-          refereeUserId: userId,
+          ...(await parties(userId, userId)),
           purchaseId: crypto.randomUUID(),
           platformNetAgorot: 500,
         },
@@ -322,6 +321,54 @@ describe('DB-touching fraud adapters integration', () => {
       expect(typeof signal!.adapter).toBe('string');
       expect(typeof signal!.action).toBe('string');
       expect(Array.isArray(signal!.codes)).toBe(true);
+    });
+  });
+
+  // ─── payment-instrument adapter ───────────────────────────────────────────────
+
+  describe('paymentInstrumentAdapter (EARN path)', () => {
+    const card = (userId: string, fingerprint: string) =>
+      testDb.execute(sql`INSERT INTO payment_methods (id, user_id, card_fingerprint) VALUES (${crypto.randomUUID()}, ${userId}, ${fingerprint})`);
+    const check = async (referrerId: string, refereeId: string) => {
+      const { paymentInstrumentAdapter } = await getPaymentInstrument();
+      return paymentInstrumentAdapter.evaluate(
+        {
+          db: testDb,
+          host: testHost(),
+          referralId: crypto.randomUUID(),
+          ...(await parties(referrerId, refereeId)),
+          purchaseId: crypto.randomUUID(),
+          platformNetAgorot: 1000,
+        },
+        enabledCfg,
+      );
+    };
+
+    it('blocks when both sides have one card in common, whichever of their cards it is', async () => {
+      const { id: referrerId } = await createUser(testDb);
+      const { id: refereeId } = await createUser(testDb);
+      for (const fingerprint of ['card-a', 'card-shared']) await card(referrerId, fingerprint);
+      for (const fingerprint of ['card-b', 'card-shared']) await card(refereeId, fingerprint);
+
+      expect(await check(referrerId, refereeId)).toMatchObject({ action: 'block', codes: ['SHARED_CARD_FINGERPRINT'] });
+    });
+
+    it('flags a card that another referred account has, and counts who referred those accounts', async () => {
+      const { id: referrerId } = await createUser(testDb);
+      const { id: refereeId } = await createUser(testDb);
+      const { id: linkId } = await createReferralLink(testDb, referrerId);
+      await createReferral(testDb, { referrerUserId: referrerId, refereeUserId: refereeId, linkId });
+      await card(refereeId, 'card-ring');
+      const { id: strangerId } = await createUser(testDb);
+      await card(strangerId, 'card-ring');
+      expect(await check(referrerId, refereeId)).toBeNull();
+
+      for (let i = 0; i < 2; i++) {
+        const { id: earlierId } = await createUser(testDb);
+        await createReferral(testDb, { referrerUserId: referrerId, refereeUserId: earlierId, linkId });
+        await card(earlierId, 'card-ring');
+      }
+      expect(await check(referrerId, refereeId)).toMatchObject({ action: 'flag', codes: ['CARD_SEEN_IN_OTHER_REFERRAL'], detail: { otherReferrals: 1 } });
     });
   });
 
@@ -338,8 +385,7 @@ describe('DB-touching fraud adapters integration', () => {
           db: testDb,
           host: testHost(),
           referralId: crypto.randomUUID(),
-          referrerUserId: referrerId,
-          refereeUserId: refereeId,
+          ...(await parties(referrerId, refereeId)),
           purchaseId: crypto.randomUUID(),
           platformNetAgorot: 1000,
         },
@@ -384,8 +430,7 @@ describe('DB-touching fraud adapters integration', () => {
           db: testDb,
           host: testHost(),
           referralId,
-          referrerUserId: referrerId,
-          refereeUserId: refereeId,
+          ...(await parties(referrerId, refereeId)),
           purchaseId,
           platformNetAgorot: 1000,
         },
@@ -427,8 +472,7 @@ describe('DB-touching fraud adapters integration', () => {
           db: testDb,
           host: testHost(),
           referralId,
-          referrerUserId: referrerId,
-          refereeUserId: refereeId,
+          ...(await parties(referrerId, refereeId)),
           purchaseId,
           platformNetAgorot: 500,
         },

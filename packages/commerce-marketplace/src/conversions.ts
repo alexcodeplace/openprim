@@ -9,7 +9,7 @@ export { ProgramConversionError, isProgramConversionError } from './conversions/
 export type { ProgramConversionErrorCode } from './conversions/errors.js'
 export { programConversion, programConversionLine, programBuyerUsage, programConversionsSchema } from './conversions/schema.js'
 export type { ProgramConversionsSchema } from './conversions/schema.js'
-export type { ProgramPurchaseLine, ProgramPurchaseFacts, ProgramPurchaseReader, ProgramFraudHostStore, ProgramRewardPolicy,
+export type { ProgramPurchaseLine, ProgramPurchaseFacts, ProgramPurchaseReader, ProgramFraudHostStore, ProgramFraudUser, ProgramRewardPolicy,
   FreezeProgramConversionInput, ProgramConversionTarget, FreezeProgramConversionDependencies, ReconcileProgramConversionDependencies,
   ProgramConversionState, ProgramConversionReason, ProgramConversion, ProgramConversionCursor,
   ListProgramConversionsInput, ProgramConversionPage, ProgramConversionWorkInput, ProgramConversionWorkPage,

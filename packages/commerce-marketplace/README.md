@@ -297,6 +297,7 @@ const frozen = await db.transaction(tx => freezeProgramConversion(tx, {
 const current = await db.transaction(tx => reconcileProgramConversion(tx, {
   source,
   fraudHost: activeTx => makeFraudDataReader(activeTx),
+  fraudConfig: {},
 }, {
   conversionId: frozen.id,
   checkoutId: frozen.checkoutId,
@@ -308,7 +309,7 @@ These variables are trusted server composition and authenticated identities, not
 
 Freeze runs only before payment. It saves the original visitor-bound attribution, program version, per-line reward amounts and source identity. Even a no-attribution outcome is durable: a cookie acquired later cannot attach a new beneficiary to an already-paid purchase. Replays do not rerun the current commission resolver or extend attribution windows. Existing-customer affiliate purchases use genuine conversion evidence, not invented signup-referral rows.
 
-Reconciliation requires verified paid evidence. It enforces per-buyer program limits, self-referral/self-vendor exclusions, membership eligibility and the existing real EARN fraud evaluators before creating a credit. `ProgramFraudHostStore` extends the existing host data reader with observed user visitor references; it supplies data, not a host-authored pass verdict. Missing configuration or no enabled evaluators holds the reward. An explicit empty configuration uses the existing registered defaults. Hold/block states remain visible without creating a zero-value earning; clearing a false positive can process the same original conversion without another quota slot.
+Reconciliation requires verified paid evidence. It enforces per-buyer program limits, self-referral/self-vendor exclusions, membership eligibility and the existing real EARN fraud evaluators before creating a credit. `ProgramFraudHostStore` is the `FraudHostStore` of [`@openprim/affiliate`](../affiliate/README.md#looking-for-fraud), and its `users` also give `visitorRef`, the browser each of them came with. It supplies data, not a verdict. With `fraudConfig: {}` all checks are on, and with all of them off the reward is held. Hold/block states remain visible without creating a zero-value earning; clearing a false positive can process the same original conversion without another quota slot.
 
 Account purpose, kind and currency are fixed policy. Store credit cannot become cash. Maturity and withdrawal are separate: a configured confirmation anchor requires the actual authorizing confirmation event, not a delivery proxy. The existing account module owns earning, maturation, authorization and payout readiness. Unknown or malformed source data never authorizes value.
 
@@ -326,6 +327,7 @@ Co-located behavior tests and `tools/conversions-smoke.mjs` exercise the contrac
 const grant = await db.transaction(tx => issueReferralWelcome(tx, {
   source: registrationSource,
   fraudHost: activeTx => makeFraudDataReader(activeTx),
+  fraudConfig: {},
 }, authenticatedActor, {
   userId: authenticatedActor.userId,
   policy: configuredWelcomePolicy,

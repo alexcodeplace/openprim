@@ -53,18 +53,14 @@ export const purchaseReader: ProgramPurchaseReader<ConversionFixtureSchema> = {
   },
 }
 export function fraudHost(tx: PostgresTransaction<ConversionFixtureSchema>): ProgramFraudHostStore {
+  const base = createPgliteFraudHostStore(tx)
   return {
-    ...createPgliteFraudHostStore(tx),
-    async getFraudConfig() {
-      const result: unknown = await tx.execute(sql`SELECT fraud_config FROM referral_settings WHERE id=1`)
-      const rows = Array.isArray(result) ? result : (result as { rows?: Array<{ fraud_config: Record<string, AdapterConfig> | null }> }).rows
-      return rows?.[0]?.fraud_config ?? null
+    ...base,
+    async users(ids) {
+      const [found, visitors] = [await base.users(ids), await tx.select().from(userVisitor).where(inArray(userVisitor.userId, ids))]
+      return found.map(user => ({ ...user, visitorRef: visitors.find(visitor => visitor.userId === user.id)?.visitorRef ?? null }))
     },
-    async getUserVisitorReference(userId) {
-      const [row] = await tx.select().from(userVisitor).where(eq(userVisitor.userId, userId)).limit(1)
-      return row?.visitorRef ?? null
-    },
-    async getPurchaseCreatedAt(checkoutId) {
+    async purchasedAt(checkoutId) {
       const [row] = await tx.select({ createdAt: conversionSource.createdAt }).from(conversionSource).where(eq(conversionSource.id, checkoutId)).limit(1)
       return row?.createdAt ?? null
     },
@@ -79,9 +75,6 @@ export function screening(): Record<string, AdapterConfig> {
     'phone-required-earn': { enabled: true }, 'identity-ring': { enabled: true },
     'payment-instrument': { enabled: true }, 'device-fingerprint': { enabled: true },
   }
-}
-export async function setScreening(db: ConversionFixtureDb, config: Record<string, AdapterConfig> | null): Promise<void> {
-  await db.execute(sql`UPDATE referral_settings SET fraud_config=${JSON.stringify(config)}::jsonb WHERE id=1`)
 }
 export async function prepareConversionFixture<S extends ConversionFixtureSchema>(
   db: ReturnType<typeof createPgliteClient<S>>,
@@ -106,7 +99,6 @@ export async function prepareConversionFixture<S extends ConversionFixtureSchema
       created_at timestamptz NOT NULL DEFAULT now())`,
     sql`CREATE TABLE payment_methods (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL, card_fingerprint text)`,
     sql`CREATE TABLE purchases (id uuid PRIMARY KEY, user_id uuid, deal_id uuid, created_at timestamptz)`,
-    sql`CREATE TABLE referral_settings (id integer PRIMARY KEY, fraud_config jsonb)`,
     sql`CREATE TABLE referral_link_stats_daily (link_id uuid NOT NULL, day date NOT NULL, clicks integer NOT NULL, signups integer NOT NULL)`,
     sql`CREATE TABLE program_test_visitor (user_id uuid PRIMARY KEY, visitor_ref text)`,
     sql`CREATE TABLE program_test_purchase (id text PRIMARY KEY, buyer_user_id uuid NOT NULL, currency text NOT NULL,
@@ -126,13 +118,12 @@ export async function makeConversionFixture(): Promise<ConversionFixtureDb> {
 export async function resetConversionFixture(db: ConversionFixtureDb): Promise<void> {
   await db.execute(sql`TRUNCATE affiliate_program_conversion_line, affiliate_program_conversion, affiliate_program_buyer_usage,
     affiliate_program_click, affiliate_program_terms, affiliate_enrollments, referral_links, referrals, payment_methods,
-    purchases, referral_settings, referral_link_stats_daily, program_test_visitor, program_test_purchase, users,
+    purchases, referral_link_stats_daily, program_test_visitor, program_test_purchase, users,
     ledger_entries, wallet_balances, wallet_vesting, ledger_entry_vesting, ledger_account CASCADE`)
   for (const id of [BENEFICIARY, BUYER, SECOND_BENEFICIARY, SELLER, SECOND_BUYER, ADMIN]) {
     await db.insert(usersTable).values({ id, phoneIndex: `verified-${id}`, emailCanonicalIndex: `email-${id}` })
     await db.insert(userVisitor).values({ userId: id, visitorRef: `device-${id}` })
   }
-  await db.execute(sql`INSERT INTO referral_settings(id,fraud_config) VALUES (1,${JSON.stringify(screening())}::jsonb)`)
 }
 export async function source(db: ConversionFixtureDb, checkoutId = 'purchase-one', buyerUserId = BUYER, lines?: StoredPurchaseLine[]): Promise<void> {
   await db.insert(conversionSource).values({ id: checkoutId, buyerUserId, currency: 'USD', state: 'draft', createdAt: new Date(),

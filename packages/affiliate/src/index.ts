@@ -2,8 +2,6 @@ export {
   resolveRefCode,
   isSelfReferral,
   bindReferralOnSignup,
-  ReferralSettingsNotFoundError,
-  isReferralSettingsNotFoundError,
   type BindReferralInput,
 } from './attribution.js'
 

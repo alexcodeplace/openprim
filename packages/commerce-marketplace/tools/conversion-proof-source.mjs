@@ -106,29 +106,19 @@ export const reader = {
 
 export function fraudHost(tx) {
   return {
-    async findExistingUserIdByEmailCanonical(canonical) {
-      const [row] = await tx.select({ id: users.id }).from(users).where(eq(users.emailIndex, canonical)).limit(1)
-      return row?.id
+    async users(ids) {
+      const found = await tx.select({ id: users.id, phoneIndex: users.phoneIndex, emailIndex: users.emailIndex, visitorRef: users.visitorRef }).from(users).where(inArray(users.id, ids))
+      const saved = await tx.select().from(cards).where(inArray(cards.userId, ids))
+      return found.map(user => ({ ...user, cardFingerprints: saved.filter(card => card.userId === user.id).map(card => card.fingerprint) }))
     },
-    async listReferrerCardFingerprints(userId) { return (await tx.select().from(cards).where(eq(cards.userId, userId))).map(row => row.fingerprint) },
-    async getUserCardFingerprint(userId) { return (await tx.select().from(cards).where(eq(cards.userId, userId)).limit(1))[0]?.fingerprint },
-    async countDistinctReferrersForRefereeCardFingerprint(fingerprint, excludeBuyerId) {
-      const result = await tx.execute(sql`SELECT count(DISTINCT c.beneficiary_user_id)::text AS count
-        FROM affiliate_program_conversion c JOIN conversion_proof_card p ON p.user_id=c.buyer_user_id
-        WHERE p.fingerprint=${fingerprint} AND c.buyer_user_id<>${excludeBuyerId}::uuid`)
-      return Number(rows(result)[0].count)
-    },
-    async getPurchaseCreatedAt(checkoutId) { return (await tx.select({ createdAt: purchases.createdAt }).from(purchases).where(eq(purchases.id, checkoutId)).limit(1))[0]?.createdAt },
-    async getUserIdentityRingFields(userId) {
-      const [row] = await tx.select({ phoneIndex: users.phoneIndex, emailCanonicalIndex: users.emailIndex }).from(users).where(eq(users.id, userId)).limit(1)
-      return row ?? null
-    },
-    async getUserPhoneIndex(userId) { return (await tx.select({ value: users.phoneIndex }).from(users).where(eq(users.id, userId)).limit(1))[0]?.value },
-    async countSignupsByEmailDomainInWindow(domain, hours) {
+    async userIdsWithEmail(email) { return (await tx.select({ id: users.id }).from(users).where(eq(users.emailIndex, email))).map(row => row.id) },
+    async userIdsWithCard(fingerprint) { return (await tx.select().from(cards).where(eq(cards.fingerprint, fingerprint))).map(row => row.userId) },
+    async purchasedAt(checkoutId) { return (await tx.select({ createdAt: purchases.createdAt }).from(purchases).where(eq(purchases.id, checkoutId)).limit(1))[0]?.createdAt ?? null },
+    async signupsByDomain(domain, hours) {
       return Number(rows(await tx.execute(sql`SELECT count(*)::text AS count FROM conversion_proof_user
         WHERE email_index ILIKE ${'%@' + domain} AND created_at>=now()-interval '1 hour'*${hours}`))[0].count)
     },
-    async getLinkConversionStats(referrerUserId, days) {
+    async linkStats(referrerUserId, days) {
       const result = rows(await tx.execute(sql`SELECT
         (SELECT count(*) FROM affiliate_program_click cl JOIN referral_links l ON l.id=cl.link_id
           WHERE l.owner_user_id=${referrerUserId}::uuid AND cl.created_at >= current_date-${days}::integer AND cl.created_at<current_date)::text AS clicks,
@@ -136,9 +126,6 @@ export function fraudHost(tx) {
           AND c.paid_at >= current_date-${days}::integer AND c.paid_at<current_date)::text AS conversions`))[0]
       return { clicks: Number(result.clicks), conversions: Number(result.conversions) }
     },
-    async getPhoneBlindIndexes(userIds) { return tx.select({ userId: users.id, phoneBlindIndex: users.phoneIndex }).from(users).where(inArray(users.id, userIds)) },
-    async getFraudConfig() { return {} },
-    async getUserVisitorReference(userId) { return (await tx.select({ value: users.visitorRef }).from(users).where(eq(users.id, userId)).limit(1))[0]?.value ?? null },
   }
 }
 

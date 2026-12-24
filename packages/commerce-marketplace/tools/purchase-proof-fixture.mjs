@@ -22,12 +22,11 @@ const clientIdentity = pgTable('purchase_proof_client', {
 const supplier = pgTable('purchase_proof_supplier', {
   id: uuid('id').primaryKey(), owner: uuid('owner').notNull(), enabled: boolean('enabled').notNull(), settings: jsonb('settings').notNull(),
 })
-const screening = pgTable('purchase_proof_screening', { id: text('id').primaryKey(), config: jsonb('config').notNull() })
 const registration = pgTable('purchase_proof_registration', {
   userId: uuid('user_id').primaryKey(), eventId: text('event_id').notNull(), receiptId: uuid('receipt_id').notNull(), visitorRef: text('visitor_ref').notNull(),
   email: text('email').notNull(), createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
 })
-export const nativeSchema = { ...purchaseDbSchema, clientIdentity, supplier, screening, registration }
+export const nativeSchema = { ...purchaseDbSchema, clientIdentity, supplier, registration }
 export const origin = { name: 'Native Supplier', line1: '20 Warehouse Street', city: 'Fixture City', postalCode: '', country: 'DE' }
 export const visitor = { visitorRef: 'native_purchase_visitor_entropy_001', receipts: [] }
 export function composition() {
@@ -53,22 +52,21 @@ export function composition() {
     markets: [{ key: 'native', version: 'native-v1', currency: 'EUR', priceMode: 'inclusive', destinationCountries: ['DE'],
       holdSeconds: 900, provider: 'native-receipts', creditPurposes: ['customer-credit'], programKeys: [] }],
     programs: [], commission: { resolve({ amountPaidMinor }) { return amountPaidMinor / 100n } },
+    fraudConfig: { 'email-canonical': { enabled: false }, 'email-disposable': { enabled: false }, 'phone-linetype': { enabled: false },
+      'email-catchall-domain': { enabled: false }, 'bot-signup': { enabled: false }, 'ip-reputation': { enabled: false } },
     fraudHost(tx) { return {
-      async findExistingUserIdByEmailCanonical(value) { return (await tx.select().from(clientIdentity).where(eq(clientIdentity.email, value)))[0]?.id },
-      async listReferrerCardFingerprints() { return [] }, async getUserCardFingerprint() { return null },
-      async countDistinctReferrersForRefereeCardFingerprint() { return 0 },
-      async getPurchaseCreatedAt(id) {
+      async users(ids) {
+        const rows = await tx.select().from(clientIdentity).where(inArray(clientIdentity.id, ids))
+        return rows.map(row => ({ id: row.id, phoneIndex: row.phone, emailIndex: row.email, visitorRef: row.browserRef, cardFingerprints: [] }))
+      },
+      async userIdsWithCard() { return [] },
+      async purchasedAt(id) {
         const [row] = await tx.select({ createdAt: order.createdAt }).from(order).where(eq(order.id, id)).limit(1)
         if (!row) return null
         assert.ok(row.createdAt instanceof Date && Number.isFinite(row.createdAt.getTime()))
         return row.createdAt
       },
-      async getUserIdentityRingFields(id) { const [row] = await tx.select().from(clientIdentity).where(eq(clientIdentity.id, id)); return row ? { phoneIndex: row.phone, emailCanonicalIndex: row.email } : null },
-      async getUserPhoneIndex(id) { return (await tx.select().from(clientIdentity).where(eq(clientIdentity.id, id)))[0]?.phone },
-      async countSignupsByEmailDomainInWindow() { return 0 }, async getLinkConversionStats() { return { clicks: 0, conversions: 0 } },
-      async getPhoneBlindIndexes(ids) { return tx.select({ userId: clientIdentity.id, phoneBlindIndex: clientIdentity.phone }).from(clientIdentity).where(inArray(clientIdentity.id, ids)) },
-      async getFraudConfig() { return (await tx.select().from(screening).where(eq(screening.id, 'native')))[0]?.config ?? null },
-      async getUserVisitorReference(id) { return (await tx.select().from(clientIdentity).where(eq(clientIdentity.id, id)))[0]?.browserRef ?? null },
+      async linkStats() { return { clicks: 0, conversions: 0 } },
     } },
   }
 }
@@ -80,7 +78,6 @@ export async function nativePurchaseFixture() {
     const statements = [
       sql`CREATE TABLE purchase_proof_client (id uuid PRIMARY KEY, enabled boolean NOT NULL, member boolean NOT NULL, phone text, email text, browser_ref text)`,
       sql`CREATE TABLE purchase_proof_supplier (id uuid PRIMARY KEY, owner uuid NOT NULL, enabled boolean NOT NULL, settings jsonb NOT NULL)`,
-      sql`CREATE TABLE purchase_proof_screening (id text PRIMARY KEY, config jsonb NOT NULL)`,
       sql`CREATE TABLE purchase_proof_registration (user_id uuid PRIMARY KEY REFERENCES purchase_proof_client(id), event_id text UNIQUE NOT NULL, receipt_id uuid NOT NULL, visitor_ref text NOT NULL, email text NOT NULL, created_at timestamptz(3) NOT NULL DEFAULT now())`,
       sql`CREATE TABLE purchase_proof_receipt (id text PRIMARY KEY, order_id uuid NOT NULL, provider text NOT NULL,
         amount_minor bigint NOT NULL, currency text NOT NULL, settled_at timestamptz(3) NOT NULL)`,
@@ -105,12 +102,6 @@ export async function nativePurchaseFixture() {
     ]
     for (const statement of statements) await db.execute(statement)
     await pushProgramsSchema(db); await pushProgramConversionsSchema(db); await pushWelcomeSchema(db); await pushPurchaseSchema(db)
-    await db.insert(screening).values({ id: 'native', config: {
-      'email-canonical': { enabled: false }, 'email-disposable': { enabled: false }, 'phone-linetype': { enabled: false },
-      'email-catchall-domain': { enabled: false }, 'bot-signup': { enabled: false }, 'ip-reputation': { enabled: false },
-      'ip-cluster': { enabled: true }, 'velocity-conversion': { enabled: true }, 'phone-required-earn': { enabled: true },
-      'identity-ring': { enabled: true }, 'payment-instrument': { enabled: true }, 'device-fingerprint': { enabled: true },
-    } })
   })
 }
 export async function client(db) {
@@ -154,7 +145,7 @@ export async function registeredFriend(db, referrer) {
       return person && event ? { userId, signupEventId: event.eventId, createdAt: event.createdAt, receiptId: event.receiptId,
         visitorRef: event.visitorRef, email: event.email, phone: null, cfBotScore: 99 } : null
     } }
-    const grant = await issueReferralWelcome(tx, { source, fraudHost: composition().fraudHost }, buyer, { userId: buyer.userId,
+    const grant = await issueReferralWelcome(tx, { source, fraudHost: composition().fraudHost, fraudConfig: composition().fraudConfig }, buyer, { userId: buyer.userId,
       policy: { programKey: 'native-friends', version: 'native-welcome-v1', currency: 'EUR', amountMinor: 100n,
         validForSeconds: 86400, signupWindowSeconds: 3600, attributionModel: 'last-click', reward: policy } })
     return { buyer, grant, policy }

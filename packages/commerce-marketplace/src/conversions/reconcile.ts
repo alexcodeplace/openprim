@@ -2,10 +2,12 @@ import { lockSignupGrantEvidence, signupConversionRequestHash } from './signup-e
 import { and, eq, lt, sql } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
 import { isSelfReferral } from '@openprim/affiliate'
+import { fraudParties } from '@openprim/affiliate/fraud'
 import { lockEnrollment } from '../programs/rows.js'
 import { ProgramConversionError, safely } from './errors.js'
 import { projectExistingCredit, projectFirstCredit } from './account-effects.js'
 import { screenConversion } from './fraud.js'
+import { copyFraudConfiguration } from './fraud-configuration.js'
 import { synchronizeRefundLines } from './refunds.js'
 import { conversionView, loadConversion, readPurchase, savedPolicy, updateProgress, type ConversionProgress } from './rows.js'
 import { programBuyerUsage } from './tables.js'
@@ -69,7 +71,8 @@ export async function reconcileProgramConversion<S extends ProgramConversionsSch
     if (policy.firstPurchaseOnly && !facts.firstPaidPurchase) return finish({ state: 'excluded', reason: 'NOT_FIRST_PURCHASE' })
     if (facts.paidAt >= validate.after(row.attributedAt, policy.earningWindowSeconds)) return finish({ state: 'excluded', reason: 'EARNING_WINDOW_EXPIRED' })
     const host = deps.fraudHost(scoped)
-    if (await isSelfReferral(host, { referrerUserId: row.beneficiaryUserId, refereeUserId: row.buyerUserId })) return finish({ state: 'excluded', reason: 'SELF_REFERRAL' })
+    const parties = await fraudParties(host, { referrerUserId: row.beneficiaryUserId, refereeUserId: row.buyerUserId })
+    if (isSelfReferral(parties)) return finish({ state: 'excluded', reason: 'SELF_REFERRAL' })
     if (!row.qualificationClaimed) {
       const [claimed] = await scoped.update(programBuyerUsage).set({ qualifyingOrders: sql`${programBuyerUsage.qualifyingOrders} + 1` })
         .where(and(usageIdentity, lt(programBuyerUsage.qualifyingOrders, policy.maxOrdersPerBuyer))).returning()
@@ -77,8 +80,7 @@ export async function reconcileProgramConversion<S extends ProgramConversionsSch
       row = await updateProgress(scoped, row, { qualificationClaimed: true })
     } else if (usage.qualifyingOrders < 1) throw new ProgramConversionError('CONVERSION_INTEGRITY')
     if (policy.kind === 'affiliate' && (!member || member.status !== 'active')) return finish({ state: 'held', reason: 'MEMBERSHIP_INACTIVE' })
-    const screening = await screenConversion(scoped, host, row, facts.rewardBudgetMinor)
-    if (screening.missingConfig) return finish({ state: 'held', reason: 'FRAUD_CONFIG_MISSING', signalCodes: [] })
+    const screening = await screenConversion(scoped, host, copyFraudConfiguration(deps.fraudConfig), parties, row, facts.rewardBudgetMinor)
     if (screening.action === 'hold' || screening.action === 'block') return finish({ state: 'held',
       reason: screening.action === 'hold' ? 'FRAUD_HOLD' : 'FRAUD_BLOCK', signalCodes: screening.codes })
     return finish({ ...await projectFirstCredit(scoped, row, policy, facts), signalCodes: screening.codes })

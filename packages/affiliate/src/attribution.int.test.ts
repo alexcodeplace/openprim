@@ -8,6 +8,7 @@ import {
   seedReferralSettings,
 } from './test/fixtures.js'
 import { createPgliteFraudHostStore } from './test/host-store-fixture.js'
+import { fraudParties } from './fraud/host-store.js'
 import { referralsTable } from './schema.js'
 
 let testDb: TestDb
@@ -77,7 +78,7 @@ describe('attribution', () => {
       const userId = crypto.randomUUID()
 
       expect(
-        await isSelfReferral(host(), { referrerUserId: userId, refereeUserId: userId }),
+        isSelfReferral(await fraudParties(host(), { referrerUserId: userId, refereeUserId: userId })),
       ).toBe(true)
     })
 
@@ -87,7 +88,7 @@ describe('attribution', () => {
       const { id: refereeUserId } = await createUser(testDb)
 
       expect(
-        await isSelfReferral(host(), { referrerUserId, refereeUserId }),
+        isSelfReferral(await fraudParties(host(), { referrerUserId, refereeUserId })),
       ).toBe(false)
     })
 
@@ -104,7 +105,7 @@ describe('attribution', () => {
       `)
 
       expect(
-        await isSelfReferral(host(), { referrerUserId, refereeUserId }),
+        isSelfReferral(await fraudParties(host(), { referrerUserId, refereeUserId })),
       ).toBe(true)
     })
   })
@@ -120,6 +121,7 @@ describe('attribution', () => {
         refereeUserId,
         linkId: crypto.randomUUID(),
         host: host(),
+        fraudConfig: {},
       })
 
       expect(result).toBeNull()
@@ -134,6 +136,7 @@ describe('attribution', () => {
         refereeUserId: userId,
         linkId,
         host: host(),
+        fraudConfig: {},
       })
 
       expect(result).toBeNull()
@@ -151,6 +154,7 @@ describe('attribution', () => {
         linkId,
         clickedAt,
         host: host(),
+        fraudConfig: {},
       })
 
       expect(result).not.toBeNull()
@@ -171,6 +175,7 @@ describe('attribution', () => {
         refereeUserId,
         linkId,
         host: host(),
+        fraudConfig: {},
       })
       expect(first).not.toBeNull()
 
@@ -178,6 +183,7 @@ describe('attribution', () => {
         refereeUserId,
         linkId,
         host: host(),
+        fraudConfig: {},
       })
 
       const rows = await testDb.select().from(referralsTable)

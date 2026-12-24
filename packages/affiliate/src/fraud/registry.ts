@@ -8,6 +8,7 @@ import type {
   PipelineResult,
 } from './types.js'
 import { insertFraudEvent } from './fraud-events.js'
+import type { FraudHostStore } from './host-store.js'
 import { FraudContextError } from './errors.js'
 
 const ACTION_SEVERITY: Record<string, number> = {
@@ -57,6 +58,17 @@ export function getAdaptersForPoint(point: DecisionPoint): FraudAdapter<unknown>
   return ADAPTERS.filter((a) => a.points.includes(point))
 }
 
+/** A check that is on and can't ask your app would find nothing, or hold everything. So say what is missing before anything is checked. */
+function assertHostAnswers(adapters: FraudAdapter<unknown>[], ctx: unknown): void {
+  const host = (ctx as { host?: FraudHostStore } | null)?.host
+  for (const { key, needs = [] } of adapters) {
+    const missing = needs.find((name) => typeof host?.[name] !== 'function')
+    if (missing) {
+      throw new FraudContextError(`host.${missing}`, `The fraud check ${key} is on and needs ${missing} from your app. Add it, or switch the check off with { '${key}': { enabled: false } }.`)
+    }
+  }
+}
+
 export interface RunPipelineInput<Ctx> {
   point: DecisionPoint
   ctx: Ctx
@@ -73,6 +85,7 @@ export interface RunPipelineInput<Ctx> {
 export async function runFraudPipeline<Ctx>(input: RunPipelineInput<Ctx>): Promise<PipelineResult> {
   const requirement = input.requireEvaluation
   if (requirement !== undefined && typeof requirement !== 'boolean') throw new FraudContextError('requireEvaluation')
+  if (!input.fraudConfig || typeof input.fraudConfig !== 'object') throw new FraudContextError('fraudConfig')
   const failClosed = input.point === 'EARN' || requirement === true
   const adapters = getAdaptersForPoint(input.point)
   const enabledAdapters = adapters.filter(
@@ -83,6 +96,8 @@ export async function runFraudPipeline<Ctx>(input: RunPipelineInput<Ctx>): Promi
   if (failClosed && enabledAdapters.length === 0) {
     return { action: 'hold', signals: [] }
   }
+
+  assertHostAnswers(enabledAdapters, input.ctx)
 
   const signals: FraudSignal[] = []
 
