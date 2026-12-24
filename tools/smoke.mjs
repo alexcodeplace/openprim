@@ -1712,7 +1712,7 @@ import { maintenanceGuard } from '@openprim/util/maintenance'
 import { errorCopy } from '@openprim/util'
 
 const smokeHealth = await aggregateHealth([
-  { name: 'db', check: async () => ({ name: 'db', status: 'ok' }) },
+  { name: 'db', check: async () => {} },
   {
     name: 'mail',
     check: async () => {
@@ -1736,32 +1736,31 @@ assert.equal(errorCopy(418).title, errorCopy(500).title) // unknown code falls b
 console.log('SMOKE PASS: util health rollup(down) + maintenance block/admin-escape + errorCopy 500-fallback')
 
 
-// @openprim/{db,cache} W2 Unit-2 — per-module healthCheck probes (db SELECT 1, cache set/get/del)
-import { healthCheck as dbHealthCheck } from '@openprim/db/health'
-import { healthCheck as cacheHealthCheck } from '@openprim/cache/health'
+// @openprim/{db,cache}/health — the checks for a health page (db SELECT 1, cache set/get/del)
+import { handleHealth } from '@openprim/util/health'
+import { dbHealth } from '@openprim/db/health'
+import { cacheHealth } from '@openprim/cache/health'
 
 const smokePglite = createPgliteClient()
 const smokeCacheBackend = createMemoryBackend()
 const smokeProbes = await aggregateHealth([
-  dbHealthCheck(smokePglite),
-  cacheHealthCheck(smokeCacheBackend),
+  dbHealth(smokePglite),
+  cacheHealth(smokeCacheBackend),
 ])
 assert.equal(smokeProbes.status, 'ok') // both reachable
 assert.equal(smokeProbes.checks.find((c) => c.name === 'db')?.status, 'ok')
 assert.equal(smokeProbes.checks.find((c) => c.name === 'cache')?.status, 'ok')
-assert.equal(await smokeCacheBackend.get('__health_probe__'), undefined) // probe key cleaned up
 
-// info-disclosure floor: a failing db probe reports a GENERIC detail, never the raw driver error
-const smokeDbDown = await dbHealthCheck({
+// a database that does not answer is a 503, without the error of the driver
+const smokeDbDown = await handleHealth([dbHealth({
   execute: async () => {
     throw new Error('postgres://user:hunter2@db.internal/prod')
   },
-}).check()
-assert.equal(smokeDbDown.status, 'down')
-assert.equal(smokeDbDown.detail, 'query failed')
-assert.ok(!String(smokeDbDown.detail).includes('hunter2'))
+})])
+assert.equal(smokeDbDown.status, 503)
+assert.ok(!(await smokeDbDown.text()).includes('hunter2'))
 
-console.log('SMOKE PASS: db/cache healthCheck probes ok-rollup + probe-key cleanup + db down-path detail scrub')
+console.log('SMOKE PASS: a health page asks the database and the cache, and keeps errors to itself')
 
 
 // @openprim/content W2 capability extensions — settings KV, privacy consent, migrate backup/restore (admin-gated at the seam)

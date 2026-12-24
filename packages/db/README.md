@@ -96,6 +96,19 @@ await db.transaction(async (tx) => {
 - Take two locks in the same order everywhere, or two transactions wait for each other, and Postgres ends one of them.
 - It needs a transaction of Postgres. D1 has none, and runs a `batch` as one step anyway.
 
+## A health page
+
+`dbHealth(db)` from `@openprim/db/health` asks your Postgres or D1 for `SELECT 1`. Give it to `handleHealth`:
+
+```ts
+import { dbHealth } from '@openprim/db/health'
+import { handleHealth } from '@openprim/util/health'
+
+app.get('/health', () => handleHealth([dbHealth(db)])) // 200, or 503 when the database does not answer
+```
+
+A monitor that calls it every minute also keeps a database awake that would otherwise sleep, as at Neon.
+
 ## Limit how often somebody can try
 
 ```ts
