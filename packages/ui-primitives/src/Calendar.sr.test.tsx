@@ -5,7 +5,7 @@ import { spokenPhraseUntil } from './sr-test-utils'
 
 describe('Calendar [SR]', () => {
   it('announces date grid controls and focused day names', async () => {
-    render(<Calendar mode="single" month={new Date(2026, 6, 1)} />)
+    render(<Calendar month={new Date(2026, 6, 1)} />)
 
     const phrase = await spokenPhraseUntil(document.body, (value) => value.toLowerCase().includes('july'))
     expect(phrase.toLowerCase()).toContain('july')
@@ -13,7 +13,7 @@ describe('Calendar [SR]', () => {
 
   it('announces selected state for a chosen date', async () => {
     render(
-      <Calendar mode="single" month={new Date(2026, 6, 1)} selected={new Date(2026, 6, 15)} />,
+      <Calendar month={new Date(2026, 6, 1)} value={new Date(2026, 6, 15)} />,
     )
 
     fireEvent.click(screen.getByRole('button', { name: /July 15/ }))
