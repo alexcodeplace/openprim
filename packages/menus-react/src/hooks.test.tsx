@@ -119,6 +119,21 @@ describe('useMenus', () => {
     expect(result.current.items).toEqual(before)
   })
 
+  it('deleteMenu that fails late brings back its own menu only', async () => {
+    let refuse!: (reason: Error) => void
+    const client = {
+      listMenus: async () => [menuRow('m1', 'primary'), menuRow('m2', 'footer')],
+      deleteMenu: () => new Promise<void>((_resolve, reject) => { refuse = reject }),
+      createMenu: async () => menuRow('m3', 'sidebar'),
+    } as unknown as MenuClient
+    const { result } = renderHook(() => useMenus(client))
+    await waitFor(() => expect(result.current.items.length).toBe(2))
+    act(() => { void result.current.deleteMenu('m1') })
+    await act(async () => { await result.current.createMenu({ key: 'sidebar', label: 'Sidebar' }) })
+    await act(async () => refuse(new Error('net')))
+    expect(result.current.items.map(({ id }) => id)).toEqual(['m1', 'm2', 'm3'])
+  })
+
   it('createMenu appends the created row', async () => {
     const created = menuRow('m3', 'sidebar')
     const listMenus = vi.fn(async () => [menuRow('m1', 'primary')])
