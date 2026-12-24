@@ -147,7 +147,7 @@ describe('the limit of a refund per line', () => {
       orderId: created.id, seq: 1, amount: 4500n, status: 'pending', refundKey: 'refund:before',
       lines: { [created.lines[0]!.id]: { qty: 1, amount: '4500' } },
     })
-    await expect(refund({ 0: 4500n })).resolves.toMatchObject({ kind: 'refunded', amount: 4500 })
+    await expect(refund({ 0: 4500n })).resolves.toMatchObject({ kind: 'refunded', amount: 4500n })
   })
 
   it('never refuses what the buyer paid for a piece or for shipping', () => {

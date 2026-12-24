@@ -27,7 +27,7 @@ export function recordPaypalPurchase<S extends PurchaseDbSchema>(
     if (result?.kind === 'settled') {
       const paid = await recordPurchaseOutcome(tx, purchaseDeps, purchaseId, { kind: 'paid', evidence: {
         kind: 'provider', provider: 'paypal', providerRef: result.providerRef,
-        amountMinor: BigInt(result.amount), currency: result.currency, settledAt: new Date(),
+        amountMinor: result.amount, currency: result.currency, settledAt: new Date(),
       } })
       if (result.refundedAmount) {
         report(`Look at purchase ${purchaseId}: it's booked in full, but PayPal had sent back ${result.refundedAmount} of ${result.amount} ${result.currency} (in minor units)`)

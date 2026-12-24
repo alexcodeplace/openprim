@@ -156,7 +156,7 @@ import { recordRefundFailed } from '@openprim/commerce-orders/returns'
 if (event.kind === 'refund_failed') {
   await db.transaction(async (tx) => {
     await confirmRefundFailed(event.refundKey, event, { ledger, db: tx })
-    await recordRefundFailed(tx, { orderId, providerRef: event.providerRef, amount: BigInt(event.amount) })
+    await recordRefundFailed(tx, { orderId, providerRef: event.providerRef, amount: event.amount })
   })
 }
 ```

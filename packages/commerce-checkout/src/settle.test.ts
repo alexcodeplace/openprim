@@ -147,18 +147,6 @@ describe('settleCheckout (real Postgres)', () => {
     expect(await countGrantsForOrder(db, charging.id)).toBe(1)
   })
 
-  it('settle-rejects-fractional-provider-amount — typed error, order stays charging', async () => {
-    const charging = await createChargingOrder()
-    const deps = buildCheckoutDeps(db)
-
-    await expect(
-      settleCheckout(deps, charging.id, 'pi_frac', 1000.5),
-    ).rejects.toSatisfy(isOrderNotChargeableError)
-
-    const [row] = await db.select().from(order).where(eq(order.id, charging.id))
-    expect(row?.status).toBe('charging')
-  })
-
   it('settle-replay — the host books an order once, however often the settlement arrives', async () => {
     const charging = await createChargingOrder()
     const deps = buildCheckoutDeps(db)
@@ -267,7 +255,7 @@ describe('settleCheckout (real Postgres)', () => {
       kind: 'settlement',
       chargeKey: buildChargeKey(charging.id),
       providerRef: 'pi_dispatch',
-      amount: 1000,
+      amount: 1000n,
       currency: 'USD',
     })
 
@@ -277,13 +265,13 @@ describe('settleCheckout (real Postgres)', () => {
 
   it.each([
     ['another currency', { currency: 'EUR' }],
-    ['a smaller amount', { amount: 999 }],
+    ['a smaller amount', { amount: 999n }],
   ])('dispatch-compares-payment — %s leaves the order unpaid, the right payment settles it', async (_name, other) => {
     const charging = await createChargingOrder()
     const dispatch = makeSettlementDispatch(buildCheckoutDeps(db))
     const fits = {
       eventId: 'evt_fits', kind: 'settlement' as const, chargeKey: buildChargeKey(charging.id),
-      providerRef: `pi_fits_${charging.id}`, amount: 1000, currency: 'usd',
+      providerRef: `pi_fits_${charging.id}`, amount: 1000n, currency: 'usd',
     }
 
     await expect(dispatch({ ...fits, currency: 'USD', ...other, providerRef: `pi_other_${charging.id}` })).rejects.toSatisfy(isOrderNotChargeableError)
@@ -303,7 +291,7 @@ describe('settleCheckout (real Postgres)', () => {
     const dispatch = makeSettlementDispatch(deps)
     const event = {
       eventId: 'evt_first', kind: 'settlement' as const, chargeKey: buildChargeKey(charging.id),
-      providerRef: `pi_refunded_${charging.id}`, amount: 1000, currency: 'USD',
+      providerRef: `pi_refunded_${charging.id}`, amount: 1000n, currency: 'USD',
     }
 
     await dispatch(event)
@@ -328,7 +316,7 @@ describe('settleCheckout (real Postgres)', () => {
       chargeKey: buildChargeKey(charging.id),
       providerChargeId: 'pi_charge',
       providerRef: 'pi_refund',
-      amount: 100,
+      amount: 100n,
       currency: 'USD',
     })
 
@@ -370,7 +358,7 @@ describe('settleCheckout (real Postgres)', () => {
       const { id, onFail, dispatch } = await open()
       await dispatch(failed(id, false))
       expect((await read(id))?.status).toBe('charging')
-      await dispatch({ eventId: 'evt_paid', kind: 'settlement', chargeKey: buildChargeKey(id), providerRef: `pi_${id}`, amount: 1000, currency: 'USD' })
+      await dispatch({ eventId: 'evt_paid', kind: 'settlement', chargeKey: buildChargeKey(id), providerRef: `pi_${id}`, amount: 1000n, currency: 'USD' })
       expect((await read(id))?.status).toBe('paid')
       expect(onFail).not.toHaveBeenCalled()
     })

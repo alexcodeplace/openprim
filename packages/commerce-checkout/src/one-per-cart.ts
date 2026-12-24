@@ -48,7 +48,7 @@ export function onePerCart<S extends OrdersSchema>(deps: Deps<S>, payments: Open
       await end(orderId, null)
       return null
     }
-    const ref = { chargeKey: buildChargeKey(orderId), providerRef, amount: Number(first.total), currency: first.currency ?? '' }
+    const ref = { chargeKey: buildChargeKey(orderId), providerRef, amount: first.total ?? 0n, currency: first.currency ?? '' }
     let kind: string
     try {
       ({ kind } = await payments.readCharge(ref))
@@ -109,6 +109,6 @@ export async function keepPayment<S extends OrdersSchema>(deps: Deps<S>, payment
   // An order from before `onePerCart` was set has no cart, and one that is paid by now has left it.
   if (now && now.status !== 'failed' && now.status !== 'cancelled') return
   // The buyer never got it. If money comes all the same, it is late money of a failed order, and that gets reported.
-  if (now) await payments.cancelCharge({ chargeKey: buildChargeKey(orderId), providerRef, amount: Number(now.total), currency: now.currency }).catch(() => {})
+  if (now) await payments.cancelCharge({ chargeKey: buildChargeKey(orderId), providerRef, amount: now.total, currency: now.currency }).catch(() => {})
   throw new OrderNotChargeableError(orderId)
 }

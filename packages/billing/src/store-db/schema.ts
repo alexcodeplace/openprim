@@ -15,7 +15,7 @@ export const webhookEvents = pgTable('webhook_events', {
 /** Charges, saved before the provider hears of them. */
 export const chargeIntents = pgTable('charge_intents', {
   chargeKey: text('charge_key').primaryKey(),
-  amount: bigint('amount', { mode: 'number' }).notNull(),
+  amount: bigint('amount', { mode: 'bigint' }).notNull(),
   currency: text('currency').notNull(),
   /** `failed` can't be paid any more. Every other status than `settled` and `failed` is open, also one that isn't ours. */
   status: text('status').$type<'pending' | 'settled' | 'failed'>().notNull(),

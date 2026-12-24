@@ -54,10 +54,10 @@ export type OpenPayments = {
   cancelCharge(payment: OpenPayment): Promise<{ kind: string }>
 }
 
-export type OpenPayment = { chargeKey: string; providerRef: string; amount: number; currency: string }
+export type OpenPayment = { chargeKey: string; providerRef: string; amount: bigint; currency: string }
 
-/** `amount` is in the smallest unit: 5000 is 50.00 EUR. */
-export type LatePayment = { order: Order; providerRef: string; amount: number; currency: string }
+/** `amount` is in the smallest unit: `5000n` is 50.00 EUR. */
+export type LatePayment = { order: Order; providerRef: string; amount: bigint; currency: string }
 
 export type PricedLine = {
   variantId: string

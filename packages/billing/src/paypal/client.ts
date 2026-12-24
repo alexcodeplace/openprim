@@ -1,4 +1,5 @@
 import { fetchInTime, PaypalSubscriptionError, subscriptionStateRequest, type PaypalSubscriptionStateInput, subscriptionCreateBody, subscriptionResourceId, subscriptionSnapshot, subscriptionApproval, subscriptionRevision, subscriptionTransactionPath, subscriptionTransactions, type PaypalSubscription, type PaypalSubscriptionInput, type PaypalSubscriptionRevisionInput, type PaypalSubscriptionTransactionQuery, type PaypalSubscriptionRevision, type PaypalSubscriptionTransaction } from './subscription-management.js'
+import { InvalidRequestError } from '../errors.js'
 import type { RefundRequest, RefundReconciliationRequest } from '../index.js'
 import { isOutboundFetchError } from '@openprim/util/outbound-fetch'
 import { sha256 } from '@openprim/util/crypto'
@@ -109,6 +110,9 @@ export class PaypalClient {
     const currency =
       capture.amount?.currency_code ?? capture.amount?.currency ?? undefined
     if (!currency) throw new PaypalPayloadError('PayPal capture refund requires a currency')
+    if (currency.toUpperCase() !== req.currency.toUpperCase()) {
+      throw new InvalidRequestError(`${captureId} was paid in ${currency}, and not in ${req.currency}`, { field: 'currency' })
+    }
 
     const refund = await this.requestJson<PaypalRefund>(
       `/v2/payments/captures/${captureId}/refund`,
@@ -173,7 +177,7 @@ export class PaypalClient {
       `/v1/payments/sale/${req.providerChargeId}/refund`,
       { method: 'POST', headers: { 'Content-Type': 'application/json', 'PayPal-Request-Id': req.refundKey },
         body: JSON.stringify({
-          amount: { total: `${req.amountMinor / 100n}.${(req.amountMinor % 100n).toString().padStart(2, '0')}`, currency: req.currency },
+          amount: { total: minorUnitsToDecimal(req.amountMinor, req.currency), currency: req.currency },
           // PayPal has it in the refund that the webhook reads, so an app that books under this key has the refund once.
           ...(INVOICE_NUMBER.test(req.refundKey) ? { invoice_number: req.refundKey } : {}),
         }) },

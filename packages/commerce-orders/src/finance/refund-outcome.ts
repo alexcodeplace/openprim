@@ -70,7 +70,7 @@ export async function recordOrderRefundOutcome<S extends OrderFinanceSchema>(tx:
     }
     if (refund.externalMinor > 0n) {
       integrity(refund.externalMinor <= validate.MAX_CASH && providerRef !== null)
-      await confirmRefund(intent.refundKey, { chargeKey: finance.chargeKey, amount: Number(refund.externalMinor), currency: finance.currency, providerRef,
+      await confirmRefund(intent.refundKey, { chargeKey: finance.chargeKey, amount: refund.externalMinor, currency: finance.currency, providerRef,
         ...(finance.providerRef === null ? {} : { providerChargeId: finance.providerRef }) },
         { db: scoped, ledger: ledgerSeam(scoped) })
       await verifyCashJournal(scoped, bookingKeys(intent.refundKey, finance, providerRef), -refund.externalMinor, finance.currency)

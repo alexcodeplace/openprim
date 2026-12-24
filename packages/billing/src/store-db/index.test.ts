@@ -93,7 +93,7 @@ describe('two webhook addresses', () => {
 
 describe('dbIntents', () => {
   const store = dbIntents(db)
-  const charge = { amount: 1250, currency: 'EUR' }
+  const charge = { amount: 1250n, currency: 'EUR' }
 
   it('gives a charge to one caller, and tells the others where it stands', async () => {
     expect(await store.claimIntent('order-1', charge)).toBe('won')
@@ -108,11 +108,11 @@ describe('dbIntents', () => {
 
   it('never calls another amount or currency paid', async () => {
     const ask = vi.fn()
-    const settle = (request: { amount: number; currency: string }) => settleCharge({ chargeKey: 'order-1', ...request }, {
+    const settle = (request: { amount: bigint; currency: string }) => settleCharge({ chargeKey: 'order-1', ...request }, {
       provider: { charge: ask } as unknown as PaymentProvider, ledger: {} as LedgerSeam, db, intentStore: store,
     })
     await store.claimIntent('order-1', charge)
-    const others = [{ amount: 1251, currency: 'EUR' }, { amount: 1250, currency: 'USD' }]
+    const others = [{ amount: 1251n, currency: 'EUR' }, { amount: 1250n, currency: 'USD' }]
     // The first charge may still be paid, so nobody should charge again.
     for (const other of others) await expect(settle(other)).rejects.toMatchObject({ code: 'CHARGE_INTENT_PENDING' })
     await store.markIntentSettled('order-1')
@@ -172,12 +172,12 @@ describe('reconcileOpenCharges', () => {
     asked.length = 0
     return reconcileOpenCharges({ db, ledger, resolveChargeOutcome: ({ chargeKey }) => { asked.push(chargeKey); return resolve(chargeKey) }, ...(onError ? { onError } : {}) }, options)
   }
-  const paid = { settled: true, providerRef: 'pi_1', amount: 1250, currency: 'EUR' }
+  const paid = { settled: true, providerRef: 'pi_1', amount: 1250n, currency: 'EUR' }
   /** Charges of 10 minutes, 20 minutes and so on. */
   const open = async (...keys: string[]) => {
     for (const key of keys) {
       await later('charge_intents', 10 * 60_000)
-      await store.claimIntent(key, { amount: 1250, currency: 'EUR' })
+      await store.claimIntent(key, { amount: 1250n, currency: 'EUR' })
     }
     await later('charge_intents', 10 * 60_000)
     booked.length = 0
@@ -194,21 +194,21 @@ describe('reconcileOpenCharges', () => {
 
   it('saves what was paid, so that nobody hears of another amount', async () => {
     await open('order-1')
-    await run(async () => ({ ...paid, amount: 1000 }))
-    const settle = (amount: number) => settleCharge({ chargeKey: 'order-1', amount, currency: 'EUR' }, {
+    await run(async () => ({ ...paid, amount: 1000n }))
+    const settle = (amount: bigint) => settleCharge({ chargeKey: 'order-1', amount, currency: 'EUR' }, {
       provider: { charge: vi.fn() } as unknown as PaymentProvider, ledger, db, intentStore: store,
     })
-    await expect(settle(1250)).rejects.toMatchObject({ code: 'CHARGE_CONFLICT', context: { chargeKey: 'order-1', amount: 1000, currency: 'EUR' } })
-    expect(await settle(1000)).toMatchObject({ kind: 'settled', amount: 1000, providerRef: 'pi_1' })
+    await expect(settle(1250n)).rejects.toMatchObject({ code: 'CHARGE_CONFLICT', context: { chargeKey: 'order-1', amount: 1000n, currency: 'EUR' } })
+    expect(await settle(1000n)).toMatchObject({ kind: 'settled', amount: 1000n, providerRef: 'pi_1' })
   })
 
   it('tells about the charge, and leaves out what is too new', async () => {
     await open('old')
     await store.recordProviderRef('old', 'pi_1')
-    await store.claimIntent('new', { amount: 1, currency: 'EUR' })
+    await store.claimIntent('new', { amount: 1n, currency: 'EUR' })
     const seen: unknown[] = []
     await reconcileOpenCharges({ db, ledger, resolveChargeOutcome: async (charge) => { seen.push(charge); return null } })
-    expect(seen).toEqual([{ chargeKey: 'old', amount: 1250, currency: 'EUR', providerRef: 'pi_1', openSince: expect.any(Date) }])
+    expect(seen).toEqual([{ chargeKey: 'old', amount: 1250n, currency: 'EUR', providerRef: 'pi_1', openSince: expect.any(Date) }])
   })
 
   it('goes on where the last run stopped, and takes a new crash before old charges', async () => {
@@ -218,7 +218,7 @@ describe('reconcileOpenCharges', () => {
     await run(async () => null, { limit: 1 })
     expect(asked).toEqual(['2'])
     await db.execute(sql`UPDATE charge_intents SET checked_at = checked_at - interval '5 minutes'`)
-    await store.claimIntent('crash', { amount: 1250, currency: 'EUR' })
+    await store.claimIntent('crash', { amount: 1250n, currency: 'EUR' })
     await later('charge_intents', 6 * 60_000)
     await run(async () => null)
     expect(asked).toEqual(['crash', '1', '4', '3', '2'])
@@ -275,7 +275,7 @@ describe('tables that exist already', () => {
     expect(await db.select().from(webhookEvents)).toEqual([])
     expect(await db.select().from(chargeIntents)).toEqual([])
     expect(await dbWebhookEvents(db).claim('evt_1', 'a')).toBe('won')
-    expect(await dbIntents(db).claimIntent('order-1', { amount: 1250, currency: 'EUR' })).toBe('won')
+    expect(await dbIntents(db).claimIntent('order-1', { amount: 1250n, currency: 'EUR' })).toBe('won')
     await dbIntents(db).recordProviderRef('order-1', 'pi_1')
   })
 
@@ -294,7 +294,7 @@ describe('tables that exist already', () => {
     const charge = vi.fn()
     for (const status of ['failed', 'succeeded', 'SETTLED', '']) {
       await db.execute(sql`INSERT INTO charge_intents (charge_key, amount, currency, status) VALUES (${'order ' + status}, 1250, 'EUR', ${status})`)
-      const again = settleCharge({ chargeKey: 'order ' + status, amount: 1250, currency: 'EUR' }, {
+      const again = settleCharge({ chargeKey: 'order ' + status, amount: 1250n, currency: 'EUR' }, {
         provider: { charge } as unknown as PaymentProvider, ledger: {} as LedgerSeam, db, intentStore: dbIntents(db),
       })
       await expect(again).rejects.toMatchObject({ code: 'CHARGE_INTENT_PENDING' })

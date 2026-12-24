@@ -7,6 +7,7 @@ const THREE_DECIMALS = new Set(['BHD', 'JOD', 'KWD', 'OMR', 'TND'])
 
 /** The one place where our amounts become Stripe's. The currency can be in small letters, as Stripe writes it. */
 export function toStripeAmount(amount: bigint, currency: string): number {
+  if (typeof amount !== 'bigint') throw new InvalidAmountError('Amounts are bigint, such as 5000n', { field: 'amount', value: String(amount) })
   const code = currency.toUpperCase()
   if (THREE_DECIMALS.has(code) && amount % 10n !== 0n) {
     throw new InvalidAmountError(`Stripe takes amounts in ${code} only when their last digit is 0`, { field: 'amount', value: String(amount) })

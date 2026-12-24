@@ -23,15 +23,9 @@ export async function settleCheckout<S extends OrdersSchema>(
   deps: CheckoutDeps<S>,
   orderId: string,
   providerRef: string,
-  providerAmount?: number,
+  providerAmount?: bigint,
   providerCurrency?: string,
 ): Promise<Order> {
-  // Trust-boundary floor: a webhook-supplied fractional amount must reject with
-  // the typed error, never leak a bare BigInt RangeError from the compare below.
-  if (providerAmount !== undefined && !Number.isInteger(providerAmount)) {
-    throw new OrderNotChargeableError(orderId)
-  }
-
   let paidOrder: Order
 
   if (providerRef === '') {
@@ -60,7 +54,7 @@ export async function settleCheckout<S extends OrdersSchema>(
         if (!preOrder) {
           throw new OrderNotChargeableError(orderId)
         }
-        if (providerAmount !== undefined && BigInt(providerAmount) < preOrder.total) {
+        if (providerAmount !== undefined && providerAmount < preOrder.total) {
           throw new OrderNotChargeableError(orderId)
         }
         if (providerCurrency !== undefined && providerCurrency.toUpperCase() !== preOrder.currency.toUpperCase()) {

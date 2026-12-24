@@ -124,30 +124,6 @@ describe('startCheckout (real Postgres)', () => {
     })
   })
 
-  it('start-charge-amount-cap — total past MAX_SAFE_INTEGER rejects before order or provider call', async () => {
-    const hugeVariant = crypto.randomUUID()
-    const hugeAmount = 2n ** 53n
-    await seedDigitalVariant(db, { variantId: hugeVariant, amount: hugeAmount })
-    const provider = createFakePaymentProvider()
-    const deps = buildCheckoutDeps(db, { provider })
-    const idempotencyKey = crypto.randomUUID()
-
-    await expect(
-      startCheckout(deps, {
-        cart: buildDigitalCart(hugeVariant, hugeAmount),
-        buyerRef: { userId: BUYER_ID },
-        priceMode: 'exclusive',
-        currency: 'USD',
-        buyerCountry: 'DE',
-        idempotencyKey,
-      }),
-    ).rejects.toSatisfy(ordersModule.isOrderValidationError)
-
-    expect(provider.chargeCallCount).toBe(0)
-    const rows = await db.select().from(order).where(eq(order.idempotencyKey, idempotencyKey))
-    expect(rows).toHaveLength(0)
-  })
-
   it('start-creates-and-claims — happy path returns clientSecret and charging order', async () => {
     const provider = createFakePaymentProvider()
     const deps = buildCheckoutDeps(db, { provider })

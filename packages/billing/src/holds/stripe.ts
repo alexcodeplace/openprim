@@ -1,6 +1,8 @@
 import Stripe from 'stripe'
 import { InvalidRequestError } from '../errors.js'
-import { assertSameHold, type Hold, HoldConflictError, holdProvider, type HoldProvider, money, plainAmount } from '../holds.js'
+import { money } from '../amount.js'
+import { assertSameHold, type Hold, HoldConflictError, holdProvider, type HoldProvider } from '../holds.js'
+import { fromStripeAmount, toStripeAmount } from '../stripe-amount.js'
 import { DEFAULT_API_VERSION } from '../stripe-api-version.js'
 import { HOLD, isStripeHold } from '../stripe-hold-mark.js'
 
@@ -11,12 +13,12 @@ export function stripeHolds(secretKey: string, options: { stripe?: Stripe; apiVe
 
   return holdProvider<undefined>({
     async startHold({ chargeKey, amount, currency, metadata }) {
-      const minorUnits = plainAmount(amount, 'a hold')
+      const asked = toStripeAmount(amount, currency)
       let intent: Stripe.PaymentIntent
       try {
         // The key is the one that `charge` uses, so a charge and a hold can't both exist for it.
         intent = await client.paymentIntents.create({
-          amount: minorUnits, currency: currency.toLowerCase(), capture_method: 'manual', automatic_payment_methods: { enabled: true },
+          amount: asked, currency: currency.toLowerCase(), capture_method: 'manual', automatic_payment_methods: { enabled: true },
           metadata: { ...metadata, ...HOLD, chargeKey },
         }, { idempotencyKey: chargeKey })
       } catch (error) {
@@ -32,12 +34,12 @@ export function stripeHolds(secretKey: string, options: { stripe?: Stripe; apiVe
       if (!isStripeHold(intent) || intent.metadata.chargeKey !== ref.chargeKey) {
         throw new InvalidRequestError(`${ref.providerRef} is not the hold of "${ref.chargeKey}"`, { field: 'providerRef' })
       }
-      assertSameHold(ref, intent.amount, intent.currency)
+      assertSameHold(ref, fromStripeAmount(intent.amount, intent.currency), intent.currency)
       return { hold: holdOf(intent), state: undefined }
     },
 
     async capture(ref, amount) {
-      return holdOf(await client.paymentIntents.capture(ref.providerRef, { amount_to_capture: Number(amount) }))
+      return holdOf(await client.paymentIntents.capture(ref.providerRef, { amount_to_capture: toStripeAmount(amount, ref.currency) }))
     },
 
     async release(ref) {
@@ -56,7 +58,7 @@ export function stripeHolds(secretKey: string, options: { stripe?: Stripe; apiVe
 function holdOf(intent: Stripe.PaymentIntent): Hold {
   switch (intent.status) {
     case 'succeeded':
-      return { kind: 'captured', captureRef: intent.id, amount: BigInt(intent.amount_received), currency: intent.currency.toUpperCase() }
+      return { kind: 'captured', captureRef: intent.id, amount: fromStripeAmount(intent.amount_received, intent.currency), currency: intent.currency.toUpperCase() }
     case 'canceled':
       return { kind: 'released' }
     case 'requires_capture': {

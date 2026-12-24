@@ -6,7 +6,7 @@ export class RefundExceedsPaidError extends Error {
 
   constructor(
     message: string,
-    readonly context: { chargeKey: string; amount: number },
+    readonly context: { chargeKey: string; amount: bigint },
   ) {
     super(message)
   }
@@ -43,7 +43,7 @@ export class ChargeConflictError extends Error {
   readonly code = 'CHARGE_CONFLICT' as const
   readonly httpStatus = 409 as const
 
-  constructor(readonly context: { chargeKey: string; amount: number; currency: string }) {
+  constructor(readonly context: { chargeKey: string; amount: bigint; currency: string }) {
     super(`charge "${context.chargeKey}" was paid with ${context.amount} ${context.currency}, and the request is for something else`)
   }
 }
@@ -69,7 +69,7 @@ export class InvalidAmountError extends Error {
 
   constructor(
     message: string,
-    readonly context: { value: number | string; field?: string },
+    readonly context: { value: string; field?: string },
   ) {
     super(message)
   }

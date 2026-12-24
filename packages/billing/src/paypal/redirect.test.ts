@@ -24,7 +24,7 @@ const settle = (promise: Promise<unknown>) => promise.then(value => ({ value }),
 describe('PayPal redirect answers', () => {
   it.each([301, 302, 303, 307, 308])('a sign-in answered %s fails, and the client secret goes nowhere else', async status => {
     const { client, calls } = provider(() => Response.json({}), () => moved(status))
-    expect(await settle(client.charge({ chargeKey: 'order-1', amount: 1000, currency: 'USD' }))).toMatchObject({ error: { name: 'PaypalApiError', status } })
+    expect(await settle(client.charge({ chargeKey: 'order-1', amount: 1000n, currency: 'USD' }))).toMatchObject({ error: { name: 'PaypalApiError', status } })
     expect(calls.map(call => [call.url, call.init?.redirect])).toEqual([['https://api-m.sandbox.paypal.com/v1/oauth2/token', 'manual']])
   })
 
@@ -62,7 +62,7 @@ describe('PayPal that does not answer', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     try {
       const { client, calls } = provider(() => new Promise<Response>(() => {}) as unknown as Response)
-      const outcome = settle(client.charge({ chargeKey: 'order-1', amount: 1000, currency: 'USD' }))
+      const outcome = settle(client.charge({ chargeKey: 'order-1', amount: 1000n, currency: 'USD' }))
       while (calls.length < 2) await new Promise((resolve) => setImmediate(resolve))
       await vi.advanceTimersByTimeAsync(15_000)
       expect(await outcome).toMatchObject({ error: { name: 'OutboundFetchError', code: 'deadline' } })

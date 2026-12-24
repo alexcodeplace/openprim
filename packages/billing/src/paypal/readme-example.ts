@@ -5,7 +5,7 @@ import type { DedupStore, LedgerSeam } from '../index.js'
 import type { PaypalProvider } from './index.js'
 // README
 import { and, eq, getTableColumns, inArray, isNotNull, sql, type SQL } from 'drizzle-orm'
-import { integer, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import { bigint, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
 import { confirmRefund, confirmSettlement, ingestWebhook, isChargeFailedError } from '../index.js'
 import { paypalOrderId, type PaypalWebhookEvent } from './index.js'
 // README end
@@ -13,7 +13,7 @@ import { paypalOrderId, type PaypalWebhookEvent } from './index.js'
 /** Every shop has a table like this. */
 export const orders = pgTable('orders', {
   id: text('id').primaryKey(),
-  total: integer('total').notNull(),
+  total: bigint('total', { mode: 'bigint' }).notNull(),
   currency: text('currency').notNull(),
   status: text('status').notNull().default('waiting'),
 })
@@ -24,7 +24,7 @@ export const orders = pgTable('orders', {
 export const payments = pgTable('payments', {
   key: text('key').primaryKey(),
   orderId: text('order_id').notNull().references(() => orders.id),
-  amount: integer('amount').notNull(),
+  amount: bigint('amount', { mode: 'bigint' }).notNull(), // 1250n is 12.50
   currency: text('currency').notNull(),
   paypalId: text('paypal_id').unique(),
   status: text('status').notNull().default('waiting'), // later paid, failed, refunded or review

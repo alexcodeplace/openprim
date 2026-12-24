@@ -402,19 +402,19 @@ export async function callRefundPort(
   db: TransactionalDatabase<OrdersSchema>,
   ports: { refund: RefundPort; lookup?: RefundLookup | undefined },
   request: Parameters<RefundPort>[0],
-  claim: { claimedAt: Date; currency: string },
+  claimedAt: Date,
 ): Promise<RefundResult> {
   try {
-    if (Date.now() - claim.claimedAt.getTime() < RESEND_WINDOW_MS) return await ports.refund(request)
+    if (Date.now() - claimedAt.getTime() < RESEND_WINDOW_MS) return await ports.refund(request)
     const found = await ports.lookup?.reconcileRefund({
       providerChargeId: request.chargeKey, chargeKey: request.chargeKey, refundKey: request.refundKey,
-      amountMinor: BigInt(request.amount), currency: claim.currency,
+      amountMinor: request.amount, currency: request.currency,
     })
     if (found?.kind === 'definite_failure') throw new RefundRefusedError({ intentId: request.refundId, status: found.code })
     if (found?.kind !== 'confirmed') return { kind: 'pending' }
     return {
       kind: 'refunded', refundKey: found.refundKey ?? request.refundKey, chargeKey: request.chargeKey,
-      providerRef: found.providerRefundId, amount: Number(found.amountMinor), currency: found.currency,
+      providerRef: found.providerRefundId, amount: found.amountMinor, currency: found.currency,
       providerChargeId: request.chargeKey,
     }
   } catch (error) {
@@ -486,9 +486,6 @@ export async function executeRefund(
   }
 
   const thisRefund = sumRefundLines(lines)
-  if (thisRefund > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new OrderValidationError('amount')
-  }
 
   const claimed = await db.transaction((tx) => claimRefundIntentInTx(tx, orderId, thisRefund, {
     covered: coverage(lines),
@@ -504,7 +501,7 @@ export async function executeRefund(
       refundKey: claimed.resultKey ?? claimed.refundKey,
       chargeKey: claimed.chargeRef,
       providerRef: claimed.providerRef,
-      amount: Number(thisRefund),
+      amount: thisRefund,
       currency: orderRow.currency,
       ...(knowsAllKeys ? { providerChargeId: claimed.chargeRef } : {}),
     }
@@ -514,8 +511,9 @@ export async function executeRefund(
     refundKey: claimed.refundKey,
     chargeKey: claimed.chargeRef,
     refundId: claimed.intentId,
-    amount: Number(thisRefund),
-  }, { claimedAt: claimed.claimedAt, currency: orderRow.currency })
+    amount: thisRefund,
+    currency: orderRow.currency,
+  }, claimed.claimedAt)
 
   if (res.kind === 'refunded') {
     await db.transaction((tx) =>

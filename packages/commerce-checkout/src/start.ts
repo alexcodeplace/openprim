@@ -9,7 +9,6 @@ import {
   getOrderById,
   isOrderNotChargeableError as isOrdersNotChargeableError,
   OrderIntegrityError,
-  OrderValidationError,
   type NewOrder,
   type NewOrderLine,
   type NewVendorSplit,
@@ -160,14 +159,6 @@ function mapValidationError(
   throw new CheckoutValidationError(result.error, result.stale)
 }
 
-// The billing seam carries amounts as number — a total past MAX_SAFE_INTEGER
-// would silently charge a rounded amount (same cap as executeRefund's).
-function assertChargeableTotal(total: bigint): void {
-  if (total > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new OrderValidationError('total')
-  }
-}
-
 function aggregateOrderAmounts(lines: PricedLine[]): {
   subtotal: bigint
   tax: bigint
@@ -188,7 +179,6 @@ function aggregateOrderAmounts(lines: PricedLine[]): {
     throw new OrderIntegrityError('total')
   }
 
-  assertChargeableTotal(total)
 
   return { subtotal, tax, total }
 }
@@ -444,14 +434,12 @@ export async function startCheckoutWith<S extends OrdersSchema>(
   // and upsertCheckoutSession run OUTSIDE this try — their throws (notably
   // FulfillmentIncompleteError, the INV-1 webhook-redelivery heal trigger) must
   // surface unwrapped to the retrying buyer, not be mislabeled as a 402.
-  assertChargeableTotal(order.total)
-
   let result: ChargeResult
   try {
     result = await settleCharge(
       {
         chargeKey: buildChargeKey(order.id),
-        amount: Number(order.total),
+        amount: order.total,
         currency: order.currency,
       },
       deps,

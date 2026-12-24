@@ -13,7 +13,7 @@ function fakeStripe(over: Partial<Intent> = {}, options: Partial<StripeCreds> = 
   }
   const refunds: Refund[] = []
   const create = vi.fn(async (body: { amount: number; metadata: Record<string, string> }) => {
-    const refund = { id: `re_${refunds.length + 1}`, status: 'succeeded', currency: 'usd', payment_intent: intent.id, ...body }
+    const refund = { id: `re_${refunds.length + 1}`, status: 'succeeded', currency: intent.currency, payment_intent: intent.id, ...body }
     refunds.unshift(refund)
     return refund
   })
@@ -39,32 +39,32 @@ describe('readCharge', () => {
     ['requires_action', { next_action: { type: 'oxxo_display_details' } }, { kind: 'pending' }],
     ['processing', {}, { kind: 'pending' }],
     ['canceled', {}, { kind: 'cancelled' }],
-    ['succeeded', { amount_received: 1250 }, { kind: 'settled', amount: 1250, currency: 'USD' }],
+    ['succeeded', { amount_received: 1250 }, { kind: 'settled', amount: 1250n, currency: 'USD' }],
   ])('says what %s with %o means', async (status, over, expected) => {
     await expect(fakeStripe({ status, ...over }).payments.readCharge(ref)).resolves.toEqual({ ...ref, ...expected })
   })
 
   it('counts what went back, over all pages', async () => {
     const { payments, refunds } = fakeStripe(paid)
-    for (const [index, amount] of [100, 200, 300].entries()) await payments.refund({ refundKey: `r-${index}`, providerChargeId: 'pi_1', amount })
+    for (const [index, amount] of [100n, 200n, 300n].entries()) await payments.refund({ refundKey: `r-${index}`, providerChargeId: 'pi_1', amount, currency: 'USD' })
     refunds.push({ id: 're_by_hand', status: 'failed', amount: 500, currency: 'usd', payment_intent: 'pi_1', metadata: {} })
     const reading = await payments.readCharge(ref)
-    expect(reading).toMatchObject({ kind: 'settled', amount: 1250, refundedAmount: 600 })
+    expect(reading).toMatchObject({ kind: 'settled', amount: 1250n, refundedAmount: 600n })
     expect(reading).toHaveProperty('refunds', expect.arrayContaining([
-      { id: 're_1', status: 'succeeded', amount: 100, currency: 'USD', refundKey: 'r-0' }, { id: 're_by_hand', status: 'failed', amount: 500, currency: 'USD' },
+      { id: 're_1', status: 'succeeded', amount: 100n, currency: 'USD', refundKey: 'r-0' }, { id: 're_by_hand', status: 'failed', amount: 500n, currency: 'USD' },
     ]))
-    await payments.refund({ refundKey: 'rest', providerChargeId: 'pi_1', amount: 650 })
-    await expect(payments.readCharge(ref)).resolves.toMatchObject({ kind: 'refunded', amount: 1250 })
+    await payments.refund({ refundKey: 'rest', providerChargeId: 'pi_1', amount: 650n, currency: 'USD' })
+    await expect(payments.readCharge(ref)).resolves.toMatchObject({ kind: 'refunded', amount: 1250n })
   })
 
   it.each([
     ['another charge', { chargeKey: 'order-2' }, 'INVALID_REQUEST'],
-    ['another amount', { amount: 1000 }, 'CHARGE_CONFLICT'],
+    ['another amount', { amount: 1000n }, 'CHARGE_CONFLICT'],
     ['another currency', { currency: 'EUR' }, 'CHARGE_CONFLICT'],
     ['an ID that is no payment', { providerRef: 'ch_1' }, 'INVALID_REQUEST'],
   ])('refuses %s', async (_name, over, code) => {
     const { payments } = fakeStripe(paid)
-    await expect(payments.readCharge({ ...ref, amount: 1250, currency: 'usd', ...over })).rejects.toMatchObject({ code })
+    await expect(payments.readCharge({ ...ref, amount: 1250n, currency: 'usd', ...over })).rejects.toMatchObject({ code })
   })
 
   it('leaves a hold to checkHold', async () => {
@@ -90,7 +90,7 @@ describe('cancelCharge', () => {
   it('says that it is paid when the buyer was faster', async () => {
     const { payments, cancel, intent } = fakeStripe()
     cancel.mockImplementationOnce(async () => { Object.assign(intent, paid); throw new Error('You cannot cancel this PaymentIntent') })
-    await expect(payments.cancelCharge(ref)).resolves.toMatchObject({ kind: 'settled', amount: 1250 })
+    await expect(payments.cancelCharge(ref)).resolves.toMatchObject({ kind: 'settled', amount: 1250n })
   })
 
   it('throws when Stripe did not cancel it, so nobody takes it for ended', async () => {
@@ -101,16 +101,16 @@ describe('cancelCharge', () => {
 })
 
 describe('refund of a payment from your own order', () => {
-  const request = { refundKey: 'late-1', providerChargeId: 'pi_1', amount: 500 }
+  const request = { refundKey: 'late-1', providerChargeId: 'pi_1', amount: 500n, currency: 'USD' }
 
   it('sends the money once, also when Stripe has forgotten the key', async () => {
     const { payments, create } = fakeStripe(paid)
     const first = await payments.refund(request)
-    expect(first).toEqual({ kind: 'refunded', refundKey: 'refund:order-1:re_1', chargeKey: 'pi_1', providerRef: 're_1', amount: 500, currency: 'USD', providerChargeId: 'pi_1' })
+    expect(first).toEqual({ kind: 'refunded', refundKey: 'refund:order-1:re_1', chargeKey: 'pi_1', providerRef: 're_1', amount: 500n, currency: 'USD', providerChargeId: 'pi_1' })
     await expect(payments.refund(request)).resolves.toEqual(first)
     expect(create).toHaveBeenCalledTimes(1)
     expect(create).toHaveBeenCalledWith({ payment_intent: 'pi_1', amount: 500, metadata: { platformRefundKey: 'late-1' } }, { idempotencyKey: 'late-1' })
-    await expect(payments.refund({ ...request, amount: 700 })).rejects.toMatchObject({ code: 'INVALID_REQUEST', context: { field: 'refundKey' } })
+    await expect(payments.refund({ ...request, amount: 700n })).rejects.toMatchObject({ code: 'INVALID_REQUEST', context: { field: 'refundKey' } })
   })
 
   it('takes the share of a seller back when the payment gave them one', async () => {
@@ -136,7 +136,7 @@ describe('refund of a payment from your own order', () => {
   it('still asks resolvePaymentIntentId when you have it', async () => {
     const resolvePaymentIntentId = vi.fn(async () => 'pi_1')
     const { payments, create } = fakeStripe(paid, { resolvePaymentIntentId, refundRouting: 'platform' })
-    await payments.refund({ chargeKey: 'order-1', refundKey: 'late-1', refundId: '1', amount: 500 })
+    await payments.refund({ chargeKey: 'order-1', refundKey: 'late-1', refundId: '1', amount: 500n, currency: 'USD' })
     expect(resolvePaymentIntentId).toHaveBeenCalledWith('order-1')
     expect(create).toHaveBeenCalledTimes(1)
   })

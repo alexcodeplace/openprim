@@ -217,7 +217,7 @@ describe('executeRefund', () => {
     expect(intents[0]?.refundKey).toBe(`refund:${intents[0]?.id}`)
 
     const retried = await executeRefund(db, ADMIN, created.id, [refundLine(lineId, 60n)], refundedPort())
-    expect(retried).toMatchObject({ kind: 'refunded', refundKey: intents[0]?.refundKey, amount: 60 })
+    expect(retried).toMatchObject({ kind: 'refunded', refundKey: intents[0]?.refundKey, amount: 60n })
     expect(await countIntents(db, created.id)).toBe(1)
   })
 
@@ -455,7 +455,7 @@ describe('executeRefund', () => {
     const own = created.lines.find((l) => l.vendorId === VENDOR_A)!.id
     const refund = (amount: bigint) => executeRefund(db, { userId: 'seller-1', capabilities: [], vendorId: VENDOR_A }, created.id, [refundLine(own, amount)], refundedPort())
     await expect(refund(41n)).rejects.toSatisfy(isRefundExceedsPaidError)
-    await expect(refund(40n)).resolves.toMatchObject({ kind: 'refunded', amount: 40 })
+    await expect(refund(40n)).resolves.toMatchObject({ kind: 'refunded', amount: 40n })
   })
 
   it('counts an earlier refund without line amounts against every vendor line', async () => {
@@ -522,21 +522,6 @@ describe('executeRefund', () => {
         refundedPort(),
       ),
     ).rejects.toSatisfy(isOrderNotFoundError)
-
-    expect(await countIntents(db, created.id)).toBe(0)
-  })
-
-  it('amount above MAX_SAFE_INTEGER → OrderValidationError with zero intents', async () => {
-    const db = await freshDb()
-    const created = await paidOrder(db)
-    const lineId = created.lines[0]!.id
-    const tooLarge = BigInt(Number.MAX_SAFE_INTEGER) + 1n
-
-    await expect(
-      executeRefund(db, ADMIN, created.id, [refundLine(lineId, tooLarge)], refundedPort()),
-    ).rejects.toSatisfy(
-      (e) => isOrderValidationError(e) && (e as { field: string }).field === 'amount',
-    )
 
     expect(await countIntents(db, created.id)).toBe(0)
   })

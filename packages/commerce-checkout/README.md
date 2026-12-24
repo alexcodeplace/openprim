@@ -167,7 +167,7 @@ const paymentWebhook = (request: Request) => ingestWebhook(request, {
   },
   settlementPreflight: async (event) => {
     const order = await getOrderById(deps.db, system, parseOrderId(event.chargeKey))
-    const covered = order && BigInt(event.amount) >= order.total && event.currency.toUpperCase() === order.currency.toUpperCase()
+    const covered = order && event.amount >= order.total && event.currency.toUpperCase() === order.currency.toUpperCase()
     if (covered) return 'accept'
     // The provider won't send it again, so this line is how you hear about the money.
     console.error(`Look at payment ${event.providerRef}: it doesn't cover order ${parseOrderId(event.chargeKey)}`)
@@ -188,8 +188,8 @@ const deps: CheckoutDeps = {
   provider: payments, ledger, db, intentStore, fulfillment,
   onePerCart: payments,
   // Money for an order that had ended. Nothing is delivered for it, so send it back.
-  onLatePayment: async ({ providerRef, amount }) => {
-    await payments.refund({ refundKey: `late-${providerRef}`, providerChargeId: providerRef, amount })
+  onLatePayment: async ({ providerRef, amount, currency }) => {
+    await payments.refund({ refundKey: `late-${providerRef}`, providerChargeId: providerRef, amount, currency })
   },
   // A second payment for an order. A person looks at both and sends one back.
   onProblem: ({ message }) => tellStaff(message),

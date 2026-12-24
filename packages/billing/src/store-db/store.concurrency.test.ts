@@ -19,11 +19,11 @@ it('creates its tables when ten servers start at the same moment', async () => {
     await Promise.all(Array.from({ length: 10 }, () => pushSchema(pg.db)))
   }
   expect(await dbWebhookEvents(pg.db).claim('evt_1', 'a')).toBe('won')
-  expect(await dbIntents(pg.db).claimIntent('order-1', { amount: 1250, currency: 'EUR' })).toBe('won')
+  expect(await dbIntents(pg.db).claimIntent('order-1', { amount: 1250n, currency: 'EUR' })).toBe('won')
 })
 
 describe('one webhook event that is delivered many times at once', () => {
-  const event: ProviderEvent = { eventId: 'evt_1', kind: 'settlement', chargeKey: 'order-1', providerRef: 'pi_1', amount: 1250, currency: 'EUR' }
+  const event: ProviderEvent = { eventId: 'evt_1', kind: 'settlement', chargeKey: 'order-1', providerRef: 'pi_1', amount: 1250n, currency: 'EUR' }
   const deliver = (dispatch: () => Promise<void>) => ingestWebhook(new Request('https://shop.example/webhook', { method: 'POST', body: '{}' }), {
     provider: { parseWebhook: async () => event } as unknown as PaymentProvider, dedupStore: dbWebhookEvents(pg.db), ledger, db: pg.db, dispatch,
   })
@@ -58,7 +58,7 @@ describe('one webhook event that is delivered many times at once', () => {
 })
 
 describe('one charge that is made many times at once', () => {
-  const charge = { chargeKey: 'order-1', amount: 1250, currency: 'EUR' }
+  const charge = { chargeKey: 'order-1', amount: 1250n, currency: 'EUR' }
   const providerThat = (answers: () => Promise<void>) => {
     let charges = 0
     const provider = {
@@ -78,7 +78,7 @@ describe('one charge that is made many times at once', () => {
     expect(results.filter(({ status }) => status === 'fulfilled').length).toBeGreaterThanOrEqual(1)
     for (const result of results) if (result.status === 'rejected') expect(result.reason).toMatchObject({ code: 'CHARGE_INTENT_PENDING' })
     expect(await booked()).toEqual([{ key: 'charge:order-1', delta: 1250n }])
-    expect(await settle()).toMatchObject({ kind: 'settled', amount: 1250 })
+    expect(await settle()).toMatchObject({ kind: 'settled', amount: 1250n })
     expect(charges()).toBe(1)
   })
 
@@ -100,7 +100,7 @@ describe('one charge that is made many times at once', () => {
   it('is taken by one timer, and many timers at once share the work', async () => {
     const intentStore = dbIntents(pg.db)
     const keys = Array.from({ length: 30 }, (_, i) => `order-${i}`)
-    for (const chargeKey of keys) await intentStore.claimIntent(chargeKey, { amount: 1250, currency: 'EUR' })
+    for (const chargeKey of keys) await intentStore.claimIntent(chargeKey, { amount: 1250n, currency: 'EUR' })
     await pg.pool.query("UPDATE charge_intents SET claimed_at = now() - interval '10 minutes'")
     const asked: string[] = []
     const timer = () => reconcileOpenCharges({ db: pg.db, ledger, resolveChargeOutcome: async ({ chargeKey }) => { asked.push(chargeKey); await pause(20); return null } })

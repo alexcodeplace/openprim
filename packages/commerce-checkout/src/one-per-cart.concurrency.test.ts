@@ -97,7 +97,7 @@ describe('one order per cart', () => {
     expect(second.clientSecret).toBeTruthy()
     expect([await statusOf(first.orderId), await statusOf(second.orderId)]).toEqual(['failed', 'charging'])
     expect(ofOrder(first.orderId)).toMatchObject([{ status: 'cancelled' }])
-    expect(ofOrder(first.orderId)[0]!.asked[0]).toEqual({ chargeKey: buildChargeKey(first.orderId), providerRef: expect.any(String), amount: 1190, currency: 'USD' })
+    expect(ofOrder(first.orderId)[0]!.asked[0]).toEqual({ chargeKey: buildChargeKey(first.orderId), providerRef: expect.any(String), amount: 1190n, currency: 'USD' })
     expect(payable()).toHaveLength(1)
     expect(onFail).toHaveBeenCalledTimes(1)
   })
@@ -192,7 +192,7 @@ describe('one order per cart', () => {
     const first = await start()
     await start(click({ buyerRef: { userId: OTHER_USER_ID } }))
     expect(await statusOf(first.orderId)).toBe('charging')
-    await makeSettlementDispatch(deps)({ eventId: 'evt_1', kind: 'settlement', chargeKey: buildChargeKey(first.orderId), providerRef: 'pi_paid', amount: 1190, currency: 'USD' })
+    await makeSettlementDispatch(deps)({ eventId: 'evt_1', kind: 'settlement', chargeKey: buildChargeKey(first.orderId), providerRef: 'pi_paid', amount: 1190n, currency: 'USD' })
     const next = await start()
     expect(next.orderId).not.toBe(first.orderId)
     expect(await statusOf(first.orderId)).toBe('paid')
@@ -208,7 +208,7 @@ describe('one order per cart', () => {
   })
 
   describe('money that comes for the cancelled payment all the same', () => {
-    const late = (orderId: string) => ({ eventId: 'evt_late', kind: 'settlement' as const, chargeKey: buildChargeKey(orderId), providerRef: 'pi_late', amount: 1000, currency: 'USD' })
+    const late = (orderId: string) => ({ eventId: 'evt_late', kind: 'settlement' as const, chargeKey: buildChargeKey(orderId), providerRef: 'pi_late', amount: 1000n, currency: 'USD' })
 
     it('goes to onLatePayment, and the order stays failed', async () => {
       const onLatePayment = vi.fn(async () => {})
@@ -216,7 +216,7 @@ describe('one order per cart', () => {
       const first = await start()
       await start()
       await makeSettlementDispatch(deps)(late(first.orderId))
-      expect(onLatePayment.mock.calls).toEqual([[{ order: expect.objectContaining({ id: first.orderId, status: 'failed' }), providerRef: 'pi_late', amount: 1000, currency: 'USD' }]])
+      expect(onLatePayment.mock.calls).toEqual([[{ order: expect.objectContaining({ id: first.orderId, status: 'failed' }), providerRef: 'pi_late', amount: 1000n, currency: 'USD' }]])
       expect(await statusOf(first.orderId)).toBe('failed')
     })
 
@@ -236,7 +236,7 @@ describe('one order per cart', () => {
       await expect(makeSettlementDispatch(deps)(event)).rejects.toThrow('no mail')
       await makeSettlementDispatch(deps)(event)
       expect(onProblem).toHaveBeenLastCalledWith({
-        kind: 'late_payment', chargeKey: event.chargeKey, providerRef: 'pi_late', amount: 1000, currency: 'USD', message: expect.stringContaining(first.orderId),
+        kind: 'late_payment', chargeKey: event.chargeKey, providerRef: 'pi_late', amount: 1000n, currency: 'USD', message: expect.stringContaining(first.orderId),
       })
       expect(await statusOf(first.orderId)).toBe('failed')
     })
@@ -257,7 +257,7 @@ describe('one order per cart', () => {
     const { start, deps } = open({ onProblem })
     const { orderId } = await start()
     const dispatch = makeSettlementDispatch(deps)
-    const event = { eventId: 'evt_1', kind: 'settlement' as const, chargeKey: buildChargeKey(orderId), providerRef: one, amount: 1190, currency: 'USD' }
+    const event = { eventId: 'evt_1', kind: 'settlement' as const, chargeKey: buildChargeKey(orderId), providerRef: one, amount: 1190n, currency: 'USD' }
     await dispatch(event)
     await expect(dispatch({ ...event, providerRef: two })).rejects.toMatchObject({ code: 'ORDER_CHARGE_CONFLICT' })
     expect(onProblem).not.toHaveBeenCalled()
@@ -268,7 +268,7 @@ describe('one order per cart', () => {
     const onLatePayment = vi.fn(async () => {})
     const { start, deps } = open({ onProblem, onLatePayment })
     const { orderId } = await start()
-    const event = { eventId: 'evt_1', kind: 'settlement' as const, chargeKey: buildChargeKey(orderId), providerRef: 'pi_paid', amount: 1190, currency: 'USD' }
+    const event = { eventId: 'evt_1', kind: 'settlement' as const, chargeKey: buildChargeKey(orderId), providerRef: 'pi_paid', amount: 1190n, currency: 'USD' }
     await makeSettlementDispatch(deps)(event)
     await db.update(order).set({ status: 'cancelled' }).where(eq(order.id, orderId))
     await makeSettlementDispatch(deps)(event)
@@ -279,14 +279,14 @@ describe('one order per cart', () => {
     const onProblem = vi.fn(async () => {})
     const { start, deps } = open({ onProblem })
     const { orderId } = await start()
-    const paid = { eventId: 'evt_1', kind: 'settlement' as const, chargeKey: buildChargeKey(orderId), providerRef: 'pi_first', amount: 1190, currency: 'USD' }
+    const paid = { eventId: 'evt_1', kind: 'settlement' as const, chargeKey: buildChargeKey(orderId), providerRef: 'pi_first', amount: 1190n, currency: 'USD' }
     const dispatch = makeSettlementDispatch(deps)
     await dispatch(paid)
     await dispatch(paid)
     expect(onProblem).not.toHaveBeenCalled()
     await dispatch({ ...paid, eventId: 'evt_2', providerRef: 'pi_second' })
     expect(onProblem.mock.calls).toEqual([[{
-      kind: 'second_payment', chargeKey: paid.chargeKey, providerRef: 'pi_second', paidBy: 'pi_first', amount: 1190, currency: 'USD', message: expect.stringContaining(orderId),
+      kind: 'second_payment', chargeKey: paid.chargeKey, providerRef: 'pi_second', paidBy: 'pi_first', amount: 1190n, currency: 'USD', message: expect.stringContaining(orderId),
     }]])
     // It can be the same payment under its other ID, so nobody is told to send it back.
     await expect(dispatch({ ...paid, eventId: 'evt_3', providerRef: 'ch_first' })).rejects.toMatchObject({ code: 'ORDER_CHARGE_CONFLICT' })

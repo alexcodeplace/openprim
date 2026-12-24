@@ -291,7 +291,7 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a ho
     await holds.captureHold(ref, 3000n)
     expect(holds.holdRefOf(event())).toBe(ref.providerRef)
     expect(holds.holdRefOf({ eventId: 'x', kind: 'other', raw: null })).toBeUndefined()
-    expect(holds.holdRefOf({ eventId: 'x', kind: 'settlement', chargeKey: 'order-1', providerRef: 'pi_1', amount: 1, currency: 'EUR' })).toBeUndefined()
+    expect(holds.holdRefOf({ eventId: 'x', kind: 'settlement', chargeKey: 'order-1', providerRef: 'pi_1', amount: 1n, currency: 'EUR' })).toBeUndefined()
   })
 })
 
@@ -306,7 +306,7 @@ describe('Stripe holds and payments', () => {
   })
 
   it.each([[{}], [{ capture_method: 'manual' }], [{ metadata: { chargeKey: 'order-1', openprim: 'hold' } }]])('leaves every other payment as it was: %j', async (over) => {
-    expect(await classify(over)).toMatchObject({ kind: 'settlement', chargeKey: 'order-1', amount: 3000, currency: 'EUR' })
+    expect(await classify(over)).toMatchObject({ kind: 'settlement', chargeKey: 'order-1', amount: 3000n, currency: 'EUR' })
   })
 
   it.each([
