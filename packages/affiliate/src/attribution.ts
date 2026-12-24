@@ -112,6 +112,8 @@ export async function bindReferralOnSignup(
       status: 'pending',
       clickedAt: args.clickedAt ?? new Date(),
       quarantinedAt: action === 'hold' ? new Date() : null,
+      // The check `ip-cluster` counts these.
+      ipHashReferee: args.ipHash ?? null,
     })
     .onConflictDoNothing({ target: referralsTable.refereeUserId })
     .returning()

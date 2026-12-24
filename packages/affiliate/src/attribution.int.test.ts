@@ -153,11 +153,13 @@ describe('attribution', () => {
         refereeUserId,
         linkId,
         clickedAt,
+        ipHash: '0123456789abcdef',
         host: host(),
         fraudConfig: {},
       })
 
       expect(result).not.toBeNull()
+      expect(result!.ipHashReferee).toBe('0123456789abcdef')
       expect(result!.refereeUserId).toBe(refereeUserId)
       expect(result!.referrerUserId).toBe(referrerUserId)
       expect(result!.linkId).toBe(linkId)

@@ -144,7 +144,8 @@ provider evidence, or explicit account mode when no external tender exists.
 
 Settlement consumes original funding and holds, creates actual manual shipments,
 and records an event in the `outbox` table of `@openprim/jobs` atomically. Give `PURCHASE_CHANGED_EVENT`
-a handler in `createJobs({ …, outbox: true })`, with `purchaseChangedEventSchema`. The handler invokes
+a handler in `createJobs({ …, outbox: true })`, with `purchaseChangedEventSchema`. Without `outbox: true` nothing takes the events from there. You need
+both tables, from `pushSchema` of `@openprim/jobs` and of `@openprim/jobs/outbox`. The handler invokes
 `reconcilePurchasePrograms` and the marketplace's separately owned seller reconciliation.
 Provider adapters and job delivery remain host integrations, not fake payment or earning
 implementations inside routes.
@@ -154,7 +155,8 @@ commands use `advancePurchaseShipment`. These thin wrappers acquire shared custo
 purchase locks before calling the existing owner and publishing its real source event in
 the same transaction. Do not take a raw order/refund/shipment lock first and then acquire
 the customer's lock in an event callback. `queuePurchaseReconciliation` verifies actual
-paid/refund/shipment evidence and reuses the original order step/outbox record on replay.
+paid/refund/shipment evidence and reuses the original order step/outbox record on replay. It refuses a refund or parcel of another
+purchase. In your handler, use the `purchaseId`: the calls read the order, its refunds and its parcels themselves.
 
 Buyer/admin views omit account targets and provider secrets. Seller shipment permissions
 remain in fulfillment; a seller cannot read the buyer's complete purchase through this
