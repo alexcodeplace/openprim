@@ -31,11 +31,13 @@
 | `await db.batch([db.execute(query)])` of the Neon client gives an object with `rows` for it | gives the rows |
 | `(await fromDrizzle(db).execute(query)).rows` | `await fromDrizzle(db).execute(query)` |
 | `(await withTransactionIdentity(db).execute(query)).rows` | `await withTransactionIdentity(db).execute(query)`. It changes the client that you give it |
+| `{ execute(query): PromiseLike<unknown> }` as the `db` of `createFirstAdmin` | `Executes` from `@openprim/db`. Every client of `@openprim/db` fits it |
 
 TypeScript shows the code that has to change, except where a cast hides it. So also search for `as { rows` and `as any` beside `execute`.
 
 - **Update all `@openprim` packages together with this one,** because they now count on it.
 - **Give the packages a client of `@openprim/db`, or your own through `fromDrizzle(db)`.** A plain Drizzle client no longer fits, because its `execute` gives what its driver gives.
 - Your own Drizzle client stays as it is.
+- New types: `Executes` for a function that only runs SQL, `PgliteClient` for what `createPgliteClient` gives, and `PostgresJsClient` for what `createPostgresJsClient` gives. So you can export a function that returns one of these clients.
 - A query of Drizzle, such as `db.update(…)` without `returning()`, still gives what the driver gives.
 - `db.$client.query(…)` belongs to the driver and still gives `rows`.

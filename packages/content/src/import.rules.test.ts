@@ -3,7 +3,7 @@ import { Miniflare } from 'miniflare'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createD1Client } from '@openprim/db/sqlite/d1'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
-import { exportContent, exportContentD1 } from './export.js'
+import { exportContent } from './export.js'
 import {
   createDbContentImportJournal,
   planContentImport,
@@ -17,6 +17,7 @@ import {
   resumeContentImport,
   reversePublishedContentImport,
   startContentImport,
+  parseContentImport,
   type ContentExportBundle,
   type ContentImportAuthorization,
   type ContentImportCommand,
@@ -36,6 +37,9 @@ import { pushSchema } from './tables.js'
 const fixed = '2026-08-22T00:00:00.000Z'
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const limits = { maxBytes: 2_000_000, maxDefinitions: 100, maxEntries: 100, maxRevisions: 100, batchSize: 10 }
+const exporter = { ...admin, capabilities: [...admin.capabilities, 'content.export'] }
+const exported = async (db: unknown, type: string) =>
+  parseContentImport(new TextEncoder().encode(JSON.stringify(await exportContent(db as never, exporter, { types: [type], revisions: true }))), limits)
 const allow: ContentImportAuthorization = { assert: async () => ({ policyVersion: 'policy-1' }) }
 const clean: ContentImportDependencies = { sanitize: (html) => html.replace(/<script>.*?<\/script>/g, '') }
 const cleanups: (() => Promise<unknown>)[] = []
@@ -81,7 +85,7 @@ async function postgres(): Promise<Site> {
       const back = await planPublishedContentImportReverse(tx, admin, journal, allow, session.id, permission(plan))
       return reversePublishedContentImport(tx, admin, journal, allow, undefined, back, reverseCommand(plan, session, back))
     }),
-    export: (type) => db.transaction((tx) => exportContent(tx, admin, { typeKeys: [type], includeRevisions: true, limits }, { audit: { recordOverride: async () => {} } })),
+    export: (type) => exported(db, type),
   }
 }
 
@@ -114,7 +118,7 @@ async function d1(): Promise<Site> {
       await between?.()
       return commit(prepared as never)
     },
-    export: (type) => exportContentD1(client as never, admin, { typeKeys: [type], includeRevisions: true, limits }),
+    export: (type) => exported(client, type),
     statements: () => sent,
   }
 }
@@ -347,6 +351,35 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
     expect([await revision(), (await entryRow(site, id(1)))?.type]).toEqual([2, 'book'])
     expect((await site.reverse(plan, published)).state).toBe('reversed')
     expect([await revision(), await entryRow(site, id(1))]).toEqual([1, undefined])
+  }, 90_000)
+
+  it('puts back what an import replaced, with its pictures and versions', async () => {
+    const site = await open(), request = { types: ['book'] }
+    const json = (value: unknown) => typeof value === 'string' && /^[[{"]/.test(value) ? JSON.parse(value) as unknown : value
+    const state = async () => {
+      const rows = await Promise.all([
+        site.query(sql`SELECT key, origin, version, current_revision, canonical_hash, definition FROM content_type_definitions ORDER BY key`),
+        site.query(sql`SELECT key, origin, version, current_revision, canonical_hash, definition FROM content_status_definitions ORDER BY key`),
+        site.query(sql`SELECT id, title, body, status, featured_media, type_definition_revision, status_definition_revision FROM content_entries ORDER BY id`),
+        site.query(sql`SELECT id, title, body, term_ids, snapshot FROM content_revisions ORDER BY id`),
+      ])
+      return rows.map((table) => table.map((row) => Object.fromEntries(Object.entries(row).map(([name, value]) => [name, json(value)]))))
+    }
+    const picture = (name: string) => site.query(sql`UPDATE content_entries SET featured_media = ${JSON.stringify({ id: name, kind: 'image' })} WHERE id = ${id(1)}`)
+    const revisions = [{ id: id(50), entryId: id(1), type: 'book', snapshot: { title: 'Older', body: 'Older' } }]
+    await importAll(site, await bundleOf({ types: [{ key: 'book' }], entries: [{ id: id(1), type: 'book' }], revisions }), request)
+    await picture('first')
+    const changed = await bundleOf({ types: [{ key: 'book', name: 'Changed' }], statuses: [{ key: 'live', label: 'Changed' }], entries: [{ id: id(1), type: 'book', title: 'New' }], revisions })
+    // The second time, it also replaces the version that the first time created.
+    for (const round of ['once', 'twice']) {
+      const before = await state(), { plan, session } = await stage(site, changed, request), published = await site.publish(plan, session)
+      expect((await entryRow(site, id(1)))!.title, round).toBe('New')
+      expect(await state(), round).not.toEqual(before)
+      expect((await site.reverse(plan, published)).state, round).toBe('reversed')
+      expect(await state(), round).toEqual(before)
+      await importAll(site, changed, request)
+      await picture('second')
+    }
   }, 90_000)
 
   it('asks for the rights on every content type that a changed status or term belongs to', async () => {

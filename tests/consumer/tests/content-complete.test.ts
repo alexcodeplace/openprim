@@ -6,11 +6,12 @@ import { Miniflare } from 'miniflare'
 import { afterEach, expect, it } from 'vitest'
 import { createD1Client, isD1BatchError, type D1BatchItem } from '@openprim/db/sqlite/d1'
 import {
-  applyContentTypeChange, compileContentRoutes, createContentType, createEntry, defineContentType, exportContentD1, generateContentSchema, getEntry, parseContentImport,
+  applyContentTypeChange, compileContentRoutes, createContentType, createEntry, defineContentType, generateContentSchema, getEntry, parseContentImport,
   planContentImport, planPublishedContentImportReverseD1, preparePublishContentImportD1, prepareResumeContentImportD1, prepareReversePublishedContentImportD1,
   prepareStartContentImportD1, previewContentTypeChange, pushSchema, registerContentTypes, resolveContentStatuses, resolveContentType, updateEntry,
   type Actor, type ContentDb, type ContentImportCommand, type ContentImportSession,
 } from '@openprim/content'
+import { exportContent } from '@openprim/content/migrate'
 
 const book = defineContentType({ key: 'book', name: 'Book', public: true, hierarchical: true, hasArchive: true, rewrite: { slug: 'books', feeds: true, pages: true }, statusKeys: ['draft', 'published'] })
 const admin: Actor = { userId: 'admin', capabilities: Object.values(book.capabilities) }
@@ -58,7 +59,7 @@ it('moves an entry with its history to another site, and takes it back', async (
   const from = await database(), to = await database([])
   const entry = await createEntry(from.db, admin, { type: 'book', slug: 'first-book', title: 'First', body: 'Body' }, { sanitize })
   await updateEntry(from.db, admin, entry.id, { title: 'First book' }, { sanitize })
-  const file = JSON.stringify(await exportContentD1(from.client, admin, { typeKeys: ['book'], includeRevisions: true, limits }))
+  const file = JSON.stringify(await exportContent(from.db, { ...admin, capabilities: [...Object.values(book.capabilities), 'content.export'] }, { types: ['book'], revisions: true }))
   await expect(parseContentImport(new TextEncoder().encode(JSON.stringify({ ...JSON.parse(file), credentials: { password: 'x' } })), limits)).rejects.toMatchObject({ code: 'validation' })
   const bundle = await parseContentImport(new TextEncoder().encode(file), limits)
 

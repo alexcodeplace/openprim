@@ -42,7 +42,6 @@ const INSIDE = [
   ['commerce-orders', ['OrderIntegrityError', 'OrderMigrateError']],
   ['commerce-promotions', ['PromoMigrateError']],
   ['commerce-reviews', ['ReviewsMigrateError']],
-  ['content', ['ContentMigrateError']],
   ['db', ['D1BatchError', 'TransactionCapabilityError']],
   ['fields', ['FieldDefinitionIntegrityError', 'FieldsStoreContractError']],
   ['inventory', ['InventoryMigrateError']],

@@ -3,7 +3,6 @@ import { sql } from 'drizzle-orm'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { isTransactionCapabilityError, type PostgresTransaction } from '@openprim/db'
 import { isPromotionError, PromotionError } from './errors.js'
-import { hash } from './input.js'
 import { createPromotion, replacePromotion, sealPromotionPolicy, setPromotionActive } from './management.js'
 import { pushSchema } from './migrate.js'
 import { getPromotion, listPromotions } from './reads.js'
@@ -53,13 +52,13 @@ describe('promotions in the database', () => {
 
   it('finds a promotion again that an earlier version made with the same operation', async () => {
     const { promotion } = await create()
-    // What the earlier version saved: its definition had the percentage in hundredths.
-    const creationHash = await hash({
-      owner: platform, operationId: 'create-one', recipients: [],
-      definition: { code: 'WELCOME', kind: 'percentage', scope: { kind: 'all' }, eligibility: {}, active: true, valueBps: 1000, maxUses: 10, perUserCap: 2 },
-    })
-    expect((await db.select().from(promo))[0]).toMatchObject({ creationHash })
+    // The SHA-256 that 0.2 saved for this promotion. It had the percentage in hundredths, and the order of the fields counts:
+    // {"owner":{"vendorId":null},"operationId":"create-one","definition":{"code":"WELCOME","kind":"percentage","scope":{"kind":"all"},
+    // "eligibility":{},"active":true,"valueBps":1000,"maxUses":10,"perUserCap":2},"recipients":[]}
+    const creationHash = 'a87f57b96c27af12c08a773cc23797f230397f5e6e7825877ae8b6a305a516b1'
+    expect(await db.select().from(promo)).toMatchObject([{ creationHash }])
     expect((await create({ percent: '10.0' })).promotion.id).toBe(promotion.id)
+    expect(await db.select().from(promo)).toHaveLength(1)
   })
 
   it('replays original create identity without reactivating and rejects changed payloads or code collisions', async () => {

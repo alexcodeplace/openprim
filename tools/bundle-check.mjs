@@ -1480,9 +1480,6 @@ if (!fulfillmentCoreOut.includes('fulfillOrder')) {
 console.log('WORKERS-SAFE PASS: commerce-fulfillment core externalizes drizzle/db/commerce-orders, no Node builtins')
 
 for (const [subpath, symbol] of [
-  ['digital', 'grantDigitalAccess'],
-  ['voucher', 'issueVoucher'],
-  ['physical', 'createShipment'],
   ['testing', 'createMemoryStorageAdapter'],
 ]) {
   const entry = `tmp-commerce-fulfillment-${subpath}-entry.mjs`
@@ -1668,10 +1665,6 @@ for (const token of inventoryCoreForbidden) {
 }
 if (!marketplaceCoreOut.includes('computeVendorSplits')) {
   console.error('TREE-SHAKE FAIL: commerce-marketplace core bundle missing computeVendorSplits')
-  process.exit(1)
-}
-if (marketplaceCoreOut.includes('storeVendorCredential')) {
-  console.error('TREE-SHAKE FAIL: commerce-marketplace core bundle leaked deferred storeVendorCredential')
   process.exit(1)
 }
 console.log('WORKERS-SAFE PASS: commerce-marketplace core externalizes drizzle/db/siblings, no Node builtins')

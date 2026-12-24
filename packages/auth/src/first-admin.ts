@@ -1,10 +1,10 @@
-import { getTransactionIdentity, type Dialect, type PostgresTransaction, type Querier } from '@openprim/db'
+import { getTransactionIdentity, type Dialect, type Executes, type PostgresTransaction, type Querier } from '@openprim/db'
 import { createInTurn, isD1Client } from '@openprim/db/locking'
 import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type PortableQuerier } from '@openprim/db/sqlite/d1'
 import { createMail, type MailAdapter } from '@openprim/mail'
 import { sha256 } from '@openprim/util/crypto'
 import { generateOpaqueToken } from '@openprim/util/tokens'
-import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
+import { sql, type SQL } from 'drizzle-orm'
 import { hashPassword, pepperBinding, type PepperBinding } from './engine-custom/password.js'
 import { authUsers } from './engine-custom/schema.js'
 import { createRoles, type Roles } from './roles.js'
@@ -75,7 +75,8 @@ export async function pushSchema<S extends Record<string, unknown>>(db: Portable
 export type FirstAdminMode = 'claim' | 'commit' | 'replay'
 
 export interface FirstAdminConfig<R extends Roles = Roles> {
-  db: { execute(query: SQLWrapper): PromiseLike<unknown> }
+  /** A client of `@openprim/db`, or your own through `fromDrizzle(db)`. */
+  db: Executes
   dialect: Dialect
   /** A name for what is set up, such as `site-setup`. A link works only for the scope that it was made for. */
   scope: string
