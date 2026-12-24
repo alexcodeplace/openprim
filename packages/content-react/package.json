@@ -14,7 +14,6 @@
     "content-editor",
     "autosave",
     "admin",
-    "cookie-consent",
     "react",
     "react-hooks",
     "typescript"
@@ -32,11 +31,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
-    },
-    "./consent": {
-      "types": "./dist/consent.d.ts",
-      "import": "./dist/consent.js",
-      "default": "./dist/consent.js"
     }
   },
   "files": [

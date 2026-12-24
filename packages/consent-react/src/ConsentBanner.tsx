@@ -1,9 +1,5 @@
-import { useState } from 'react'
-import {
-  defaultConsent,
-  type ConsentCategory,
-  type ConsentState,
-} from '@openprim/content/privacy'
+import { useEffect, useState } from 'react'
+import type { ConsentCategory, ConsentState } from '@openprim/consent'
 import { useConsent, type ConsentStorage } from './useConsent.js'
 
 const DEFAULT_CATEGORIES: ConsentCategory[] = ['analytics', 'marketing', 'preferences']
@@ -35,15 +31,17 @@ export interface ConsentBannerLabels {
   rejectAll?: string
   save?: string
   policyLink?: string
+  /** The legend of the checkboxes. */
+  legend?: string
   categoryLabels?: Partial<Record<ConsentCategory, string>>
 }
 
 export interface ConsentBannerProps {
   version: string
-  /** After this many months the visitor is asked again. 12 when you leave it out. */
+  /** After this many months the visitor is asked again. 12 when you leave it out, `Infinity` for never. */
   maxAgeMonths?: number
   storage?: ConsentStorage
-  /** NON-necessary categories shown. Default: analytics, marketing, preferences. */
+  /** NON-necessary categories shown. Default: analytics, marketing, preferences. One that is not shown is saved as false. */
   categories?: ConsentCategory[]
   policyHref?: string
   labels?: ConsentBannerLabels
@@ -65,13 +63,19 @@ export function ConsentBanner({
   className,
 }: ConsentBannerProps) {
   const { ready, consent, save, acceptAll, rejectAll } = useConsent({ version, maxAgeMonths, storage })
-  // privacy-by-default: granular selection starts from defaultConsent (only necessary on)
-  const [selection, setSelection] = useState<Record<ConsentCategory, boolean>>(
-    () => defaultConsent().categories,
-  )
+  // Only what the visitor has changed. The rest comes from the stored choice, which is read after the first render.
+  const [changes, setChanges] = useState<Partial<Record<ConsentCategory, boolean>>>({})
 
   const show = open ?? (ready && consent == null)
+  // A banner that was closed without a choice starts from the stored one again.
+  useEffect(() => {
+    if (!show) setChanges({})
+  }, [show])
   if (!show) return null
+
+  // privacy-by-default: off without a stored choice, and when the category is not shown
+  const isOn = (c: ConsentCategory) =>
+    categories.includes(c) && (changes[c] ?? consent?.categories[c] ?? false)
 
   const title = labels?.title ?? 'Cookie preferences'
   const description =
@@ -84,15 +88,23 @@ export function ConsentBanner({
   // onChange is omitted (an optional call does not evaluate its argument) — consent would silently
   // not be captured. Each handler must persist independent of onChange.
   const handleAcceptAll = () => {
-    const state = acceptAll()
+    const state = acceptAll(categories)
+    setChanges({})
     onChange?.(state)
   }
   const handleRejectAll = () => {
     const state = rejectAll()
+    setChanges({})
     onChange?.(state)
   }
   const handleSave = () => {
-    const state = save(selection)
+    const state = save({
+      necessary: true,
+      analytics: isOn('analytics'),
+      marketing: isOn('marketing'),
+      preferences: isOn('preferences'),
+    })
+    setChanges({})
     onChange?.(state)
   }
 
@@ -106,7 +118,7 @@ export function ConsentBanner({
         </p>
       ) : null}
       <fieldset>
-        <legend>Cookie categories</legend>
+        <legend>{labels?.legend ?? 'Cookie categories'}</legend>
         <label>
           <input type="checkbox" checked disabled aria-label={catLabel('necessary')} readOnly />
           {catLabel('necessary')}
@@ -116,8 +128,11 @@ export function ConsentBanner({
             <input
               type="checkbox"
               aria-label={catLabel(c)}
-              checked={selection[c] ?? false}
-              onChange={(e) => setSelection((s) => ({ ...s, [c]: e.target.checked }))}
+              checked={isOn(c)}
+              onChange={(e) => {
+                const { checked } = e.target
+                setChanges((all) => ({ ...all, [c]: checked }))
+              }}
             />
             {catLabel(c)}
           </label>

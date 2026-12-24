@@ -1771,10 +1771,35 @@ assert.equal(shownMenu.getMenuTree.menu.id, (await createdMenu.json()).createMen
 assert.deepEqual(shownMenu.getMenuTree.items, [])
 console.log('SMOKE PASS: menus are made and read at one address, only from our own site and with the right')
 
+// @openprim/visits — a page view on its way from the signed page to the numbers.
+import { createVisitCounter, markPage, pushSchema as pushVisitsSchema, readVisits } from '../packages/visits/dist/index.js'
+import { visitHandler } from '../packages/visits/dist/http.js'
 
-// @openprim/content W2 capability extensions — settings KV, privacy consent, migrate backup/restore (admin-gated at the seam)
+await pushVisitsSchema(smokePglite)
+let savingVisits
+const visitHandle = visitHandler({
+  counter: createVisitCounter({ timeZone: 'UTC', collectMs: 0 }),
+  secret: 'smoke-secret',
+  db: () => smokePglite,
+  waitUntil: (work) => { savingVisits = work },
+})
+const reportOfVisit = async (secret) => visitHandle(new Request('https://app.example.com/api/visit', {
+  method: 'POST',
+  body: JSON.stringify({ ...await markPage(secret, '/about/'), arrived: true, from: 'news.example' }),
+}))
+assert.equal((await reportOfVisit('another secret')).status, 400)
+assert.equal(savingVisits, undefined)
+assert.equal((await reportOfVisit('smoke-secret')).status, 204)
+await savingVisits
+const smokeVisits = await readVisits(smokePglite, { days: 2, timeZone: 'UTC' })
+assert.deepEqual(smokeVisits.pages, [{ name: '/about', amount: 1 }])
+assert.deepEqual(smokeVisits.sources, [{ name: 'news.example', amount: 1 }])
+console.log('SMOKE PASS: a view of a signed page is counted, and one with a made-up signature is not')
+
+
+// @openprim/content W2 capability extensions — settings KV, migrate backup/restore (admin-gated at the seam); and @openprim/consent
 import { dbSettings, settingsTableSql, settingsSchema, SettingsValidationError } from '@openprim/content/settings'
-import { parseConsent } from '@openprim/content/privacy'
+import { parseConsent } from '@openprim/consent'
 import { exportContent, importContent, ContentMigrateError } from '@openprim/content/migrate'
 import { contentSchema, pushSchema as pushContentSchema } from '@openprim/content'
 import { isPermissionDeniedError, system } from '@openprim/util/actor'
@@ -1790,7 +1815,7 @@ try { await settingsStore.set('__proto__', 1) } catch (e) { settingsRejected = e
 assert.equal(settingsRejected, true) // prototype-pollution key rejected
 assert.equal(({}).polluted, undefined)
 
-// privacy — parseConsent forces categories.necessary:true even when the attacker blob sets it false (trust boundary)
+// consent — parseConsent forces categories.necessary:true even when the attacker blob sets it false (trust boundary)
 const smokeConsent = parseConsent({ categories: { necessary: false, analytics: true }, recordedAt: '2026-06-19T00:00:00.000Z', version: '1' })
 assert.ok(smokeConsent && smokeConsent.categories.necessary === true)
 assert.equal(smokeConsent.categories.analytics, true) // non-necessary categories preserved as-set
@@ -1841,7 +1866,7 @@ try {
 } catch (e) { replaceGuardOk = e instanceof ContentMigrateError }
 assert.equal(replaceGuardOk, true)
 
-console.log('SMOKE PASS: content settings pollution-floor + privacy necessary:true + migrate admin-gated export/import round-trip + sanitize-on-restore + replace tx-guard')
+console.log('SMOKE PASS: content settings pollution-floor + consent necessary:true + migrate admin-gated export/import round-trip + sanitize-on-restore + replace tx-guard')
 
 // @openprim/commerce-catalog — pushSchema + multi-kind products + prices + visibility + immutability (packaged dist)
 import {

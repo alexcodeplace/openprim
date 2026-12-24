@@ -31,13 +31,3 @@ The route behind `/api/admin/content` is `handleContent` of [`@openprim/content`
 `useContentEntry(client, entry)` has the buttons of an editor: save, publish, schedule, trash. `pending` is true while one runs, and `error` says why it failed. They run one after the other, so each save has the version of the one before. `useAutosave` saves while someone types.
 
 `ContentEditorForm` goes on with the entry that it has created. For another new one, give it a new `key`.
-
-The consent banner has its own import, so it doesn't load the editor:
-
-```tsx
-import { ConsentBanner, useConsent } from '@openprim/content-react/consent'
-
-const banner = <ConsentBanner version="2026-01" policyHref="/privacy" />
-```
-
-`useConsent` tells you what the visitor chose, so you can load analytics once they agree. After 12 months, or your `maxAgeMonths`, they are asked again.

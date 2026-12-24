@@ -28,6 +28,8 @@
     "commerce-promotions": "Discount and coupon codes for ecommerce apps in TypeScript, with usage limits. Drizzle and Postgres.",
     "commerce-reviews": "Ratings and reviews from people who bought the product, with moderation and seller replies.",
     "commerce-reviews-react": "React hooks to show and collect reviews.",
+    "consent": "Cookie consent for TypeScript apps: read what a visitor agreed to and check that it still counts, on the server and in the browser.",
+    "consent-react": "Cookie consent banner and hook for React, with a button to reject all next to the one to accept all.",
     "content": "An embedded headless CMS for Astro, Hono and Cloudflare Workers apps: drafts, scheduling and versions on D1 or Postgres.",
     "content-react": "React editor and hooks for an embedded CMS: write, autosave, schedule and publish posts from your own admin page.",
     "db": "Typed Drizzle client for Postgres, Neon and Cloudflare D1, with transactions, locks and a rate limiter.",
@@ -67,6 +69,7 @@
     "ui-tokens": "Colors, corners, shadows and type for your whole app, as CSS variables.",
     "uploads": "Image uploads in TypeScript: from the browser straight to S3 or Cloudflare R2, with a size limit and a check of the real file type.",
     "uploads-react": "React upload hook with progress, and a media library for your admin page.",
-    "util": "Small TypeScript helpers for web apps: encryption, CSRF, rate limits per visitor, health checks and config."
+    "util": "Small TypeScript helpers for web apps: encryption, CSRF, rate limits per visitor, health checks and config.",
+    "visits": "Page views and visits of your site without cookies or a tracker. Drizzle on Postgres or Cloudflare D1."
   }
 }

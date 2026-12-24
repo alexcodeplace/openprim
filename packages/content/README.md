@@ -117,7 +117,6 @@ await applyContentTypeChange(db, actor, { impactToken: impact.token, operationId
 | `@openprim/content/fields` | An entry with its fields and blocks |
 | `@openprim/content/migrate` | One file with all entries, to back up or to move, also with their fields |
 | `@openprim/content/settings` | A key-value store for site settings |
-| `@openprim/content/privacy` | Cookie consent state and a draft privacy policy |
 
 ```ts
 import { exportContent, importContent } from '@openprim/content/migrate'

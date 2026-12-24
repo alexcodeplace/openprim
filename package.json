@@ -40,6 +40,7 @@
     "@openprim/commerce-orders": "workspace:*",
     "@openprim/commerce-promotions": "workspace:*",
     "@openprim/commerce-reviews": "workspace:*",
+    "@openprim/consent": "workspace:*",
     "@openprim/content": "workspace:*",
     "@openprim/db": "workspace:*",
     "@openprim/fields": "workspace:*",
