@@ -1,5 +1,7 @@
 # Native D1 compatible field-group changes
 
+Apps call `previewFieldGroupChange` and `applyFieldGroupChange` of `@openprim/fields`. On D1 the call runs the batch itself, and the host adds queries of its own through `onChange` instead of preparing guards.
+
 `previewFieldGroupChangeD1` computes the canonical Field group impact and token for the `reject` strategy without writing. `prepareApplyFieldGroupChangeD1` uses the same change and replay rules as callback apply. It requires a current host authorization contribution before reading definitions or receipts. The Fields manage and entity-type migration checks remain authoritative before exposing impact or accepting a token. Code-owned keys supplied by the host or recorded in the active database registry are read-only.
 
 The corpus includes every current node for the group, revisions that pin or mention the group, and current and reusable block documents that pin or mention the group. The D1 read predicates match the canonical group pin and recursive document rules. Unrelated rows are outside this scope. The final batch rechecks exact current-definition, scoped-receipt, and relevant corpus evidence, including the absence of rows added since preparation. SQLite predicates compare actual values to the captured values with consistent null and numeric semantics and retain the stored JSON text where it participates in the evidence. The exact evidence spans bounded JSON bindings and uses direct bindings for rows that exceed the JSON limit after escaping. Exceeding a provider bound fails before mutation.
