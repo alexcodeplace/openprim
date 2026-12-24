@@ -4,7 +4,7 @@ import { menusSchema, pushSchema, type MenuChange, type MenusDb } from '@openpri
 import { handleMenus } from '@openprim/menus/http'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
-import { httpMenus } from './index.js'
+import { httpMenus } from './http.js'
 
 const SITE = 'https://app.example.com'
 const changes: MenuChange[] = []

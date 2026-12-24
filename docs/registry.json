@@ -763,6 +763,9 @@
           "name": "feed"
         },
         {
+          "name": "http"
+        },
+        {
           "name": "migrate"
         },
         {
@@ -785,7 +788,8 @@
       "description": "A content editor for React with autosave, plus a consent banner.",
       "deps": [
         "@openprim/content",
-        "@openprim/ui-editor"
+        "@openprim/ui-editor",
+        "@openprim/util"
       ],
       "peer": [
         "react",
@@ -906,6 +910,9 @@
           "name": "."
         },
         {
+          "name": "http"
+        },
+        {
           "name": "migrate"
         },
         {
@@ -919,7 +926,8 @@
       "description": "React editors for custom fields and content blocks.",
       "deps": [
         "@openprim/fields",
-        "@openprim/ui-primitives"
+        "@openprim/ui-primitives",
+        "@openprim/util"
       ],
       "peer": [
         "react",

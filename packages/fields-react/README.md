@@ -28,4 +28,14 @@ export function ProductFields(props: {
 }
 ```
 
-`FieldGroupDefinitionBuilder` lets people define the fields, and `BlockDocumentEditor` edits content blocks. [`@openprim/fields`](https://www.npmjs.com/package/@openprim/fields) stores the values: call its `setValues` on your server, which checks them.
+`FieldGroupDefinitionBuilder` lets people define the fields, and `BlockDocumentEditor` edits content blocks. [`@openprim/fields`](https://www.npmjs.com/package/@openprim/fields) stores the values, and checks them.
+
+`httpFields` loads and saves them through `handleFields` of `@openprim/fields/http`, which is the route on your server:
+
+```ts
+import { httpFields } from '@openprim/fields-react'
+
+const fields = httpFields('/api/admin/fields')
+const { groups, values, version } = await fields.getValues({ type: 'product', id: 'product-1' })
+await fields.setValues({ type: 'product', id: 'product-1' }, { specs: { weight_g: 1150 } }, { version })
+```

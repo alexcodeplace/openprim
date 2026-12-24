@@ -307,6 +307,10 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
       // First see what went back at the provider already, so nobody gets more than they paid.
       const found = await lookAndTell(orderId)
       if (!found) throw new OrderNotFoundError(orderId)
+      // Before the refund is saved, because one that the provider can never make would stay open.
+      const [asked] = await db.select({ currency: order.currency }).from(order).where(eq(order.id, orderId))
+      const sum = lines.reduce((all, { amount }) => all + amount, 0n)
+      if (asked && sum > 0n) gateway.payments.checkAmount?.(sum, asked.currency)
       // Whatever happens from here on, the timer looks at the order again. A repeated call changes nothing about who asked first.
       await db.update(checkoutPayment).set({ done: false, refundedBy: sql`CASE
         WHEN EXISTS (SELECT 1 FROM refund_intent WHERE refund_intent.order_id = ${orderId}::uuid AND refund_intent.operation_id = ${operation}) THEN ${checkoutPayment.refundedBy}
