@@ -188,7 +188,7 @@ const checkout = stripeCheckout({
 
 **`start` can refuse before there is an order,** for example with `TOTAL_CHANGED`, and it can answer with the first order of the cart. No
 `onFail` runs then. So look after each `start`, also after an error, whether `checkout_request` has an order for your `idempotencyKey`. If it
-has none, give back what you reserved for this key.
+has none, give back what you reserved for this key. And when the key has an order already, don't reserve again.
 
 ### One cart, one payment, with both providers
 
