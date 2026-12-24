@@ -9,6 +9,7 @@ import { Form, type FormProps } from './Form'
 import { Input } from './Input'
 import { RadioGroup } from './RadioGroup'
 import { Select } from './Select'
+import { useCall } from '@openprim/util/react'
 import { ToastProvider } from './Toast'
 
 const refusal = (message: string, fields: { field: string; message: string }[] = []) => Object.assign(new Error(message), { fields })
@@ -87,6 +88,29 @@ describe('Form', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('There was no answer.')
     await save()
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('leaves the message to a screen that shows it, and keeps the texts at the fields', async () => {
+    function Screen() {
+      const call = useCall(async () => { throw refusal('Please check the form.', [{ field: 'terms', message: 'Please accept the terms.' }]) })
+      return <>{call.error ? <p>{call.error.message}</p> : null}<Address onSubmit={() => call.run()} /></>
+    }
+    render(<Screen />)
+    await save()
+    expect(screen.getAllByText('Please check the form.')).toHaveLength(1)
+    // The one at the field.
+    expect(screen.getByRole('alert')).toHaveTextContent('Please accept the terms.')
+    expect(screen.getByRole('checkbox')).toHaveAccessibleDescription('Please accept the terms.')
+  })
+
+  it('says as a toast what went wrong when the form is gone', async () => {
+    let refuse!: (reason: Error) => void
+    const onSubmit = () => new Promise<void>((_resolve, reject) => { refuse = reject })
+    const { rerender } = render(<ToastProvider><Address onSubmit={onSubmit} /></ToastProvider>)
+    await save()
+    rerender(<ToastProvider><p>Next page</p></ToastProvider>)
+    await act(async () => refuse(new Error('Not saved.')))
+    expect(await screen.findByText('Not saved.')).toBeTruthy()
   })
 
   it('takes an error that is thrown at once, and says that it worked as a toast when there are toasts', async () => {

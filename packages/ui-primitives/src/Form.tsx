@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { isOnScreen } from '@openprim/util/react'
 import { cn } from './cva'
 import { errorText, wasStopped } from './error-text'
 import { FormContext } from './form-context'
@@ -17,6 +18,7 @@ const CONTROL = ['input:not([type="hidden"])', 'textarea', 'select', 'button', '
 const placesIn = (form: HTMLFormElement) => [...form.querySelectorAll<HTMLElement>('[data-field]')]
 
 interface Failure {
+  /** Empty when the screen shows it already. */
   message: string
   errors: Record<string, string>
 }
@@ -30,7 +32,7 @@ function readFailure(error: unknown, form: HTMLFormElement, failed?: string): Fa
   const names = new Set(placesIn(form).map((place) => place.dataset.field))
   const elsewhere = fields.filter(({ field }) => !names.has(field)).map(({ message }) => message)
   return {
-    message: [...new Set([errorText(error, failed), ...elsewhere])].join(' '),
+    message: [...new Set(isOnScreen(error) ? elsewhere : [errorText(error, failed), ...elsewhere])].join(' '),
     errors: Object.fromEntries(fields.filter(({ field }) => names.has(field)).reverse().map(({ field, message }) => [field, message])),
   }
 }
@@ -71,7 +73,12 @@ export const Form = React.forwardRef<HTMLFormElement, FormProps>(({ onSubmit, do
       if (toasts) toasts.toast({ title: done, tone: 'success' })
       else setWorked(true)
     } catch (error) {
-      if (!wasStopped(error)) setFailure(readFailure(error, form, failed))
+      if (wasStopped(error)) return
+      if (own.current) return setFailure(readFailure(error, form, failed))
+      // The form is gone, so its message would be, too.
+      if (isOnScreen(error)) return
+      if (!toasts) throw error
+      toasts.toast({ title: errorText(error, failed), tone: 'danger' })
     } finally {
       running.current = false
       setPending(false)
@@ -93,7 +100,7 @@ export const Form = React.forwardRef<HTMLFormElement, FormProps>(({ onSubmit, do
         {...props}
       >
         {children}
-        {failure ? (
+        {failure?.message ? (
           <p role="alert" className="m-0 text-sm text-danger">
             {failure.message}
           </p>

@@ -21,7 +21,10 @@ export interface ConfirmButtonProps extends Omit<ButtonProps, 'onClick' | 'asChi
   focusAfter?: React.RefObject<HTMLElement | null>
 }
 
-/** A button that asks first. The dialog waits for `onConfirm`, and stays open with the error when it fails. */
+/**
+ * A button that asks first. The dialog waits for `onConfirm`, and stays open with the error when it fails, also when your screen shows it, because
+ * the dialog lies above that.
+ */
 export function ConfirmButton({ question, description, onConfirm, confirm, cancel = 'Cancel', focusAfter, done, children, ...button }: ConfirmButtonProps) {
   const toasts = useDoneToast(done, 'ConfirmButton')
   const [open, setOpen] = React.useState(false)
@@ -32,8 +35,11 @@ export function ConfirmButton({ question, description, onConfirm, confirm, cance
   const confirmed = React.useRef<{ button: HTMLElement; places: HTMLElement[] } | null>(null)
   const after = React.useRef(focusAfter)
   after.current = focusAfter
-  React.useEffect(
-    () => () => {
+  const mounted = React.useRef(false)
+  React.useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
       const last = confirmed.current
       if (!last) return
       // After the dialog has given the focus back, to a button that is not there any more.
@@ -41,9 +47,8 @@ export function ConfirmButton({ question, description, onConfirm, confirm, cance
         const { activeElement, body } = document
         if (!last.button.isConnected && (!activeElement || activeElement === body)) goOnAt([after.current?.current, ...last.places])
       })
-    },
-    [],
-  )
+    }
+  }, [])
 
   async function run() {
     // The row can be gone before the call has ended.
@@ -56,6 +61,8 @@ export function ConfirmButton({ question, description, onConfirm, confirm, cance
       if (done !== undefined) toasts?.toast({ title: done, tone: 'success' })
     } catch (reason) {
       confirmed.current = null
+      // The row is gone, and the dialog with it. The button inside says it another way.
+      if (!mounted.current) throw reason
       if (!wasStopped(reason)) setError(errorText(reason, button.failed))
     } finally {
       setPending(false)
@@ -88,7 +95,7 @@ export function ConfirmButton({ question, description, onConfirm, confirm, cance
             <DialogClose asChild>
               <Button>{cancel}</Button>
             </DialogClose>
-            <Button tone={button.tone === 'accent' ? 'accent' : 'danger'} onClick={run}>
+            <Button tone={button.tone === 'accent' ? 'accent' : 'danger'} failed={button.failed} onClick={run}>
               {confirm ?? children}
             </Button>
           </div>

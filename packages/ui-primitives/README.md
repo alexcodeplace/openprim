@@ -166,6 +166,33 @@ Give a `Button` a function that returns a promise. It is busy until that ends, a
 `ConfirmButton` asks first. Its dialog stays open with the error when it fails. When the button is gone with the row that it deleted, the keyboard goes
 on at the next row, or at the one before. For another place, such as the heading of the list, pass its ref: `focusAfter={heading}`.
 
+## Who shows an error
+
+Every error shows up once. You decide where:
+
+- **Your screen,** when it uses the `error` of one of our hooks: `const { submit, error } = useSubmitReview(client)`. Then a `Button` says nothing more, and a `Form` adds only the texts at its fields.
+- **The `Button`, `ConfirmButton` or `Form`,** when your screen does not use `error`. Give it the promise: `onClick={() => submit(review)}`.
+- **The browser,** when neither can: a button of your own, or a `Button` without a `ToastProvider`. It reports the error like any other that nobody caught, so your error tracking hears of it.
+
+```tsx
+/** The button shows the error. */
+function Send({ review }: { review: SubmitReviewWire }) {
+  const { submit } = useSubmitReview(client)
+  return <Button onClick={() => submit(review)}>Send</Button>
+}
+
+/** The screen shows it, and the button says nothing more. */
+function SendWithText({ review }: { review: SubmitReviewWire }) {
+  const { submit, error } = useSubmitReview(client)
+  return <><Button onClick={() => submit(review)}>Send</Button>{error && <p role="alert">{error.message}</p>}</>
+}
+```
+
+- Reading `error` counts as showing it, and so does `{ ...hook }`. Take only what you use.
+- A `ConfirmButton` shows the error in its dialog in any case, because the dialog lies above your screen.
+- With `done`, give back the promise. After `onClick={() => void save()}` the button says at once that it has worked.
+- The payment hooks and the cart of `@openprim/commerce-cart-react` do not take part yet. With their `error` on your screen, write `onClick={() => { setQty(id, 2).catch(() => {}) }}`.
+
 ## Load something and show it
 
 `QueryBoundary` shows a gray block while something loads, the error with "Try again", and then your data. It takes what `useLoad` and `useList` of [`@openprim/util/react`](https://www.npmjs.com/package/@openprim/util) give back, the list hooks of our packages, and `useQuery` of TanStack Query.

@@ -94,7 +94,8 @@ export function readQuery<T>(query: AnyQuery<T>, mounted: boolean): QueryState<T
   const unknown = 'items' in query ? isEmpty(data) : data === undefined
   const status = unknown && (busy || (!own && query.data === undefined && !failed)) ? 'waiting'
     : unknown && failed ? 'failed'
-    : isEmpty(data) ? 'empty'
+    // A page can be empty although there are more, for example after somebody has deleted all of it.
+    : isEmpty(data) && !('items' in query && query.hasMore) ? 'empty'
     : 'ready'
   const paused = !own && query.isPaused === true
   return {
