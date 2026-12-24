@@ -24,6 +24,7 @@ export default defineConfig(
       '@openprim/tax/rates-table',
       'drizzle-orm',
       '@cloudflare/workers-types',
+      '@openprim/util',
     ],
   }),
 )

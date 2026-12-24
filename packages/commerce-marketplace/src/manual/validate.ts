@@ -1,4 +1,5 @@
 import type { Address } from '@openprim/commerce-fulfillment'
+import { type Actor, can, system } from '@openprim/util/actor'
 import { ManualShipmentError } from './errors.js'
 import type { CreateManualShipmentInput, ManualShipmentCommand, ShipmentRequester } from './types.js'
 
@@ -35,14 +36,15 @@ export interface ActorSnapshot { userId?: string; vendorId?: string; isAdmin: bo
 export function snapshotActor(actor: ShipmentRequester): ActorSnapshot {
   const source = record(actor, 'actor')
   if ('guestEmail' in source) {
-    requireInput(source.userId === undefined && source.vendorId === undefined && source.isAdmin === undefined, 'actor')
+    requireInput(source.userId === undefined && source.vendorId === undefined && source.capabilities === undefined, 'actor')
     const email = text(source.guestEmail, 'actor', 320).trim().toLowerCase()
     requireInput(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), 'actor')
     return { guestEmail: email, isAdmin: false }
   }
-  requireInput(source.isAdmin === undefined || typeof source.isAdmin === 'boolean', 'actor')
-  const result: ActorSnapshot = { isAdmin: source.isAdmin === true }
-  if (source.userId !== undefined) result.userId = text(source.userId, 'actor', 200)
+  requireInput(Array.isArray(source.capabilities), 'actor')
+  const result: ActorSnapshot = { isAdmin: can(actor as Actor, 'orders.manage') }
+  // Its key is saved with each step of a parcel, and the system has no ID there.
+  if (!result.isAdmin || source.userId !== system.userId) result.userId = text(source.userId, 'actor', 200)
   if (source.vendorId !== undefined) result.vendorId = uuid(source.vendorId, 'actor')
   return result
 }

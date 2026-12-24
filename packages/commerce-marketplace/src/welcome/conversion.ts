@@ -1,5 +1,5 @@
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
-import type { ProgramActor } from '../programs/types.js'
+import type { Actor } from '@openprim/util/actor'
 import type { FreezeProgramConversionDependencies, ProgramConversion } from '../conversions/types.js'
 import { ProgramConversionError } from '../conversions/errors.js'
 import { freezeWithEvidence } from '../conversions/freeze-kernel.js'
@@ -11,7 +11,7 @@ import * as validate from './validate.js'
 
 /** Acquire the customer's original durable signup evidence, never a caller-supplied attribution verdict. */
 export async function freezeSignupReferralConversion<S extends WelcomeDbSchema>(tx: PostgresTransaction<S>,
-  deps: FreezeProgramConversionDependencies<S>, actorValue: ProgramActor, inputValue: FreezeSignupReferralInput): Promise<ProgramConversion> {
+  deps: FreezeProgramConversionDependencies<S>, actorValue: Actor, inputValue: FreezeSignupReferralInput): Promise<ProgramConversion> {
   getTransactionIdentity(tx)
   const actor = validate.actor(actorValue), input = validate.signupFreeze(inputValue)
   if (!actor.isAdmin && actor.userId !== input.buyerUserId) throw new ReferralWelcomeError('WELCOME_NOT_FOUND')

@@ -32,8 +32,8 @@ function policy(kind: 'affiliate' | 'referral' = 'affiliate'): ProgramRewardPoli
     withdrawalAnchor: kind === 'affiliate' ? 'confirmed' : 'never', withdrawalDelaySeconds: 0 }
 }
 async function attribution(kind: 'affiliate' | 'referral' = 'affiliate', ownerUserId = BENEFICIARY, programKey = policy(kind).programKey) {
-  if (kind === 'affiliate') await db.transaction(tx => enrollAffiliate(tx, { userId: ownerUserId }, { accepted: true, termsVersion: 'terms-v1' }))
-  const link = await db.transaction(tx => createProgramLink(tx, { userId: ownerUserId }, { operationId: crypto.randomUUID(), programKey, kind, targetPath: '/products/example' }))
+  if (kind === 'affiliate') await db.transaction(tx => enrollAffiliate(tx, { userId: ownerUserId, capabilities: [] }, { accepted: true, termsVersion: 'terms-v1' }))
+  const link = await db.transaction(tx => createProgramLink(tx, { userId: ownerUserId, capabilities: [] }, { operationId: crypto.randomUUID(), programKey, kind, targetPath: '/products/example' }))
   const result = await db.transaction(tx => recordProgramClick(tx, { code: link.code, operationId: crypto.randomUUID(), visitorRef: visitor, windowSeconds: 86400,
     security: { ipHash: '0123456789abcdef', refererUrl: 'https://publisher.example/story', userAgent: 'FixtureBrowser', country: 'US',
       secFetch: { secFetchMode: 'navigate', secFetchDest: 'document', secFetchSite: 'cross-site' },
@@ -89,7 +89,7 @@ describe('conversions', () => {
 
   it('keeps immutable attribution on identical replay after link deactivation without rerunning commission', async () => {
     const { frozen, input, link } = await draft()
-    await db.transaction(tx => setProgramLinkActive(tx, { userId: BENEFICIARY }, { linkId: link.id, active: false }))
+    await db.transaction(tx => setProgramLinkActive(tx, { userId: BENEFICIARY, capabilities: [] }, { linkId: link.id, active: false }))
     const changedResolver = { resolve: vi.fn(() => { throw new Error('A replay must not evaluate current policy') }) }
     expect(await db.transaction(tx => freezeProgramConversion(tx, { source: purchaseReader, commission: changedResolver }, input))).toEqual(frozen)
     expect(changedResolver.resolve).not.toHaveBeenCalled()
@@ -242,14 +242,14 @@ describe('conversions', () => {
   it('tells only an administrator which signals held a reward', async () => {
     const { frozen } = await draft()
     await paid(db)
-    const reward = (userId: string, isAdmin = false) => getProgramConversion(db, { userId, isAdmin }, frozen.id)
-    const page = async (userId: string, isAdmin = false) => (await listProgramConversions(db, { userId, isAdmin }, { ownerUserId: BENEFICIARY, limit: 1 })).items[0]
+    const reward = (userId: string, ...capabilities: string[]) => getProgramConversion(db, { userId, capabilities }, frozen.id)
+    const page = async (userId: string, ...capabilities: string[]) => (await listProgramConversions(db, { userId, capabilities }, { ownerUserId: BENEFICIARY, limit: 1 })).items[0]
 
     await db.execute(sql`UPDATE users SET phone_index = NULL WHERE id=${BUYER}::uuid`)
     const held = await reconcile(frozen)
     expect(held).toMatchObject({ state: 'held', reason: 'FRAUD_BLOCK' })
-    for (const view of [await reward(ADMIN, true), await page(ADMIN, true)]) expect(view).toEqual(held)
-    for (const view of [await reward(BENEFICIARY), await page(BENEFICIARY), await reward(BUYER)]) {
+    for (const view of [await reward(ADMIN, 'affiliate.manage'), await page(ADMIN, 'affiliate.manage')]) expect(view).toEqual(held)
+    for (const view of [await reward(BENEFICIARY), await page(BENEFICIARY), await reward(BUYER, 'orders.manage')]) {
       expect(view).toEqual({ ...held, reason: 'FRAUD_HOLD', signalCodes: [] })
     }
 
@@ -324,7 +324,7 @@ describe('conversions', () => {
     const reservation = await db.transaction(tx => reserveAccountFunds(tx, { ...owned, operationId: 'spend', amountMinor: 199n, currency: 'USD', use: 'purchase' }))
     await db.transaction(tx => consumeAccountReservation(tx, owned, reservation.id))
     await db.transaction(tx => setAccountStatus(tx, owned, 'frozen'))
-    await db.transaction(tx => setAffiliateEnrollmentStatus(tx, { userId: ADMIN, isAdmin: true }, { ownerUserId: BENEFICIARY, status: 'suspended', reason: 'manual-review' }))
+    await db.transaction(tx => setAffiliateEnrollmentStatus(tx, { userId: ADMIN, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }, { ownerUserId: BENEFICIARY, status: 'suspended', reason: 'manual-review' }))
     await refunds(db, 'purchase-one', { 'line-a': '1001', 'line-b': '999' })
     expect((await reconcile(frozen)).reversedMinor).toBe(199n)
     const balance = await getAccountBalance(db, owned)
@@ -375,7 +375,7 @@ describe('conversions', () => {
       await expect(reconcile(frozen)).rejects.toMatchObject({ code: 'CONVERSION_INTEGRITY', message: 'CONVERSION_INTEGRITY' })
       expect(await db.select().from(ledgerEntries)).toHaveLength(0)
       expect(await db.select().from(programBuyerUsage)).toHaveLength(0)
-      expect(await getProgramConversion(db, { userId: BUYER }, frozen.id)).toEqual(frozen)
+      expect(await getProgramConversion(db, { userId: BUYER, capabilities: [] }, frozen.id)).toEqual(frozen)
     } finally {
       await db.execute(sql`DROP TRIGGER conversion_fail_credit ON ledger_account_credit`)
       await db.execute(sql`DROP FUNCTION conversion_fail_credit()`)
@@ -388,13 +388,13 @@ describe('conversions', () => {
   it('enforces buyer/beneficiary/admin visibility with bounded stable cursor pagination', async () => {
     const a = await draft()
     const b = await draft({ checkoutId: 'purchase-two' })
-    expect(await getProgramConversion(db, { userId: BUYER }, a.frozen.id)).toEqual(a.frozen)
-    expect(await getProgramConversion(db, { userId: SECOND_BUYER }, a.frozen.id)).toBeNull()
-    expect(await getProgramConversion(db, { userId: BENEFICIARY }, a.frozen.id)).toEqual(a.frozen)
-    await expect(listProgramConversions(db, { userId: SECOND_BENEFICIARY }, { ownerUserId: BENEFICIARY, limit: 1 }))
+    expect(await getProgramConversion(db, { userId: BUYER, capabilities: [] }, a.frozen.id)).toEqual(a.frozen)
+    expect(await getProgramConversion(db, { userId: SECOND_BUYER, capabilities: [] }, a.frozen.id)).toBeNull()
+    expect(await getProgramConversion(db, { userId: BENEFICIARY, capabilities: [] }, a.frozen.id)).toEqual(a.frozen)
+    await expect(listProgramConversions(db, { userId: SECOND_BENEFICIARY, capabilities: [] }, { ownerUserId: BENEFICIARY, limit: 1 }))
       .rejects.toMatchObject({ code: 'CONVERSION_NOT_FOUND' })
-    const page = await listProgramConversions(db, { userId: BENEFICIARY }, { ownerUserId: BENEFICIARY, limit: 1 })
-    const next = await listProgramConversions(db, { userId: BENEFICIARY }, { ownerUserId: BENEFICIARY, limit: 1, cursor: page.nextCursor! })
+    const page = await listProgramConversions(db, { userId: BENEFICIARY, capabilities: [] }, { ownerUserId: BENEFICIARY, limit: 1 })
+    const next = await listProgramConversions(db, { userId: BENEFICIARY, capabilities: [] }, { ownerUserId: BENEFICIARY, limit: 1, cursor: page.nextCursor! })
     expect(new Set([...page.items, ...next.items].map(item => item.id))).toEqual(new Set([a.frozen.id, b.frozen.id]))
     expect(next.nextCursor).toBeNull()
     const work = await listProgramConversionsForReconciliation(db, { limit: 1 })
@@ -410,7 +410,7 @@ describe('conversions', () => {
     const earned = await reconcile(frozen)
     await pushProgramConversionsSchema(db)
     await pushProgramConversionsSchema(db)
-    expect(await getProgramConversion(db, { userId: ADMIN, isAdmin: true }, earned.id)).toEqual(earned)
+    expect(await getProgramConversion(db, { userId: ADMIN, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }, earned.id)).toEqual(earned)
     expect(await db.select().from(ledgerEntries)).toHaveLength(1)
     expect((await db.select().from(programBuyerUsage))[0]?.qualifyingOrders).toBe(1)
   })

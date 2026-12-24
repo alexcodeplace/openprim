@@ -1,7 +1,7 @@
 import { and, desc, eq, isNull, lt, or } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import { affiliatePayoutTransfersTable } from '@openprim/affiliate/schema'
-import type { Actor } from '@openprim/commerce-orders'
+import type { Actor } from '@openprim/util/actor'
 import { sellerPayout, type MarketplaceSettlementSchema } from './schema.js'
 import type { SellerPayout, SellerPayoutPage, SellerPayoutReviewInput } from './financial-types.js'
 import { loadSellerPayout, payoutView } from './payout-rows.js'

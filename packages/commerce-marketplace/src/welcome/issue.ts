@@ -4,7 +4,7 @@ import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
 import { bindReferralOnSignup, isSelfReferral, type BindReferralInput, evaluateReferralSignup } from '@openprim/affiliate'
 import { resolveProgramAttribution } from '../programs/clicks.js'
 import { programClick } from '../programs/schema.js'
-import type { ProgramActor } from '../programs/types.js'
+import type { Actor } from '@openprim/util/actor'
 import { referralsTable, type Referral } from '@openprim/affiliate/schema'
 import { databaseNow } from '../conversions/rows.js'
 import { after } from '../conversions/validate.js'
@@ -27,7 +27,7 @@ function matchesReferral(row: Referral, userId: string, proof: SelectedProof): b
 
 /** Durable new-customer binding and a sealed recipient gift; all effects share the authenticated source transaction. */
 export async function issueReferralWelcome<S extends WelcomeDbSchema>(tx: PostgresTransaction<S>, deps: WelcomeDependencies<S>,
-  actorInput: ProgramActor, inputValue: IssueReferralWelcomeInput): Promise<ReferralWelcome> {
+  actorInput: Actor, inputValue: IssueReferralWelcomeInput): Promise<ReferralWelcome> {
   getTransactionIdentity(tx)
   const actor = validate.actor(actorInput), input = validate.issue(inputValue)
   if (!actor.isAdmin && actor.userId !== input.userId) throw new ReferralWelcomeError('WELCOME_NOT_FOUND')

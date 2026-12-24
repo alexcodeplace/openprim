@@ -1,6 +1,7 @@
 import { asc, eq, inArray } from 'drizzle-orm'
-import { lineRefundStates, markFulfilled, order, orderLine, orderStep, type Actor, type OrderStatus } from '@openprim/commerce-orders'
+import { lineRefundStates, markFulfilled, order, orderLine, orderStep, type OrderActor, type OrderStatus } from '@openprim/commerce-orders'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
+import { can } from '@openprim/util/actor'
 import { fulfillmentLineStepId } from '../line-step.js'
 import { ManualShipmentError } from './errors.js'
 import { record, text, uuid, uuids } from './input.js'
@@ -58,20 +59,21 @@ function named(parcels: Parcel[], own: Parcel[], lineIds: readonly string[]): Pa
 }
 
 /**
- * Records that parcels left, for the ones `fulfillOrder` or `createShipment` made. For an administrator, or the vendor of the lines.
+ * Records that parcels left, for the ones `fulfillOrder` or `createShipment` made. It needs `orders.manage`, or is for the vendor of the lines.
  * With the last parcel a `paid` order becomes `fulfilled`; an order with a refund keeps its status. Repeating it changes nothing.
  */
-export async function markSent<S extends FulfillmentDbSchema>(tx: PostgresTransaction<S>, actor: Actor, input: MarkSentInput): Promise<MarkSentResult> {
+export async function markSent<S extends FulfillmentDbSchema>(tx: PostgresTransaction<S>, actor: OrderActor, input: MarkSentInput): Promise<MarkSentResult> {
   getTransactionIdentity(tx)
   const { orderId, lineIds, trackingNumber, carrierName } = snapshot(input)
-  const { isAdmin, vendorId } = record(actor, 'actor')
+  const { vendorId } = record(actor, 'actor')
+  const manages = can(actor, 'orders.manage')
 
   // A refund locks the order first too. It either waits for this, or is seen below.
   const [purchase] = await tx.select({ status: order.status, total: order.total, chargeRef: order.chargeRef })
     .from(order).where(eq(order.id, orderId)).for('update')
   const lines = await tx.select({ id: orderLine.id, kind: orderLine.kind, vendorId: orderLine.vendorId })
     .from(orderLine).where(eq(orderLine.orderId, orderId))
-  const visible = new Set(lines.filter((line) => isAdmin === true || (typeof vendorId === 'string' && line.vendorId === vendorId)).map((line) => line.id))
+  const visible = new Set(lines.filter((line) => manages || (typeof vendorId === 'string' && line.vendorId === vendorId)).map((line) => line.id))
   if (!purchase || visible.size === 0 || lineIds?.some((id) => !visible.has(id))) throw new ManualShipmentError('SHIPMENT_NOT_FOUND')
 
   const parcels = await tx.select().from(shipment).where(eq(shipment.orderId, orderId)).orderBy(asc(shipment.createdAt), asc(shipment.id)).for('update')

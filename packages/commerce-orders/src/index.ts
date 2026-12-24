@@ -44,7 +44,7 @@ export {
   type OrdersSchema,
 } from './schema.js'
 export type {
-  Actor,
+  OrderActor,
   BuyerRef,
   NewOrder,
   NewOrderLine,

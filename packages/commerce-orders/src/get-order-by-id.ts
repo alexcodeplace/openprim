@@ -7,13 +7,14 @@ import {
   rowToBuyerRef,
   vendorOrder,
 } from './order-assembly.js'
+import { managesOrders } from './permission.js'
 import { order, type OrdersSchema } from './schema.js'
-import { assertUuid, type Actor, type StoredOrder } from './types.js'
+import { assertUuid, type OrderActor, type StoredOrder } from './types.js'
 
 export async function getOrderById<S extends OrdersSchema>(
   q: Querier<S>,
+  actor: OrderActor,
   id: string,
-  actor: Actor,
 ): Promise<StoredOrder | null> {
   assertUuid(id, 'orderId')
 
@@ -26,11 +27,11 @@ export async function getOrderById<S extends OrdersSchema>(
 
   // Fast-path entitlement checks that need no child rows — eliminates timing oracle for
   // non-entitled requests (a non-owner UUID probe incurs only one query, not four).
-  if (actor.isAdmin === true) {
+  if (managesOrders(actor)) {
     const { lines, splits, steps } = await loadOrderChildren(q, id)
     return assembleOrder(row, lines, splits, steps)
   }
-  if (actor.userId !== undefined && 'userId' in buyerRef && buyerRef.userId === actor.userId) {
+  if ('userId' in buyerRef && buyerRef.userId === actor.userId) {
     const { lines, splits, steps } = await loadOrderChildren(q, id)
     return buyerOrder(assembleOrder(row, lines, splits, steps), actor.vendorId)
   }

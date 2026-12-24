@@ -8,7 +8,6 @@ export { welcomeGrant, welcomeReview, welcomeDbSchema } from './welcome/schema.j
 export type { WelcomeDbSchema } from './welcome/schema.js'
 export { ReferralWelcomeError, isReferralWelcomeError } from './welcome/errors.js'
 export type { ReferralWelcomeErrorCode } from './welcome/errors.js'
-export type { ProgramActor } from './programs/types.js'
 export type { WelcomeSignupFacts, WelcomeSignupReader, ReferralWelcomePolicy, WelcomePolicySettings,
   IssueReferralWelcomeInput, WelcomeDependencies, WelcomeBindingState, WelcomeIncentiveState,
   WelcomeReason, ReferralWelcome, WelcomeTarget, ReviewReferralWelcomeInput, FreezeSignupReferralInput } from './welcome/types.js'

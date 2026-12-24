@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
 import { getOrderRefund, recordOrderRefundOutcome, type OrderFinanceRefund, type OrderRefundEvidence } from '@openprim/commerce-orders/finance'
 import { advanceManualShipment, getManualShipment, isManualShipmentError, type ManualShipment, type ShipmentRequester } from '../manual.js'
+import { system } from '@openprim/util/actor'
 import { purchaseSession, type PurchaseDbSchema } from './schema.js'
 import type { AdvancePurchaseShipmentInput, PurchaseComposition } from './types.js'
 import { lockSession, snapshot } from './rows.js'
@@ -21,7 +22,7 @@ export async function recordPurchaseRefundOutcome<S extends PurchaseDbSchema>(tx
     const { row } = await lockSession(scoped, deps, id)
     const source = await snapshot(scoped, row)
     if (row.state !== 'paid') throw new PurchaseError('PURCHASE_INVALID_STATE')
-    const original = await getOrderRefund(scoped, { isAdmin: true }, refundId)
+    const original = await getOrderRefund(scoped, system, refundId)
     if (!original || original.orderId !== row.orderId) throw new PurchaseError('PURCHASE_NOT_FOUND')
     await lockOriginalReservations(scoped, source)
     const result = await recordOrderRefundOutcome(scoped, refundId, evidence)

@@ -1,6 +1,8 @@
 import { normalizeRelativeUrl } from '@openprim/util/relative-url'
 import type { ConfiguredSecurityPipelineInput } from '@openprim/affiliate/security'
-import type { ProgramActor, ProgramKind } from './types.js'
+import type { Actor } from '@openprim/util/actor'
+import { type Caller, callerOf } from '../caller.js'
+import type { ProgramKind } from './types.js'
 import { ProgramError } from './errors.js'
 
 export const CODE = /^[A-F0-9]{32}$/
@@ -29,12 +31,12 @@ export function uuid(value: unknown, field: string): string {
   }
   return value.toLowerCase()
 }
-export function actor(value: ProgramActor): ProgramActor {
+export function actor(value: Actor): Caller {
   object(value, 'actor')
-  const userId = uuid(value.userId, 'actor.userId')
-  if (value.isAdmin !== undefined && typeof value.isAdmin !== 'boolean') throw new ProgramError('PROGRAM_INVALID_INPUT', 'actor.isAdmin')
-  return { userId, isAdmin: value.isAdmin === true }
+  return callerOf(value, 'affiliate.manage', uuid)
 }
+/** A person, who acts for themselves. */
+export function person(value: Actor): { userId: string } { return { userId: uuid(actor(value).userId, 'actor.userId') } }
 export function kind(value: unknown): ProgramKind {
   if (value !== 'affiliate' && value !== 'referral') throw new ProgramError('PROGRAM_INVALID_INPUT', 'kind')
   return value

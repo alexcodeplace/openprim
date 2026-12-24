@@ -7,7 +7,8 @@ import { getStockReservation } from '../commitments.js'
 import { redeemPromo, type PromoRedemption } from '@openprim/commerce-promotions'
 import { ledgerAccounts, reserveAccountFunds } from '@openprim/ledger/accounts'
 import { purchaseSession, purchaseLine, purchaseDelivery, purchaseProgram, purchaseProgramBudget, type PurchaseDbSchema } from './schema.js'
-import type { PreparePurchaseInput, PurchaseActor, PurchaseAttributionFacts, PurchaseComposition, PurchaseView } from './types.js'
+import type { Actor } from '@openprim/util/actor'
+import type { PreparePurchaseInput, PurchaseAttributionFacts, PurchaseComposition, PurchaseView } from './types.js'
 import { catalog } from './catalog.js'
 import { quote } from './quote.js'
 import { composition, selectMarket } from './config.js'
@@ -19,10 +20,10 @@ import { PurchaseError, integrity, safely } from './errors.js'
 import * as v from './validate.js'
 
 /** One atomic original promise. Caller quantities/services select what to buy, never what it costs. */
-export async function preparePurchase<S extends PurchaseDbSchema>(tx: PostgresTransaction<S>, depsValue: PurchaseComposition<S>, actorValue: PurchaseActor,
+export async function preparePurchase<S extends PurchaseDbSchema>(tx: PostgresTransaction<S>, depsValue: PurchaseComposition<S>, actorValue: Actor,
   inputValue: PreparePurchaseInput, attributionValue: PurchaseAttributionFacts): Promise<PurchaseView> {
   getTransactionIdentity(tx)
-  const actor = v.actor(actorValue), input = v.request(inputValue), attribution = v.attribution(attributionValue), deps = composition(depsValue)
+  const actor = v.buyer(actorValue), input = v.request(inputValue), attribution = v.attribution(attributionValue), deps = composition(depsValue)
   const requestHash = await v.hash({ buyerUserId: actor.userId, input })
   return safely(() => tx.transaction(async scoped => {
     const buyer = await lockCustomer(scoped, deps, actor.userId)

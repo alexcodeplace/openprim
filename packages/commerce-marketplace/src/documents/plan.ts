@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
-import { preparePurchase, type PurchaseActor, type PreparePurchaseInput, type PurchaseAttributionFacts, type PurchaseView } from '../purchase.js'
+import { preparePurchase, type PreparePurchaseInput, type PurchaseAttributionFacts, type PurchaseView } from '../purchase.js'
+import type { Actor } from '@openprim/util/actor'
 import { vendorById, now } from '../settlement/rows.js'
 import { marketplaceInvoiceSelection, marketplaceInvoiceCurrent, purchaseInvoicePlan, type MarketplaceDocumentsSchema } from './schema.js'
 import type { MarketplaceDocumentDependencies, MarketplaceDocumentRule } from './types.js'
@@ -42,7 +43,7 @@ async function selectedIssuers<S extends MarketplaceDocumentsSchema>(tx: Postgre
 }
 /** Invoice policy capture and existing purchase reservations either both commit or both roll back. */
 export async function prepareMarketplacePurchase<S extends MarketplaceDocumentsSchema>(tx: PostgresTransaction<S>, depsValue: MarketplaceDocumentDependencies<S>,
-  actorValue: PurchaseActor, inputValue: PreparePurchaseInput, attributionValue: PurchaseAttributionFacts): Promise<PurchaseView> {
+  actorValue: Actor, inputValue: PreparePurchaseInput, attributionValue: PurchaseAttributionFacts): Promise<PurchaseView> {
   getTransactionIdentity(tx)
   const deps = capture.dependencies(depsValue), actor = v.actor(actorValue)
   const input = capture.purchaseInput(inputValue), attribution = capture.attribution(attributionValue)

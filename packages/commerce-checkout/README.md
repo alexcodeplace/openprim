@@ -11,8 +11,9 @@ several sellers uses the purchases of `@openprim/commerce-marketplace` instead.
 
 ```ts
 import { PaypalProvider } from '@openprim/billing/paypal'
-import { type CheckoutUser, paypalCheckout } from '@openprim/commerce-checkout/paypal'
+import { paypalCheckout } from '@openprim/commerce-checkout/paypal'
 import { fulfillOrder } from '@openprim/commerce-fulfillment'
+import type { Actor } from '@openprim/util/actor'
 
 const checkout = paypalCheckout({
   db,
@@ -35,7 +36,7 @@ export const paypalWebhook = (request: Request) => checkout.webhook(request)
 export const timer = () => checkout.finishOpen()
 
 // 5. A refund. `user` is who asks, as your sign-in returns them. Each refund has its own ID, so a repeated call pays once.
-export const refundLine = (user: CheckoutUser, orderId: string, orderLineId: string, amount: bigint, refundId: string) =>
+export const refundLine = (user: Actor, orderId: string, orderLineId: string, amount: bigint, refundId: string) =>
   checkout.refund(user, orderId, [{ orderLineId, qty: 1, amount }], refundId)
 ```
 
@@ -48,7 +49,7 @@ stops halfway leaves nothing behind: the next call goes on from there.
 `PAYMENT.CAPTURE.REFUNDED` and `PAYMENT.CAPTURE.REVERSED`. Events about subscriptions need a webhook of their own at PayPal, with its own
 address and `webhookId`: this one answers them with 200 and does nothing.
 
-**Refunds.** `user` needs `orders.manage` in `capabilities`. Anyone else is told that the order doesn't exist. The money, the order and
+**Refunds.** `user` needs the permission `orders.manage`, and your own timers and webhooks pass `system` from `@openprim/util/actor`. Anyone else is told that the order doesn't exist. The money, the order and
 the ledger change together. After a `RefundOpenError` the refund is saved and the timer finishes it, so don't send the money by hand
 as well. If PayPal refuses it in the end, `report` tells you. Every other error means that nothing was sent; ask again with a new ID.
 `checkout_payment.refunded_by` has the user who asked for each refund.
@@ -106,7 +107,7 @@ export const stripeWebhook = (request: Request) => checkout.webhook(request)
 export const timer = () => checkout.finishOpen()
 
 // 5. A refund, as with PayPal.
-export const refundLine = (user: CheckoutUser, orderId: string, orderLineId: string, amount: bigint, refundId: string) =>
+export const refundLine = (user: Actor, orderId: string, orderLineId: string, amount: bigint, refundId: string) =>
   checkout.refund(user, orderId, [{ orderLineId, qty: 1, amount }], refundId)
 ```
 
@@ -155,6 +156,7 @@ import { confirmRefund, ingestWebhook } from '@openprim/billing'
 import { parseOrderId } from '@openprim/commerce-checkout'
 import { makeSettlementDispatch } from '@openprim/commerce-checkout/webhook'
 import { getOrderById } from '@openprim/commerce-orders'
+import { system } from '@openprim/util/actor'
 
 const paymentWebhook = (request: Request) => ingestWebhook(request, {
   provider: deps.provider, ledger: deps.ledger, db: deps.db, dedupStore,
@@ -164,7 +166,7 @@ const paymentWebhook = (request: Request) => ingestWebhook(request, {
     if (event.kind === 'refund') await confirmRefund(event.refundKey, event, { ledger: deps.ledger, db: deps.db })
   },
   settlementPreflight: async (event) => {
-    const order = await getOrderById(deps.db, parseOrderId(event.chargeKey), { isAdmin: true })
+    const order = await getOrderById(deps.db, system, parseOrderId(event.chargeKey))
     const covered = order && BigInt(event.amount) >= order.total && event.currency.toUpperCase() === order.currency.toUpperCase()
     if (covered) return 'accept'
     // The provider won't send it again, so this line is how you hear about the money.

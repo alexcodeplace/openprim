@@ -17,13 +17,13 @@ let db: WelcomeFixtureDb
 let unavailable = false
 const grantDeps: WelcomeDependencies<WelcomeFixtureSchema> = { source: signupReader, fraudHost: tx => signupFraudHost(tx, unavailable) }
 const commission = { resolve: ({ amountPaidMinor }: { amountPaidMinor: bigint }) => amountPaidMinor / 10n }
-const admin = { userId: ADMIN, isAdmin: true }
+const admin = { userId: ADMIN, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }
 const freeze = (userId: string, checkoutId = 'bound-checkout', programKey = 'friends') => db.transaction(tx =>
-  freezeSignupReferralConversion<WelcomeFixtureSchema>(tx, { source: purchaseReader, commission }, { userId }, { checkoutId, buyerUserId: userId, programKey }))
+  freezeSignupReferralConversion<WelcomeFixtureSchema>(tx, { source: purchaseReader, commission }, { userId, capabilities: [] }, { checkoutId, buyerUserId: userId, programKey }))
 async function registered(hold = false) {
   const signup = await newSignup(db)
   unavailable = hold
-  const grant = await db.transaction(tx => issueReferralWelcome(tx, grantDeps, { userId: signup.userId }, { userId: signup.userId, policy: welcomePolicy() }))
+  const grant = await db.transaction(tx => issueReferralWelcome(tx, grantDeps, { userId: signup.userId, capabilities: [] }, { userId: signup.userId, policy: welcomePolicy() }))
   return { ...signup, grant }
 }
 async function reconcile(id: string, userId: string, checkoutId = 'bound-checkout') {
@@ -58,11 +58,11 @@ describe('welcome durable signup-to-purchase attribution', () => {
   it('passes the actual historical signup program and policy version to commission selection', async () => {
     const user = await newSignup(db)
     const promised = { ...welcomePolicy(), reward: { ...welcomePolicy().reward, version: 'original-promise-v1' } }
-    await db.transaction(tx => issueReferralWelcome(tx, grantDeps, { userId: user.userId }, { userId: user.userId, policy: promised }))
+    await db.transaction(tx => issueReferralWelcome(tx, grantDeps, { userId: user.userId, capabilities: [] }, { userId: user.userId, policy: promised }))
     await source(db, 'historical-policy-order', user.userId)
     const resolve = vi.fn<CommissionPolicy['resolve']>(({ amountPaidMinor }) => amountPaidMinor / 10n)
     const frozen = await db.transaction(tx => freezeSignupReferralConversion<WelcomeFixtureSchema>(tx, { source: purchaseReader, commission: { resolve } },
-      { userId: user.userId }, { checkoutId: 'historical-policy-order', buyerUserId: user.userId, programKey: promised.programKey }))
+      { userId: user.userId, capabilities: [] }, { checkoutId: 'historical-policy-order', buyerUserId: user.userId, programKey: promised.programKey }))
     expect(frozen.nominalMinor).toBe(199n)
     expect(resolve).toHaveBeenCalledTimes(2)
     for (const [input] of resolve.mock.calls) {
@@ -71,13 +71,13 @@ describe('welcome durable signup-to-purchase attribution', () => {
     }
     const changed = vi.fn<CommissionPolicy['resolve']>(() => { throw new Error('Replay must not select a newer promise') })
     expect(await db.transaction(tx => freezeSignupReferralConversion<WelcomeFixtureSchema>(tx, { source: purchaseReader, commission: { resolve: changed } },
-      { userId: user.userId }, { checkoutId: 'historical-policy-order', buyerUserId: user.userId, programKey: promised.programKey }))).toEqual(frozen)
+      { userId: user.userId, capabilities: [] }, { checkoutId: 'historical-policy-order', buyerUserId: user.userId, programKey: promised.programKey }))).toEqual(frozen)
     expect(changed).not.toHaveBeenCalled()
   })
 
   it('preserves a real no-attribution signup without inventing visitor or referral evidence', async () => {
     const user = await registration(db, { receiptId: null, visitorRef: null })
-    const grant = await db.transaction(tx => issueReferralWelcome(tx, grantDeps, { userId: user.userId },
+    const grant = await db.transaction(tx => issueReferralWelcome(tx, grantDeps, { userId: user.userId, capabilities: [] },
       { userId: user.userId, policy: welcomePolicy() }))
     await source(db, 'bound-checkout', user.userId)
     const frozen = await freeze(user.userId)
@@ -95,7 +95,7 @@ describe('welcome durable signup-to-purchase attribution', () => {
     await source(db, 'bound-checkout', user.userId)
     const readPurchase = vi.fn(purchaseReader.readPurchase)
     await expect(db.transaction(tx => freezeSignupReferralConversion<WelcomeFixtureSchema>(tx, { source: { readPurchase }, commission },
-      { userId: BENEFICIARY }, { checkoutId: 'bound-checkout', buyerUserId: user.userId, programKey: 'friends' })))
+      { userId: BENEFICIARY, capabilities: [] }, { checkoutId: 'bound-checkout', buyerUserId: user.userId, programKey: 'friends' })))
       .rejects.toMatchObject({ code: 'WELCOME_NOT_FOUND' })
     expect(readPurchase).not.toHaveBeenCalled()
     expect(await db.select().from(programConversion)).toHaveLength(0)
@@ -149,7 +149,7 @@ describe('welcome durable signup-to-purchase attribution', () => {
 
   it('does not confuse an expired customer gift with the referrer reward window', async () => {
     const user = await newSignup(db)
-    await db.transaction(tx => issueReferralWelcome(tx, grantDeps, { userId: user.userId }, {
+    await db.transaction(tx => issueReferralWelcome(tx, grantDeps, { userId: user.userId, capabilities: [] }, {
       userId: user.userId, policy: { ...welcomePolicy(), validForSeconds: 1 } }))
     await new Promise(resolve => setTimeout(resolve, 1100))
     await source(db, 'bound-checkout', user.userId)
@@ -240,20 +240,20 @@ describe('welcome durable signup-to-purchase attribution', () => {
     const configured = { resolve: () => 100n }
     const frozen = await db.transaction(tx => {
       const pending = freezeSignupReferralConversion<WelcomeFixtureSchema>(tx, { source: purchaseReader, commission: configured },
-        { userId: user.userId }, { checkoutId: 'bound-checkout', buyerUserId: user.userId, programKey: 'friends' })
+        { userId: user.userId, capabilities: [] }, { checkoutId: 'bound-checkout', buyerUserId: user.userId, programKey: 'friends' })
       configured.resolve = () => 400n
       return pending
     })
     expect(frozen.nominalMinor).toBe(200n)
   })
 
-  it('captures the authenticated subject and rejects malformed admin flags', async () => {
+  it('captures the authenticated subject, and takes a permission only from a list', async () => {
     const user = await registered()
     await source(db, 'bound-checkout', user.userId)
     await expect(db.transaction(tx => freezeSignupReferralConversion<WelcomeFixtureSchema>(tx, { source: purchaseReader, commission },
-      { userId: BENEFICIARY, isAdmin: 'true' as unknown as boolean }, { checkoutId: 'bound-checkout', buyerUserId: user.userId, programKey: 'friends' })))
-      .rejects.toMatchObject({ code: 'WELCOME_INVALID_INPUT' })
-    const actor = { userId: user.userId, isAdmin: false }
+      { userId: BENEFICIARY, capabilities: 'affiliate.manage' as unknown as string[] }, { checkoutId: 'bound-checkout', buyerUserId: user.userId, programKey: 'friends' })))
+      .rejects.toMatchObject({ code: 'WELCOME_NOT_FOUND' })
+    const actor = { userId: user.userId, capabilities: [] }
     const result = await db.transaction(tx => {
       const work = freezeSignupReferralConversion<WelcomeFixtureSchema>(tx, { source: purchaseReader, commission }, actor,
         { checkoutId: 'bound-checkout', buyerUserId: user.userId, programKey: 'friends' })

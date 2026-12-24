@@ -13,7 +13,7 @@ One set of calls for PayPal subscriptions, with short names. `createSubscription
 | the older `paypal.createSubscription({ idempotencyKey, planId, currentPeriod })`, without a page to agree on | `paypal.createSubscription({ idempotencyKey, planId, customId, returnUrl, cancelUrl })` |
 | the older `paypal.getSubscription(id)` with `status` and `currentPeriod` | `paypal.getSubscription(id)` with `state`, `startAt`, `lastPayment` and `nextBillingAt` |
 | the older `paypal.cancelSubscription(id)` | `paypal.cancelSubscription({ subscriptionId, reason, idempotencyKey })` |
-| `ingestWebhook`, `buildChargeKey`, `SubscriptionProvider`, `SubscriptionWebhookProvider`, `IngestWebhookDeps`, `CreateSubscriptionInput`, `ParsedSubscriptionWebhook`, `Subscription` from `@openprim/billing/subscriptions` | gone. `ingestWebhook` from `@openprim/billing` books the payments of subscriptions |
+| `ingestWebhook`, `buildChargeKey`, `SubscriptionProvider`, `SubscriptionWebhookProvider`, `IngestWebhookDeps`, `CreateSubscriptionInput`, `ParsedSubscriptionWebhook`, `Subscription`, and what they threw, from `@openprim/billing/subscriptions` | gone. `ingestWebhook` from `@openprim/billing` books the payments of subscriptions |
 | `paypal.reconcileSaleRefund(request)` | `paypal.refundSale(request)`, once for each refund |
 | `paypal.parseWebhook(headers, raw)` | `paypal.parseWebhook(raw, headers)` |
 | types `PaypalSubscriptionSnapshot`, `PaypalSubscriptionCheckout`, `PaypalSubscriptionCheckoutInput`, `PaypalSubscriptionRecord` | `PaypalSubscription` and `PaypalSubscriptionInput` |

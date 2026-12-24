@@ -1,6 +1,5 @@
 import type { ConfiguredSecurityPipelineInput } from '@openprim/affiliate/security'
 
-export interface ProgramActor { userId: string; isAdmin?: boolean }
 export type EnrollmentStatus = 'active' | 'suspended' | 'revoked'
 export type ProgramKind = 'affiliate' | 'referral'
 export interface ProgramEnrollment {

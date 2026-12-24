@@ -3,7 +3,8 @@ import { getTransactionIdentity, type PostgresTransaction, type Querier } from '
 import { copyProgramRewardPolicy, freezeProgramConversion, reconcileProgramConversion, getProgramConversion, type ProgramConversion } from '../conversions.js'
 import { welcomeGrant, freezeSignupReferralConversion } from '../welcome.js'
 import { purchaseSession, purchaseProgram, purchaseProgramBudget, type PurchaseDbSchema } from './schema.js'
-import type { PurchaseActor, PurchaseAttributionFacts, PurchaseComposition, PurchaseProgramResults } from './types.js'
+import { type Actor, system } from '@openprim/util/actor'
+import type { PurchaseAttributionFacts, PurchaseComposition, PurchaseProgramResults } from './types.js'
 import { lockSession, snapshot, type SessionRow } from './rows.js'
 import { programReader } from './sources.js'
 import { composition } from './config.js'
@@ -67,7 +68,7 @@ export async function reconcilePurchasePrograms<S extends PurchaseDbSchema>(tx: 
     return { purchaseId: row.id, conversions }
   }))
 }
-export async function getPurchaseProgramResults<S extends PurchaseDbSchema>(q: Querier<S>, actorValue: PurchaseActor, purchaseId: string): Promise<PurchaseProgramResults | null> {
+export async function getPurchaseProgramResults<S extends PurchaseDbSchema>(q: Querier<S>, actorValue: Actor, purchaseId: string): Promise<PurchaseProgramResults | null> {
   const actor = v.actor(actorValue), id = v.uuid(purchaseId, 'purchaseId')
   return safely(async () => {
     const [row] = await q.select().from(purchaseSession).where(and(eq(purchaseSession.id, id),
@@ -78,7 +79,7 @@ export async function getPurchaseProgramResults<S extends PurchaseDbSchema>(q: Q
     const conversions = []
     for (const program of source.programs) {
       integrity(program.conversionId !== null)
-      const value = await getProgramConversion(q, actor, program.conversionId)
+      const value = await getProgramConversion(q, actor.isAdmin ? system : actor, program.conversionId)
       integrity(value !== null && value.checkoutId === row.orderId && value.programKey === program.programKey)
       conversions.push(value)
     }

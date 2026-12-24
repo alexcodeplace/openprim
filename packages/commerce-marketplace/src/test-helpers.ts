@@ -3,7 +3,8 @@ import { createPgliteClient } from '@openprim/db/pglite'
 import { pushSchema as pushCatalogSchema } from '@openprim/commerce-catalog'
 import { createOrder } from '@openprim/commerce-orders'
 import { pushSchema as pushOrdersSchema } from '@openprim/commerce-orders'
-import type { Actor, NewOrder } from '@openprim/commerce-orders'
+import type { NewOrder } from '@openprim/commerce-orders'
+import { type Actor, system } from '@openprim/util/actor'
 import { marketplaceDbSchema, vendor } from './schema.js'
 import { pushSchema as pushMarketplaceSchema } from './migrate.js'
 import { approveVendor, applyAsVendor } from './vendor.js'
@@ -13,7 +14,7 @@ export const USER_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 export const USER_C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 export const BUYER = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 export const VARIANT = '11111111-1111-4111-8111-111111111111'
-export const ADMIN: Actor = { isAdmin: true }
+export const ADMIN: Actor = system
 
 export async function freshDb() {
   const db = createPgliteClient({ schema: marketplaceDbSchema })
@@ -36,7 +37,7 @@ export async function seedApprovedVendor(
   const created = await db.transaction((tx) =>
     applyAsVendor(tx, { ownerUserId, name }),
   )
-  await db.transaction((tx) => approveVendor(tx, created.id, ADMIN))
+  await db.transaction((tx) => approveVendor(tx, ADMIN, created.id))
   return created
 }
 

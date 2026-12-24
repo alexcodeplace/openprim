@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
-import type { Actor } from '@openprim/commerce-orders'
 import type { Querier } from '@openprim/db'
+import type { Actor } from '@openprim/util/actor'
 import { DownloadNotFoundError } from '../errors.js'
 import { assertDownloadNotRefunded } from '../refunds.js'
 import type { StorageAdapter } from '../seams.js'
@@ -22,8 +22,8 @@ function firstRow(res: unknown): SqlRow | undefined {
  */
 export async function issueDownloadToken(
   q: Querier<FulfillmentSchema>,
-  grantId: string,
   requester: Actor | { guestEmail: string },
+  grantId: string,
   storage: StorageAdapter,
   options: { allowRefunded?: boolean } = {},
 ): Promise<{ url: string; expiresAt?: Date }> {

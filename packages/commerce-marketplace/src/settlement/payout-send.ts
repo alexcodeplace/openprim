@@ -1,7 +1,7 @@
 import type { TransactionalDatabase } from '@openprim/db'
 import { sendReviewedPayout, reconcileReviewedPayout, type ReviewedPayoutPreflight } from '@openprim/affiliate/payouts'
 import { PayoutError, type PayoutProvider } from '@openprim/billing/payouts'
-import type { Actor } from '@openprim/commerce-orders'
+import type { Actor } from '@openprim/util/actor'
 import type { MarketplaceSettlementSchema } from './schema.js'
 import type { SellerPayout } from './financial-types.js'
 import { loadSellerPayout, payoutView, requirePayout } from './payout-rows.js'
@@ -12,7 +12,7 @@ import * as v from './validate.js'
 /** No enclosing SQL transaction: native reviewed payout commits its claim before provider I/O. */
 export async function sendSellerPayout<S extends MarketplaceSettlementSchema>(db: TransactionalDatabase<S>, provider: PayoutProvider,
   actor: Actor, payoutId: string, preflight?: ReviewedPayoutPreflight<S>): Promise<SellerPayout> {
-  const caller = v.admin(actor), id = v.uuid(payoutId, 'payoutId')
+  const caller = v.staff(actor), id = v.uuid(payoutId, 'payoutId')
   let check: ReviewedPayoutPreflight<S>['check'] | undefined
   if (preflight !== undefined) {
     if (!preflight || typeof preflight !== 'object' || Array.isArray(preflight) || typeof preflight.check !== 'function') throw new PayoutError('PAYOUT_INVALID_INPUT')

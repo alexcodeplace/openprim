@@ -20,7 +20,7 @@ import { applySeller, configureSellerShipping, configureSellerTerms, reviewSelle
   createMarketplaceVendorReader, pushMarketplaceSettlementSchema } from '@openprim/commerce-marketplace/settlement'
 
 export const ADMIN = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
-export const admin = { userId: ADMIN, isAdmin: true }
+export const admin = { userId: ADMIN, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }
 export const origin = { name: 'Original Seller', line1: 'Warehouse 12', city: 'Test City', postalCode: '', country: 'DE' }
 export const attribution = { visitorRef: 'marketplace_settlement_fixture_visitor_01', receipts: [] }
 function rows(value) { return Array.isArray(value) ? value : value.rows }
@@ -93,7 +93,7 @@ export async function reset(db) {
 export async function customer(db) {
   const userId = crypto.randomUUID()
   await db.execute(sql`INSERT INTO settlement_fixture_customer(id) VALUES(${userId}::uuid)`)
-  return { userId }
+  return { userId, capabilities: [] }
 }
 export function terms(vendorId, operationId = 'terms-v1', override = {}) {
   return { vendorId, operationId, merchandiseFeeBasisPoints: 2000, shippingFeeBasisPoints: 0,

@@ -1,7 +1,7 @@
 import { and, desc, eq, lt, or } from 'drizzle-orm'
 import { getTransactionIdentity, type Querier, type PostgresTransaction } from '@openprim/db'
 import { requestReviewedPayoutInTransaction, cancelReviewedPayoutInTransaction } from '@openprim/affiliate/payouts'
-import type { Actor } from '@openprim/commerce-orders'
+import type { Actor } from '@openprim/util/actor'
 import { sellerDestinationCurrent, sellerPayout, type MarketplaceSettlementSchema } from './schema.js'
 import type { RequestSellerPayoutInput, SellerPayout, SellerPayoutPage } from './financial-types.js'
 import type { SellerListInput } from './types.js'

@@ -1,6 +1,6 @@
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
-import { lineRefundStates, order, orderLine, recordStep, type Actor } from '@openprim/commerce-orders'
+import { lineRefundStates, order, orderLine, recordStep, type OrderActor } from '@openprim/commerce-orders'
 import { createShipment, fulfillmentLineStepId, shipment } from '@openprim/commerce-fulfillment'
 import { getManualShipment } from './access.js'
 import { ManualShipmentError, manualResult } from './errors.js'
@@ -10,7 +10,7 @@ import type { CreateManualShipmentInput, ManualShipment } from './types.js'
 
 /** Creates one immutable same-seller delivery allocation inside the paid-order transaction. */
 export async function createManualShipment<S extends ManualFulfillmentDbSchema>(
-  tx: PostgresTransaction<S>, actor: Actor, input: CreateManualShipmentInput,
+  tx: PostgresTransaction<S>, actor: OrderActor, input: CreateManualShipmentInput,
 ): Promise<ManualShipment> {
   return manualResult(async () => {
     getTransactionIdentity(tx)

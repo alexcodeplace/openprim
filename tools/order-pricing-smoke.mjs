@@ -6,6 +6,7 @@ import { withTransactionIdentity } from '@openprim/db'
 import { priceTaxedLines } from '@openprim/tax/line-pricing'
 import { createOrder, assertOrderIntegrity, getOrderById, listOrders, pushSchema,
   order, orderLine, ordersSchema, vendorSplit } from '@openprim/commerce-orders'
+import { system } from '@openprim/util/actor'
 import { startNativeProofDatabase } from './native-financial-proof-db.mjs'
 
 const buyer = crypto.randomUUID(), sellerA = crypto.randomUUID(), sellerB = crypto.randomUUID()
@@ -117,10 +118,10 @@ try {
     assert.deepEqual(created.lines.map(item => item.variantId).sort(), [skuA, skuB].sort())
     assert.equal(created.lines.length, 2)
     assert.equal(created.splits.reduce((sum, item) => sum + item.amount, 0n), created.total)
-    assert.deepEqual(await getOrderById(db, created.id, { isAdmin: true }), created)
-    assert.deepEqual(await getOrderById(db, created.id, { userId: buyer }), { ...created, splits: [] })
-    assert.equal(await getOrderById(db, created.id, { userId: crypto.randomUUID() }), null)
-    assert.ok((await listOrders(db, { userId: buyer }, {})).items.some(item => item.id === created.id && item.shipping === input.shipping))
+    assert.deepEqual(await getOrderById(db, system, created.id), created)
+    assert.deepEqual(await getOrderById(db, { userId: buyer, capabilities: [] }, created.id), { ...created, splits: [] })
+    assert.equal(await getOrderById(db, { userId: crypto.randomUUID(), capabilities: [] }, created.id), null)
+    assert.ok((await listOrders(db, { userId: buyer, capabilities: [] }, {})).items.some(item => item.id === created.id && item.shipping === input.shipping))
     await assert.rejects(db.transaction(tx => createOrder(tx, { ...input, shipping: input.shipping + 1n, discount: input.discount + 1n })), error => error.code === 'ORDER_IDEMPOTENCY_CONFLICT')
     const record = (await pool.query('SELECT subtotal,shipping,tax,discount,total,request_hash FROM "order" WHERE id=$1', [created.id])).rows[0]
     assert.equal(BigInt(record.shipping), input.shipping)

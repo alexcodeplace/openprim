@@ -8,7 +8,7 @@ const INSIDE = [
   // A mistake in the code or settings of the app, not of the visitor.
   ['affiliate', ['InvalidSourceIdError', 'UnsupportedAccrualEntryTypeError', 'SecurityConfigurationError']],
   ['auth', ['InvalidEngineConfigError', 'RefreshTransactionIsolationError']],
-  ['billing', ['InvalidAmountError', 'InvalidRequestError', 'InvalidKeyComponentError', 'LedgerOutdatedError']],
+  ['billing', ['InvalidAmountError', 'InvalidRequestError', 'LedgerOutdatedError']],
   // Only inside the package: it undoes a transaction, and is caught there.
   ['commerce-checkout', ['CartTaken']],
   ['commerce-checkout', ['CheckoutSetupError']],

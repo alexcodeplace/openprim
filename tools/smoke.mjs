@@ -2154,7 +2154,7 @@ const smokeCreated = await ordersDb.transaction((tx) => createOrder(tx, smokeOrd
 await ordersDb.transaction((tx) => claimForCharge(tx, smokeCreated.id))
 await ordersDb.transaction((tx) => markPaid(tx, smokeCreated.id, ORDERS_CHARGE))
 
-const smokePaid = await getOrderById(ordersDb, smokeCreated.id, { userId: ORDERS_BUYER })
+const smokePaid = await getOrderById(ordersDb, { userId: ORDERS_BUYER, capabilities: [] }, smokeCreated.id)
 assert.equal(smokePaid?.status, 'paid')
 
 const smokeStepFirst = await ordersDb.transaction((tx) =>
@@ -2177,23 +2177,23 @@ const smokeRefundPort = async (req) => ({
 
 await executeOrderRefund(
   ordersDb,
+  system,
   smokeCreated.id,
   [{ orderLineId: smokeLineId, qty: 1, amount: 60n }],
   smokeRefundPort,
-  { isAdmin: true },
 )
 
-const smokePartial = await getOrderById(ordersDb, smokeCreated.id, { isAdmin: true })
+const smokePartial = await getOrderById(ordersDb, system, smokeCreated.id)
 assert.equal(smokePartial?.status, 'partially_refunded')
 
 let smokeOverRefund = false
 try {
   await executeOrderRefund(
     ordersDb,
+    system,
     smokeCreated.id,
     [{ orderLineId: smokeLineId, qty: 1, amount: 60n }],
     smokeRefundPort,
-    { isAdmin: true },
   )
 } catch (e) {
   smokeOverRefund = isRefundExceedsPaidError(e)
@@ -2628,7 +2628,7 @@ const MP_USER_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const MP_BUYER = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 const MP_VARIANT_A = '11111111-1111-4111-8111-111111111111'
 const MP_VARIANT_B = '22222222-2222-4222-8222-222222222222'
-const MP_ADMIN = { isAdmin: true }
+const MP_ADMIN = system
 
 const mpDb = createPgliteClient({ schema: marketplaceDbSchema })
 await pushMarketplaceSchema(mpDb)
@@ -2641,11 +2641,11 @@ const mpVendorA = await mpDb.transaction((tx) =>
 const mpVendorB = await mpDb.transaction((tx) =>
   applyAsVendor(tx, { ownerUserId: MP_USER_B, name: 'Smoke Shop B' }),
 )
-await mpDb.transaction((tx) => approveVendor(tx, mpVendorA.id, MP_ADMIN))
-await mpDb.transaction((tx) => approveVendor(tx, mpVendorB.id, MP_ADMIN))
+await mpDb.transaction((tx) => approveVendor(tx, MP_ADMIN, mpVendorA.id))
+await mpDb.transaction((tx) => approveVendor(tx, MP_ADMIN, mpVendorB.id))
 
 const mpProductA = await mpDb.transaction((tx) =>
-  createVendorProduct(tx, { userId: MP_USER_A }, {
+  createVendorProduct(tx, { userId: MP_USER_A, capabilities: [] }, {
     kind: 'physical',
     slug: 'smoke-mp-a',
     title: 'Smoke Product A',
@@ -2653,7 +2653,7 @@ const mpProductA = await mpDb.transaction((tx) =>
   }),
 )
 const mpProductB = await mpDb.transaction((tx) =>
-  createVendorProduct(tx, { userId: MP_USER_B }, {
+  createVendorProduct(tx, { userId: MP_USER_B, capabilities: [] }, {
     kind: 'physical',
     slug: 'smoke-mp-b',
     title: 'Smoke Product B',
@@ -2666,7 +2666,7 @@ assert.equal(mpProductB.vendorId, mpVendorB.id)
 let mpIdorBlocked = false
 try {
   await mpDb.transaction((tx) =>
-    updateVendorProduct(tx, { userId: MP_USER_B }, mpProductA.id, { title: 'Stolen' }),
+    updateVendorProduct(tx, { userId: MP_USER_B, capabilities: [] }, mpProductA.id, { title: 'Stolen' }),
   )
 } catch (e) {
   mpIdorBlocked = isVendorProductNotFoundError(e)
@@ -2722,14 +2722,14 @@ await mpDb.transaction((tx) =>
   }),
 )
 
-const mpOrdersA = await getVendorOrders(mpDb, { userId: MP_USER_A, vendorId: mpVendorB.id })
+const mpOrdersA = await getVendorOrders(mpDb, { userId: MP_USER_A, capabilities: [], vendorId: mpVendorB.id })
 assert.equal(mpOrdersA.items.length, 1)
 assert.equal(mpOrdersA.items[0]?.lines[0]?.vendorId, mpVendorA.id)
 assert.ok(
   mpOrdersA.items.every((o) => o.lines.every((line) => line.vendorId === mpVendorA.id)),
 )
 
-await mpDb.transaction((tx) => setVendorCommissionRate(tx, mpVendorA.id, MP_ADMIN, 1500))
+await mpDb.transaction((tx) => setVendorCommissionRate(tx, MP_ADMIN, mpVendorA.id, 1500))
 
 const mpSubtotal = 3000n
 const mpTax = 300n
@@ -2775,7 +2775,7 @@ assertOrderIntegrity({
   splits: mpSplits,
 })
 
-await mpDb.transaction((tx) => suspendVendor(tx, mpVendorB.id, MP_ADMIN))
+await mpDb.transaction((tx) => suspendVendor(tx, MP_ADMIN, mpVendorB.id))
 
 let mpSuspendedBlocked = false
 try {
@@ -2852,6 +2852,7 @@ console.log('SMOKE PASS: i18n-content i18nContentMigrationSql (string, non-empty
 // @openprim/i18n-translator — core barrel + ./worker sweep subpath smoke
 import { hashSource } from '@openprim/i18n-translator'
 import { createTranslationWorker } from '@openprim/i18n-translator/worker'
+import { system } from '@openprim/util/actor'
 
 const hash = await hashSource('hello')
 assert.ok(typeof hash === 'string' && hash.length > 0)

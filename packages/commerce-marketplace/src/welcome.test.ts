@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { eq, sql } from 'drizzle-orm'
 import { isTransactionCapabilityError, type PostgresTransaction } from '@openprim/db'
 import { getPromotion, promo, promoRecipient, replacePromotion, setPromotionActive } from '@openprim/commerce-promotions'
+import { system } from '@openprim/util/actor'
 import { bindReferralOnSignup } from '@openprim/affiliate'
 import { referralsTable, fraudEventsTable } from '@openprim/affiliate/schema'
 import { programClick } from './programs/schema.js'
@@ -18,9 +19,9 @@ import { makeWelcomeFixture, resetWelcomeFixture, signupReader, signupFraudHost,
 let db: WelcomeFixtureDb
 let unavailable = false
 const deps: WelcomeDependencies<WelcomeFixtureSchema> = { source: signupReader, fraudHost: tx => signupFraudHost(tx, unavailable) }
-const admin = { userId: ADMIN, isAdmin: true }
-const issue = (userId: string, policy: ReferralWelcomePolicy = welcomePolicy()) => db.transaction(tx => issueReferralWelcome(tx, deps, { userId }, { userId, policy }))
-const view = (row: ReferralWelcome) => getReferralWelcome(db, { userId: row.userId }, { userId: row.userId, programKey: row.programKey })
+const admin = { userId: ADMIN, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }
+const issue = (userId: string, policy: ReferralWelcomePolicy = welcomePolicy()) => db.transaction(tx => issueReferralWelcome(tx, deps, { userId, capabilities: [] }, { userId, policy }))
+const view = (row: ReferralWelcome) => getReferralWelcome(db, { userId: row.userId, capabilities: [] }, { userId: row.userId, programKey: row.programKey })
 const review = (grantId: string, operationId: string, action: 'retry' | 'reject' = 'retry', reason = 'Verified source evidence') =>
   db.transaction(tx => reviewReferralWelcome(tx, deps, admin, { grantId, operationId, action, reason }))
 
@@ -189,7 +190,7 @@ describe('welcome grant composition', () => {
         findExistingUserIdByEmailCanonical(email: string) { return this.#lookup(email) }
       }
       const host = Object.assign(new HostWithPrivateState(), rest)
-      return issueReferralWelcome(tx, { source: signupReader, fraudHost: () => host }, { userId: source.userId }, { userId: source.userId, policy: welcomePolicy() })
+      return issueReferralWelcome(tx, { source: signupReader, fraudHost: () => host }, { userId: source.userId, capabilities: [] }, { userId: source.userId, policy: welcomePolicy() })
     })
     expect(grant.bindingState).toBe('accepted')
     expect(grant.incentiveState).toBe('issued')
@@ -229,7 +230,7 @@ describe('welcome grant composition', () => {
     try {
       const held = await issue(source.userId)
       expect(held).toMatchObject({ bindingState: 'held', incentiveState: 'pending', promotionId: null })
-      await expect(db.transaction(tx => reviewReferralWelcome(tx, deps, { userId: source.userId }, {
+      await expect(db.transaction(tx => reviewReferralWelcome(tx, deps, { userId: source.userId, capabilities: [] }, {
         grantId: held.id, operationId: 'not-admin', action: 'retry', reason: 'Please accept' }))).rejects.toMatchObject({ code: 'WELCOME_NOT_FOUND' })
       const stillHeld = await review(held.id, 'source-still-down')
       expect(stillHeld.bindingState).toBe('held')
@@ -313,7 +314,7 @@ describe('welcome grant composition', () => {
     const source = await newSignup(db)
     const readSignup = vi.fn(signupReader.readSignup)
     await expect(db.transaction(tx => issueReferralWelcome(tx, { ...deps, source: { readSignup } },
-      { userId: BENEFICIARY }, { userId: source.userId, policy: welcomePolicy() })))
+      { userId: BENEFICIARY, capabilities: [] }, { userId: source.userId, policy: welcomePolicy() })))
       .rejects.toMatchObject({ code: 'WELCOME_NOT_FOUND' })
     expect(readSignup).not.toHaveBeenCalled()
     expect(await db.select().from(welcomeGrant)).toHaveLength(0)
@@ -323,17 +324,17 @@ describe('welcome grant composition', () => {
     expect(granted.userId).toBe(source.userId)
     expect(granted.incentiveState).toBe('issued')
     await expect(db.transaction(tx => issueReferralWelcome(tx, deps,
-      { userId: BENEFICIARY, isAdmin: 'true' as unknown as boolean }, { userId: source.userId, policy: welcomePolicy() })))
-      .rejects.toMatchObject({ code: 'WELCOME_INVALID_INPUT' })
+      { userId: BENEFICIARY, capabilities: 'affiliate.manage' as unknown as string[] }, { userId: source.userId, policy: welcomePolicy() })))
+      .rejects.toMatchObject({ code: 'WELCOME_NOT_FOUND' })
   })
 
   it('captures the authenticated subject before asynchronous source work', async () => {
     const source = await newSignup(db)
-    const actor = { userId: source.userId, isAdmin: false }
+    const actor: { userId: string; capabilities: string[] } = { userId: source.userId, capabilities: [] }
     const grant = await db.transaction(tx => {
       const pending = issueReferralWelcome(tx, deps, actor, { userId: source.userId, policy: welcomePolicy() })
       actor.userId = BENEFICIARY
-      actor.isAdmin = true
+      actor.capabilities = ['affiliate.manage']
       return pending
     })
     expect(grant.userId).toBe(source.userId)
@@ -344,12 +345,15 @@ describe('welcome grant composition', () => {
     const source = await newSignup(db)
     const grant = await issue(source.userId)
     for (const userId of [BENEFICIARY, SECOND_BENEFICIARY]) {
-      expect(await getReferralWelcome(db, { userId }, { userId: source.userId, programKey: 'friends' })).toBeNull()
+      expect(await getReferralWelcome(db, { userId, capabilities: [] }, { userId: source.userId, programKey: 'friends' })).toBeNull()
     }
     expect(await getReferralWelcome(db, admin, { userId: source.userId, programKey: 'friends' })).toEqual(grant)
-    expect(await getReferralWelcome(db, { userId: source.userId }, { userId: source.userId, programKey: 'other' })).toBeNull()
-    await expect(db.transaction(tx => reviewReferralWelcome(tx, deps, { userId: source.userId, isAdmin: 'true' as unknown as boolean }, {
-      grantId: grant.id, operationId: 'wrong-flag', action: 'retry', reason: 'Not an admin' }))).rejects.toMatchObject({ code: 'WELCOME_INVALID_INPUT' })
+    expect(await getReferralWelcome(db, { userId: source.userId, capabilities: [] }, { userId: source.userId, programKey: 'other' })).toBeNull()
+    await expect(db.transaction(tx => reviewReferralWelcome(tx, deps, { userId: source.userId, capabilities: 'affiliate.manage' as unknown as string[] }, {
+      grantId: grant.id, operationId: 'wrong-flag', action: 'retry', reason: 'Not an admin' }))).rejects.toMatchObject({ code: 'WELCOME_NOT_FOUND' })
+    // Who reviewed is saved, so it has to be a person.
+    await expect(db.transaction(tx => reviewReferralWelcome(tx, deps, system, {
+      grantId: grant.id, operationId: 'no-person', action: 'retry', reason: 'A timer' }))).rejects.toMatchObject({ code: 'WELCOME_INVALID_INPUT' })
   })
 
   it('rolls back binding, sealed promotion, recipient and grant when referral attachment affects no row', async () => {
@@ -400,7 +404,7 @@ describe('welcome grant composition', () => {
     const source = await newSignup(db)
     const policy = welcomePolicy()
     const work = db.transaction(async tx => {
-      const pending = issueReferralWelcome(tx, deps, { userId: source.userId }, { userId: source.userId, policy })
+      const pending = issueReferralWelcome(tx, deps, { userId: source.userId, capabilities: [] }, { userId: source.userId, policy })
       policy.amountMinor = 999n
       policy.reward.currency = 'EUR'
       return pending

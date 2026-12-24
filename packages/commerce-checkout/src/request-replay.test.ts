@@ -140,7 +140,7 @@ describe('secaudit-checkout committed request replay', () => {
     await expect(startCheckout(f.deps, f.input)).rejects.toMatchObject({ code: 'CHECKOUT_REPLAY_UNAVAILABLE', orderId: first.orderId })
     await expect(startCheckout(f.deps, { ...f.input, buyerRef: { userId: OTHER_USER_ID } }))
       .rejects.toMatchObject({ code: 'CHECKOUT_REQUEST_CONFLICT' })
-    expect(await getCheckoutStatus(f.deps, first.orderId, f.input.buyerRef)).toMatchObject({ status: 'charging', clientSecret: first.clientSecret })
+    expect(await getCheckoutStatus(f.deps, f.input.buyerRef, first.orderId)).toMatchObject({ status: 'charging', clientSecret: first.clientSecret })
     expect((await pg.pool.query('SELECT * FROM checkout_request WHERE idempotency_key = $1', [f.input.idempotencyKey])).rowCount).toBe(0)
     expect(f.provider.chargeCallCount).toBe(1)
   })

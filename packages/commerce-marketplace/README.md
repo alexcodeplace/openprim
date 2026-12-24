@@ -11,6 +11,10 @@ and run `pushMarketplaceSettlementSchema` through the host migration process. Th
 returns real locked vendor configuration for `/purchase`; it is not a
 caller-supplied approval flag or another shipping/tax calculator.
 
+**Who may do what.** Every call takes what your sign-in returns, `{ userId, capabilities }`. `orders.manage` is for purchases and parcels,
+`vendors.manage` for sellers, their products, money and invoices, and `affiliate.manage` for partner programs. Your webhooks and timers
+pass `system` from `@openprim/util/actor`, except where the ID of the person who decided is saved.
+
 Authenticated user identity determines the seller. Raw actor.vendorId, ownership fields,
 approval, fees and payout settings in browser input cannot select another vendor or change
 administrative terms. Pending sellers can configure native shipping services and a real
@@ -101,7 +105,7 @@ and validates its actual seller/catalog/price/stock source before authorizing pa
 
 The existing `/settlement` entrypoint exposes `getSellerPayoutForReview(q, actor, payoutId)`
 and `listSellerPayoutsForReview(q, actor, {limit, cursor?, vendorId?, state?})`. These require
-an explicitly authenticated administrator actor and reuse the original verified payout
+the permission `vendors.manage` and reuse the original verified payout
 projection. The normal seller-owned getters are unchanged and do not broaden for an admin.
 The list filters before pagination; it neither reserves funds nor calls a payout provider.
 
@@ -193,7 +197,7 @@ cancelled shipment refunds nothing. Sellers use the calls of `/fulfillment`, whi
 
 A purchase that is `ready` keeps its promotion code and the buyer's credit until somebody cancels it, also after `expiresAt`. So run a
 timer: `listPurchasesForReconciliation` returns the open ones, and for each one that is `ready` and too old, call
-`cancelReadyPurchase(tx, purchaseDeps, { userId: purchase.buyerUserId }, purchase.id)`.
+`cancelReadyPurchase(tx, purchaseDeps, system, purchase.purchaseId)`.
 
 ### PayPal
 

@@ -66,7 +66,8 @@
   "dependencies": {
     "@openprim/db": "workspace:^",
     "@openprim/ledger": "workspace:^",
-    "@openprim/billing": "workspace:^"
+    "@openprim/billing": "workspace:^",
+    "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
     "drizzle-orm": "catalog:"

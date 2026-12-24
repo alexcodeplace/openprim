@@ -2,6 +2,7 @@ import { and, asc, eq, sql } from 'drizzle-orm'
 import type { PostgresTransaction, Querier } from '@openprim/db'
 import { order, getOrderById } from '@openprim/commerce-orders'
 import { getOrderFinance, orderFinance, type OrderFinance, type OrderAccountFunding } from '@openprim/commerce-orders/finance'
+import { system } from '@openprim/util/actor'
 import { copyProgramRewardPolicy } from '../conversions.js'
 import { purchaseSession, purchaseLine, purchaseDelivery, purchaseProgram, purchaseProgramBudget, type PurchaseDbSchema } from './schema.js'
 import type { CheckoutCustomerFacts, PurchaseComposition, PurchaseView } from './types.js'
@@ -76,7 +77,7 @@ export async function snapshot<S extends PurchaseDbSchema>(q: Querier<S>, row: S
   const programs = await q.select().from(purchaseProgram).where(eq(purchaseProgram.purchaseId, row.id)).orderBy(asc(purchaseProgram.position))
   const budgets = await q.select().from(purchaseProgramBudget).where(eq(purchaseProgramBudget.purchaseId, row.id))
     .orderBy(asc(purchaseProgramBudget.programKey), asc(purchaseProgramBudget.variantId))
-  const finance = await getOrderFinance(q, { isAdmin: true }, row.orderId)
+  const finance = await getOrderFinance(q, system, row.orderId)
   const [funding] = await q.select().from(orderFinance).where(eq(orderFinance.orderId, row.orderId))
   integrity(finance !== null && funding !== undefined && finance.currency === row.currency)
   const configured = market(row.marketConfig)
@@ -156,7 +157,7 @@ const wholeTotal = (order: { id: string; total: bigint }) =>
 export async function view<S extends PurchaseDbSchema>(q: Querier<S>, row: SessionRow): Promise<PurchaseView> {
   integrity(row.state !== 'preparing' && row.orderId !== null)
   const source = await snapshot(q, row)
-  const root = await getOrderById(q, row.orderId, { userId: row.buyerUserId })
+  const root = await getOrderById(q, { userId: row.buyerUserId, capabilities: [] }, row.orderId)
   integrity(root !== null && root.currency === row.currency && root.total === source.finance.totalMinor)
   integrity(root.lines.length === source.lines.length && source.lines.every(line => root.lines.some(item =>
     item.id === line.orderLineId && item.variantId === line.variantId && item.vendorId === line.vendorId && item.qty === line.quantity)))

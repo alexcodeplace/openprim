@@ -74,7 +74,7 @@ export async function resetWelcomeFixture(db: WelcomeFixtureDb): Promise<void> {
 }
 export async function touch(db: WelcomeFixtureDb, ownerUserId = BENEFICIARY, programKey = 'friends') {
   const visitorRef = `welcome_visitor_${crypto.randomUUID()}`
-  const link = await db.transaction(tx => createProgramLink(tx, { userId: ownerUserId }, {
+  const link = await db.transaction(tx => createProgramLink(tx, { userId: ownerUserId, capabilities: [] }, {
     operationId: crypto.randomUUID(), programKey, kind: 'referral', targetPath: '/welcome',
   }))
   const click = await db.transaction(tx => recordProgramClick(tx, { code: link.code, visitorRef, operationId: crypto.randomUUID(), windowSeconds: 86400,

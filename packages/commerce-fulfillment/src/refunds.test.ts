@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { claimForCharge, createOrder, markPaid, order, refundIntent, type Order, type OrdersSchema, type ProductKind } from '@openprim/commerce-orders'
 import { executeRefund, type RefundPort } from '@openprim/commerce-orders/returns'
 import type { TransactionalDatabase } from '@openprim/db'
+import { system } from '@openprim/util/actor'
 import { grantDigitalAccess } from './digital/grant.js'
 import { issueDownloadToken } from './digital/token.js'
 import { isDownloadNotFoundError, isDownloadRefundedError, isVoucherAlreadyRedeemedError, isVoucherRefundedError, isVoucherWrongVendorError } from './errors.js'
@@ -14,7 +15,7 @@ import { ownerKeyOf } from './types.js'
 import { issueVoucher } from './voucher/issue.js'
 import { redeemVoucher } from './voucher/redeem.js'
 
-const BUYER = { userId: '33333333-3333-4333-8333-333333333333' }
+const BUYER = { userId: '33333333-3333-4333-8333-333333333333', capabilities: [] }
 const VENDOR = 'vendor-a'
 const refunded: RefundPort = async (req) => ({
   kind: 'refunded', refundKey: req.refundKey, chargeKey: req.chargeKey, providerRef: 're_1', amount: req.amount, currency: 'EUR',
@@ -51,14 +52,14 @@ async function setup(lines: Line[], toDeliver: (paid: Order) => Promise<Order> =
     id: created.id,
     vouchers,
     refund: (qty: number, amount: bigint, port = refunded, line = 0) =>
-      executeRefund(db as unknown as TransactionalDatabase<OrdersSchema>, created.id, [{ orderLineId: created.lines[line]!.id, qty, amount }], port, { isAdmin: true }),
+      executeRefund(db as unknown as TransactionalDatabase<OrdersSchema>, system, created.id, [{ orderLineId: created.lines[line]!.id, qty, amount }], port),
     providerRefuses: () => db.update(refundIntent).set({ status: 'failed' }).where(and(eq(refundIntent.orderId, created.id), eq(refundIntent.status, 'pending'))),
     redeem: (index: number, options: { allowRefunded?: boolean; vendor?: string } = {}) => outcome(db.transaction((tx) => redeemVoucher(tx, {
       voucherId: vouchers[index]!.id, scanningVendorId: options.vendor ?? VENDOR,
       ...(options.allowRefunded === undefined ? {} : { allowRefunded: options.allowRefunded }),
     }))),
     download: (options?: { allowRefunded?: boolean }, requester = BUYER) =>
-      outcome(issueDownloadToken(db, grant!.id, requester, createMemoryStorageAdapter(), options)),
+      outcome(issueDownloadToken(db, requester, grant!.id, createMemoryStorageAdapter(), options)),
   }
 }
 
@@ -79,7 +80,7 @@ describe('a voucher (real Postgres)', () => {
 
   it('can be used when it was delivered after the refund of the others', async () => {
     const { refund, redeem, vouchers } = await setup([{ kind: 'voucher', qty: 4 }, { kind: 'physical' }], async (paid) => {
-      await executeRefund(db as unknown as TransactionalDatabase<OrdersSchema>, paid.id, [{ orderLineId: paid.lines[0]!.id, qty: 1, amount: 1000n }], refunded, { isAdmin: true })
+      await executeRefund(db as unknown as TransactionalDatabase<OrdersSchema>, system, paid.id, [{ orderLineId: paid.lines[0]!.id, qty: 1, amount: 1000n }], refunded)
       return { ...paid, lines: [{ ...paid.lines[0]!, qty: 3 }] }
     })
     expect(vouchers).toHaveLength(3)
@@ -154,7 +155,7 @@ it('a voucher and a download with IDs of the shop end when the whole order was r
   const [first, second] = await db.transaction((tx) => issueVoucher(tx, { orderId, lineId: 'gift', qty: 2, vendorId: VENDOR, expiresAt: null }))
   const grant = await db.transaction((tx) => grantDigitalAccess(tx, { orderId, itemId: 'bundle', ownerKey: ownerKeyOf(BUYER), blobKey: 'bundle.zip' }))
   const redeem = (voucherId: string) => db.transaction((tx) => redeemVoucher(tx, { voucherId, scanningVendorId: VENDOR }))
-  const download = () => issueDownloadToken(db, grant.id, BUYER, createMemoryStorageAdapter())
+  const download = () => issueDownloadToken(db, BUYER, grant.id, createMemoryStorageAdapter())
   await refund(1, 1000n)
   await redeem(first!.id)
   await download()
@@ -169,7 +170,7 @@ describe('a download (real Postgres)', () => {
     expect(await download()).toBe('ok')
     await refund(1, 1000n)
     expect(await download()).toBe('refunded')
-    await expect(download({}, { userId: '44444444-4444-4444-8444-444444444444' })).rejects.toSatisfy(isDownloadNotFoundError)
+    await expect(download({}, { userId: '44444444-4444-4444-8444-444444444444', capabilities: [] })).rejects.toSatisfy(isDownloadNotFoundError)
   })
 
   it('waits while the refund is under way, and can be fetched when the provider refuses it', async () => {

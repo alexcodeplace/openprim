@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
+import { system } from '@openprim/util/actor'
 import { createOrder } from './create-order.js'
 import { isOrderValidationError } from './errors.js'
 import { getOrderById } from './get-order-by-id.js'
@@ -7,12 +8,12 @@ import { listOrders } from './list-orders.js'
 import { pushSchema } from './migrate.js'
 import { ordersSchema } from './schema.js'
 import { recordStep } from './record-step.js'
-import type { Actor, NewOrder } from './types.js'
+import type { OrderActor, NewOrder } from './types.js'
 
 const VARIANT_A = '11111111-1111-4111-8111-111111111111'
 const BUYER_A = '33333333-3333-4333-8333-333333333333'
 const BUYER_B = '44444444-4444-4444-8444-444444444444'
-const ADMIN_ACTOR: Actor = { isAdmin: true }
+const ADMIN_ACTOR: OrderActor = system
 const VENDOR_A = 'vendor-a'
 const NON_EXISTENT_ORDER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 
@@ -55,7 +56,7 @@ describe('getOrderById', () => {
       recordStep(tx, created.id, 'grant-license', { granted: true }),
     )
 
-    const result = await getOrderById(db, created.id, { userId: BUYER_A })
+    const result = await getOrderById(db, { userId: BUYER_A, capabilities: [] }, created.id)
 
     expect(result).not.toBeNull()
     expect(result!.id).toBe(created.id)
@@ -68,14 +69,14 @@ describe('getOrderById', () => {
     const db = await freshDb()
     const created = await db.transaction((tx) => createOrder(tx, baseOrder(BUYER_A)))
 
-    const result = await getOrderById(db, created.id, { userId: BUYER_B })
+    const result = await getOrderById(db, { userId: BUYER_B, capabilities: [] }, created.id)
     expect(result).toBeNull()
   })
 
   it('returns null for a non-existent id (indistinguishable from not-owned)', async () => {
     const db = await freshDb()
 
-    const notOwned = await getOrderById(db, NON_EXISTENT_ORDER, { userId: BUYER_A })
+    const notOwned = await getOrderById(db, { userId: BUYER_A, capabilities: [] }, NON_EXISTENT_ORDER)
     expect(notOwned).toBeNull()
   })
 
@@ -83,7 +84,7 @@ describe('getOrderById', () => {
     const db = await freshDb()
     const created = await db.transaction((tx) => createOrder(tx, baseOrder(BUYER_A)))
 
-    const result = await getOrderById(db, created.id, ADMIN_ACTOR)
+    const result = await getOrderById(db, ADMIN_ACTOR, created.id)
     expect(result?.id).toBe(created.id)
   })
 
@@ -91,7 +92,7 @@ describe('getOrderById', () => {
     const db = await freshDb()
     const created = await db.transaction((tx) => createOrder(tx, baseOrder(BUYER_A, VENDOR_A)))
 
-    const result = await getOrderById(db, created.id, { vendorId: VENDOR_A })
+    const result = await getOrderById(db, { userId: 'seller-1', capabilities: [], vendorId: VENDOR_A }, created.id)
     expect(result?.id).toBe(created.id)
   })
 
@@ -112,8 +113,8 @@ describe('getOrderById', () => {
     const [own, other] = [VENDOR_A, 'vendor-b'].map((vendorId) => created.lines.find((item) => item.vendorId === vendorId)!)
     for (const item of [own!, other!]) await db.transaction((tx) => recordStep(tx, created.id, `fulfill:${item.id}`, { lineId: item.id }))
 
-    const single = await getOrderById(db, created.id, { vendorId: VENDOR_A })
-    const { items: [listed] } = await listOrders(db, { vendorId: VENDOR_A, userId: BUYER_B })
+    const single = await getOrderById(db, { userId: 'seller-1', capabilities: [], vendorId: VENDOR_A }, created.id)
+    const { items: [listed] } = await listOrders(db, { userId: BUYER_B, capabilities: [], vendorId: VENDOR_A })
     for (const view of [single, listed]) {
       expect(view!.lines.map((item) => item.id)).toEqual([own!.id])
       expect(view!.splits.map((split) => split.amount)).toEqual([280n])
@@ -121,7 +122,7 @@ describe('getOrderById', () => {
       expect(view).toMatchObject({ subtotal: 300n, tax: 30n, discount: 15n, shipping: 0n, total: 315n })
     }
 
-    const { items: [bought] } = await listOrders(db, { vendorId: VENDOR_A, userId: BUYER_A })
+    const { items: [bought] } = await listOrders(db, { userId: BUYER_A, capabilities: [], vendorId: VENDOR_A })
     expect(bought!.lines).toHaveLength(3)
     expect(bought!.total).toBe(1120n)
   })
@@ -132,31 +133,31 @@ describe('getOrderById', () => {
       ...baseOrder(BUYER_A, VENDOR_A),
       splits: [{ vendorId: VENDOR_A, amount: 900n, funder: 'vendor' }, { vendorId: null, amount: 200n, funder: 'platform' }],
     }))
-    const shares = async (actor: Actor) => {
-      const single = await getOrderById(db, created.id, actor)
+    const shares = async (actor: OrderActor) => {
+      const single = await getOrderById(db, actor, created.id)
       const { items: [listed] } = await listOrders(db, actor)
       expect(listed).toEqual(single)
       expect(single).toMatchObject({ total: 1100n, lines: [{ vendorId: VENDOR_A }] })
       return single!.splits.map((split) => split.amount).sort()
     }
-    expect(await shares({ userId: BUYER_A })).toEqual([])
-    expect(await shares({ userId: BUYER_A, vendorId: VENDOR_A })).toEqual([900n])
-    expect(await shares({ userId: BUYER_A, vendorId: 'vendor-b' })).toEqual([])
-    expect(await shares({ userId: BUYER_A, isAdmin: true })).toEqual([200n, 900n])
+    expect(await shares({ userId: BUYER_A, capabilities: [] })).toEqual([])
+    expect(await shares({ userId: BUYER_A, capabilities: [], vendorId: VENDOR_A })).toEqual([900n])
+    expect(await shares({ userId: BUYER_A, capabilities: [], vendorId: 'vendor-b' })).toEqual([])
+    expect(await shares({ userId: BUYER_A, capabilities: ['orders.manage'] })).toEqual([200n, 900n])
   })
 
   it('returns null when vendor has no line on the order', async () => {
     const db = await freshDb()
     const created = await db.transaction((tx) => createOrder(tx, baseOrder(BUYER_A, 'other-vendor')))
 
-    const result = await getOrderById(db, created.id, { vendorId: VENDOR_A })
+    const result = await getOrderById(db, { userId: 'seller-1', capabilities: [], vendorId: VENDOR_A }, created.id)
     expect(result).toBeNull()
   })
 
   it('rejects malformed id with OrderValidationError', async () => {
     const db = await freshDb()
 
-    await expect(getOrderById(db, 'not-a-uuid', { userId: BUYER_A })).rejects.toSatisfy((e) =>
+    await expect(getOrderById(db, { userId: BUYER_A, capabilities: [] }, 'not-a-uuid')).rejects.toSatisfy((e) =>
       isOrderValidationError(e),
     )
   })

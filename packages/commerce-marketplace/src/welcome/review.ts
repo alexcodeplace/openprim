@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
-import type { ProgramActor } from '../programs/types.js'
+import type { Actor } from '@openprim/util/actor'
 import { programClick } from '../programs/schema.js'
 import { referralLinksTable, referralsTable } from '@openprim/affiliate/schema'
 import { isSelfReferral, type BindReferralInput, evaluateReferralSignup } from '@openprim/affiliate'
@@ -16,10 +16,11 @@ import * as validate from './validate.js'
 
 /** Re-evaluate the original held registration; the administrator cannot waive identity or current screening. */
 export async function reviewReferralWelcome<S extends WelcomeDbSchema>(tx: PostgresTransaction<S>, deps: WelcomeDependencies<S>,
-  actorInput: ProgramActor, inputValue: ReviewReferralWelcomeInput): Promise<ReferralWelcome> {
+  actorInput: Actor, inputValue: ReviewReferralWelcomeInput): Promise<ReferralWelcome> {
   getTransactionIdentity(tx)
   const actor = validate.actor(actorInput), input = validate.review(inputValue)
   if (!actor.isAdmin) throw new ReferralWelcomeError('WELCOME_NOT_FOUND')
+  const reviewerId = validate.reviewerId(actor)
   return safely(() => tx.transaction(async scoped => {
     const [identity] = await scoped.select({ userId: welcomeGrant.userId, linkId: welcomeGrant.linkId,
       referralId: welcomeGrant.referralId, beneficiaryUserId: welcomeGrant.beneficiaryUserId }).from(welcomeGrant)
@@ -47,7 +48,7 @@ export async function reviewReferralWelcome<S extends WelcomeDbSchema>(tx: Postg
     storedPolicy(grant)
     const [prior] = await scoped.select().from(welcomeReview).where(and(eq(welcomeReview.grantId, grant.id), eq(welcomeReview.operationId, input.operationId))).limit(1)
     if (prior) {
-      if (prior.actorUserId !== actor.userId || prior.action !== input.action || prior.reason !== input.reason) throw new ReferralWelcomeError('WELCOME_CONFLICT')
+      if (prior.actorUserId !== reviewerId || prior.action !== input.action || prior.reason !== input.reason) throw new ReferralWelcomeError('WELCOME_CONFLICT')
       return reviewView(grant, prior)
     }
     if (grant.bindingState !== 'held') throw new ReferralWelcomeError('WELCOME_REVIEW_REQUIRED')
@@ -82,7 +83,7 @@ export async function reviewReferralWelcome<S extends WelcomeDbSchema>(tx: Postg
     const [updated] = await scoped.update(welcomeGrant).set({ ...outcome, updatedAt: now }).where(and(eq(welcomeGrant.id, grant.id),
       eq(welcomeGrant.userId, identity.userId), eq(welcomeGrant.bindingState, 'held'))).returning()
     if (!updated) throw new ReferralWelcomeError('WELCOME_INTEGRITY')
-    const [review] = await scoped.insert(welcomeReview).values({ grantId: grant.id, operationId: input.operationId, actorUserId: actor.userId,
+    const [review] = await scoped.insert(welcomeReview).values({ grantId: grant.id, operationId: input.operationId, actorUserId: reviewerId,
       action: input.action, reason: input.reason, resultBindingState: outcome.bindingState, resultIncentiveState: outcome.incentiveState,
       resultReason: outcome.reason, resultReferralId: outcome.referralId, resultPromotionId: outcome.promotionId,
       resultPromotionCode: outcome.promotionCode, resultPromotionSealedAt: outcome.promotionSealedAt, reviewedAt: now }).returning()

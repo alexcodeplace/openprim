@@ -1,6 +1,7 @@
 import { eq, sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
+import { system } from '@openprim/util/actor'
 import { claimForCharge } from './claim-for-charge.js'
 import { createOrder } from './create-order.js'
 import { isOrderIdempotencyConflictError } from './errors.js'
@@ -59,8 +60,8 @@ describe('what an order keeps', () => {
     const line = (variantId: string) => created.lines.find((item) => item.variantId === variantId)
     expect(line(MUGS)).toMatchObject({ title: 'Mug, blue', paidMinor: 3000n, taxMinor: 479n, lineTotal: 2521n })
     expect(line(LAPTOP)).toMatchObject({ title: 'Laptop', paidMinor: 90000n, taxMinor: 14370n })
-    for (const [actor, order] of [[{ isAdmin: true }, created], [{ userId: BUYER }, { ...created, splits: [] }]] as const) {
-      expect(await getOrderById(db, created.id, actor)).toEqual(order)
+    for (const [actor, order] of [[system, created], [{ userId: BUYER, capabilities: [] }, { ...created, splits: [] }]] as const) {
+      expect(await getOrderById(db, actor, created.id)).toEqual(order)
       expect((await listOrders(db, actor)).items).toEqual([order])
     }
   })
@@ -82,25 +83,25 @@ describe('what an order keeps', () => {
     await db.transaction((tx) => claimForCharge(tx, id))
     const before = Date.now()
     await db.transaction((tx) => markPaid(tx, id, 'pi_1'))
-    const paidAt = (await getOrderById(db, id, { isAdmin: true }))?.paidAt
+    const paidAt = (await getOrderById(db, system, id))?.paidAt
     expect(paidAt?.getTime()).toBeGreaterThanOrEqual(before)
     expect(await db.transaction((tx) => markPaid(tx, id, 'pi_1'))).toBe(false)
-    expect((await getOrderById(db, id, { isAdmin: true }))?.paidAt).toEqual(paidAt)
+    expect((await getOrderById(db, system, id))?.paidAt).toEqual(paidAt)
   })
 
   it('works without any of it, as before', async () => {
     const db = await freshDb()
     const created = await save(db, plainOrder())
     for (const line of created.lines) expect(line).toMatchObject({ title: null, paidMinor: null, taxMinor: null })
-    expect(await getOrderById(db, created.id, { isAdmin: true })).toEqual(created)
+    expect(await getOrderById(db, system, created.id)).toEqual(created)
   })
 
   it('shows a vendor the exact amounts of their lines', async () => {
     const db = await freshDb()
     const { id } = await save(db, newOrder())
     // The coupon was for the laptop. By value, the mugs would carry a part of it.
-    expect(await getOrderById(db, id, { vendorId: 'vendor-a' })).toMatchObject({ subtotal: 2521n, tax: 479n, discount: 0n, shipping: 0n, total: 3000n })
-    expect(await getOrderById(db, id, { vendorId: 'vendor-b' })).toMatchObject({ subtotal: 84034n, tax: 14370n, discount: 8404n, total: 90000n })
+    expect(await getOrderById(db, { userId: 'seller-1', capabilities: [], vendorId: 'vendor-a' }, id)).toMatchObject({ subtotal: 2521n, tax: 479n, discount: 0n, shipping: 0n, total: 3000n })
+    expect(await getOrderById(db, { userId: 'seller-1', capabilities: [], vendorId: 'vendor-b' }, id)).toMatchObject({ subtotal: 84034n, tax: 14370n, discount: 8404n, total: 90000n })
   })
 })
 
@@ -179,6 +180,6 @@ describe('an order from before the update', () => {
     await db.execute(sql`UPDATE "order" SET status = 'paid', charge_ref = 'pi_1'`)
     await pushSchema(db)
     await pushSchema(db)
-    expect(await getOrderById(db, created.id, { isAdmin: true })).toEqual({ ...created, status: 'paid' })
+    expect(await getOrderById(db, system, created.id)).toEqual({ ...created, status: 'paid' })
   })
 })

@@ -5,6 +5,7 @@ import { isTransactionCapabilityError, type PostgresTransaction } from '@openpri
 import { getOrderFinance, requestOrderRefund, claimOrderRefundDispatch } from '@openprim/commerce-orders/finance'
 import { advanceManualShipment } from './manual.js'
 import { sql } from 'drizzle-orm'
+import { system } from '@openprim/util/actor'
 import { preparePurchase, claimPurchaseCharge, recordPurchaseOutcome, getPurchase, pushPurchaseSchema,
   recordPurchaseRefundOutcome, readPurchaseSettlementSource, purchaseLine, purchaseSession } from './purchase.js'
 import { makePurchaseFixture, resetPurchaseFixture, deps, request, attribution, BUYER, OWNER_A, VENDOR_A,
@@ -16,7 +17,7 @@ beforeEach(async () => { await resetPurchaseFixture(db) })
 afterAll(async () => { await db?.$client.close() })
 const TERMS_A = 'aaaaaaaa-1111-4111-8111-111111111111'
 const TERMS_B = 'bbbbbbbb-2222-4222-8222-222222222222'
-const actor = { userId: BUYER }
+const actor = { userId: BUYER, capabilities: [] }
 function configured() {
   const config = deps(), original = config.vendors.lockVendors.bind(config.vendors)
   config.vendors = { async lockVendors(tx, ids) { return (await original(tx, ids)).map(vendor => ({ ...vendor,
@@ -65,16 +66,16 @@ describe('purchase original seller settlement sources', () => {
       kind: 'provider', provider: 'fixture', providerRef: 'seller-proof', amountMinor: view.externalMinor, currency: view.currency, settledAt: new Date(),
     } }))
     const parcel = paid.shipments.find(item => item.vendorId === VENDOR_A)!
-    await db.transaction(tx => advanceManualShipment(tx, { userId: OWNER_A, vendorId: VENDOR_A }, { shipmentId: parcel.shipmentId, operationId: 'dispatch', command: { kind: 'dispatch' } }))
-    await db.transaction(tx => advanceManualShipment(tx, { userId: OWNER_A, vendorId: VENDOR_A }, { shipmentId: parcel.shipmentId, operationId: 'reported', command: { kind: 'delivery-reported' } }))
+    await db.transaction(tx => advanceManualShipment(tx, { userId: OWNER_A, capabilities: [], vendorId: VENDOR_A }, { shipmentId: parcel.shipmentId, operationId: 'dispatch', command: { kind: 'dispatch' } }))
+    await db.transaction(tx => advanceManualShipment(tx, { userId: OWNER_A, capabilities: [], vendorId: VENDOR_A }, { shipmentId: parcel.shipmentId, operationId: 'reported', command: { kind: 'delivery-reported' } }))
     expect((await db.transaction(tx => readPurchaseSettlementSource(tx, config, view.id))).sellers[0]?.confirmedAt).toBeNull()
     await db.transaction(tx => advanceManualShipment(tx, actor, { shipmentId: parcel.shipmentId, operationId: 'received', command: { kind: 'confirm-receipt' } }))
     const confirmed = await db.transaction(tx => readPurchaseSettlementSource(tx, config, view.id))
     expect(confirmed.sellers[0]?.confirmedAt).toBeInstanceOf(Date)
     expect(confirmed.sellers[1]?.confirmedAt).toBeNull()
-    const finance = await getOrderFinance(db, { isAdmin: true }, view.orderId)
+    const finance = await getOrderFinance(db, system, view.orderId)
     const item = finance!.items.find(item => item.id === SKU_A)!
-    const refund = await db.transaction(tx => requestOrderRefund(tx, { isAdmin: true }, { orderId: view.orderId,
+    const refund = await db.transaction(tx => requestOrderRefund(tx, system, { orderId: view.orderId,
       operationId: 'seller-refund', items: [{ itemId: item.id, amountMinor: item.totalMinor }] }))
     await db.transaction(tx => claimOrderRefundDispatch(tx, refund.id))
     await db.transaction(tx => recordPurchaseRefundOutcome(tx, config, view.id, refund.id,

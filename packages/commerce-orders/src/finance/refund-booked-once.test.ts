@@ -15,7 +15,7 @@ import { ledger } from '../returns/stripe-refunds.test-support.js'
 
 const PAYMENT = 'pi_3Nispe2eZvKYlo2C00000001', REFUND = 're_3Nispe2eZvKYlo2C00000002'
 const rate = { basisPoints: 1000, jurisdiction: 'test-region', ruleRef: 'test-rule' }
-const admin = { userId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', isAdmin: true }
+const admin = { userId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', capabilities: ['orders.manage'] }
 const db = createPgliteClient({ schema: orderFinanceSchema })
 beforeAll(async () => {
   await pushSchema(db)

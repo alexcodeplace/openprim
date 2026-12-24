@@ -11,8 +11,8 @@ import { quoteShipping, isShippingQuoteError } from '@openprim/commerce-fulfillm
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
 
 const schema = manualFulfillmentDbSchema
-const admin = { isAdmin: true, userId: 'test-administrator' }
-const buyer = { userId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }
+const admin = { userId: 'test-administrator', capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }
+const buyer = { userId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', capabilities: [] }
 const seller = { userId: 'seller-user', vendorId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }
 const address = { line1: '1 Test Street', city: 'Test City', country: 'US', postalCode: '00000' }
 const harness = await startNativeProofDatabase(schema, async db => { await pushOrders(db); await pushFulfillment(db); await pushManualSchema(db) })

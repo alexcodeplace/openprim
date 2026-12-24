@@ -397,19 +397,19 @@ describe('secaudit-fulfillment-* conformance', () => {
     )
 
     await expect(
-      issueDownloadToken(db, userGrant.id, { userId: USER_ID }, storage),
+      issueDownloadToken(db, { userId: USER_ID, capabilities: [] }, userGrant.id, storage),
     ).resolves.toMatchObject({ url: expect.stringContaining('user-track.zip') })
 
     await expect(
-      issueDownloadToken(db, userGrant.id, { userId: OTHER_USER_ID }, storage),
+      issueDownloadToken(db, { userId: OTHER_USER_ID, capabilities: [] }, userGrant.id, storage),
     ).rejects.toSatisfy((error) => isDownloadNotFoundError(error))
 
     await expect(
-      issueDownloadToken(db, guestGrant.id, { guestEmail: 'buyer@example.com' }, storage),
+      issueDownloadToken(db, { guestEmail: 'buyer@example.com' }, guestGrant.id, storage),
     ).resolves.toMatchObject({ url: expect.stringContaining('guest-track.zip') })
 
     await expect(
-      issueDownloadToken(db, guestGrant.id, { guestEmail: 'other@example.com' }, storage),
+      issueDownloadToken(db, { guestEmail: 'other@example.com' }, guestGrant.id, storage),
     ).rejects.toSatisfy((error) => isDownloadNotFoundError(error))
   })
 
@@ -426,7 +426,7 @@ describe('secaudit-fulfillment-* conformance', () => {
     )
 
     await expect(
-      issueDownloadToken(db, grant.id, { userId: OTHER_USER_ID }, storage),
+      issueDownloadToken(db, { userId: OTHER_USER_ID, capabilities: [] }, grant.id, storage),
     ).rejects.toSatisfy(
       (error) =>
         isDownloadNotFoundError(error) &&
@@ -557,7 +557,7 @@ describe('secaudit-fulfillment-* conformance', () => {
     )
 
     await expect(
-      issueDownloadToken(db, grant.id, { userId: OTHER_USER_ID }, storage),
+      issueDownloadToken(db, { userId: OTHER_USER_ID, capabilities: [] }, grant.id, storage),
     ).rejects.toSatisfy((error) => isDownloadNotFoundError(error))
 
     const issuedAuthz = await db.transaction((tx) =>

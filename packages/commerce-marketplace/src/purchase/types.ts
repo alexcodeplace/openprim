@@ -83,7 +83,6 @@ export interface PreparePurchaseInput {
   promotion: { code: string; vendorId: string | null } | null
   credit: { accountId: string; amountMinor: bigint } | null
 }
-export interface PurchaseActor { userId: string; isAdmin?: boolean }
 /** Captured by authenticated visitor middleware, separate from arbitrary purchase JSON. */
 export interface PurchaseAttributionFacts { visitorRef: string; receipts: readonly { programKey: string; receiptId: string }[] }
 export type PurchaseState = 'ready' | 'committed' | 'unknown' | 'paid' | 'cancelled'

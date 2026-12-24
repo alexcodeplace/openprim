@@ -12,7 +12,7 @@ export type { PurchaseErrorCode } from './purchase/errors.js'
 export { purchaseSession, purchaseLine, purchaseDelivery, purchaseProgram, purchaseProgramBudget, purchaseSchema, purchaseDbSchema } from './purchase/schema.js'
 export type { PurchaseDbSchema } from './purchase/schema.js'
 export type { CheckoutCustomerFacts, CheckoutCustomerReader, CheckoutVendorFacts, CheckoutVendorReader, CheckoutTaxRequest,
-  CheckoutTaxPolicy, PurchaseMarket, PurchaseRewardProgram, PurchaseComposition, PreparePurchaseInput, PurchaseActor,
+  CheckoutTaxPolicy, PurchaseMarket, PurchaseRewardProgram, PurchaseComposition, PreparePurchaseInput,
   PurchaseAttributionFacts, PurchaseState, PurchaseLineView, PurchaseShipmentView, PurchaseView, PurchaseChargeDispatch,
   PurchaseOutcome, PurchaseCursor, PurchaseListInput, PurchasePage, PurchaseWorkPage, PurchaseChange, PurchaseChangedEvent,
   PurchaseProgramResults, AdvancePurchaseShipmentInput, PurchaseSellerComponent, PurchaseSellerFacts, PurchaseSettlementFacts } from './purchase/types.js'

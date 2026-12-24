@@ -5,17 +5,18 @@ import { ProgramError, safely } from './errors.js'
 import type { ProgramsDbSchema } from './schema.js'
 import { databaseNow, linkView, lockEnrollment, type LinkRow } from './rows.js'
 import * as validate from './validate.js'
-import type { CreateProgramLinkInput, ListProgramLinksInput, ProgramActor, ProgramLink, ProgramLinkPage, SetProgramLinkActiveInput } from './types.js'
+import type { Actor } from '@openprim/util/actor'
+import type { CreateProgramLinkInput, ListProgramLinksInput, ProgramLink, ProgramLinkPage, SetProgramLinkActiveInput } from './types.js'
 
 function replay(row: LinkRow, input: CreateProgramLinkInput): ProgramLink {
   if (row.programKey !== input.programKey || row.kind !== input.kind || row.targetPath !== input.targetPath) throw new ProgramError('PROGRAM_CONFLICT')
   return linkView(row)
 }
 export async function createProgramLink<S extends ProgramsDbSchema>(
-  tx: PostgresTransaction<S>, requester: ProgramActor, input: CreateProgramLinkInput,
+  tx: PostgresTransaction<S>, requester: Actor, input: CreateProgramLinkInput,
 ): Promise<ProgramLink> {
   getTransactionIdentity(tx)
-  const actor = validate.actor(requester)
+  const actor = validate.person(requester)
   validate.object(input, 'input')
   const copied: CreateProgramLinkInput = { operationId: validate.identifier(input.operationId, 'operationId', 128),
     programKey: validate.identifier(input.programKey, 'programKey', 64), kind: validate.kind(input.kind), targetPath: validate.target(input.targetPath) }
@@ -40,7 +41,7 @@ export async function createProgramLink<S extends ProgramsDbSchema>(
 }
 
 export async function setProgramLinkActive<S extends ProgramsDbSchema>(
-  tx: PostgresTransaction<S>, requester: ProgramActor, input: SetProgramLinkActiveInput,
+  tx: PostgresTransaction<S>, requester: Actor, input: SetProgramLinkActiveInput,
 ): Promise<ProgramLink> {
   getTransactionIdentity(tx)
   const actor = validate.actor(requester)
@@ -65,7 +66,7 @@ export async function setProgramLinkActive<S extends ProgramsDbSchema>(
 }
 
 export async function listProgramLinks<S extends ProgramsDbSchema>(
-  q: Querier<S>, requester: ProgramActor, input: ListProgramLinksInput,
+  q: Querier<S>, requester: Actor, input: ListProgramLinksInput,
 ): Promise<ProgramLinkPage> {
   const actor = validate.actor(requester)
   validate.object(input, 'input')

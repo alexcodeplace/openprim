@@ -2,8 +2,8 @@ import type { Querier, PostgresTransaction } from '@openprim/db'
 import type { CatalogSchema } from '@openprim/commerce-catalog'
 import { getProductById, upsertProduct } from '@openprim/commerce-catalog'
 import type { Product, ProductInput } from '@openprim/commerce-catalog'
-import type { Actor } from '@openprim/commerce-orders'
-import { assertVendorCanSell, requireVendorForActor } from './authz.js'
+import type { Actor } from '@openprim/util/actor'
+import { assertVendorCanSell, managesVendors, requireVendorForActor } from './authz.js'
 import { VendorProductNotFoundError } from './errors.js'
 import type { MarketplaceDbSchema } from './schema.js'
 import type { ProductPatch } from './types.js'
@@ -37,7 +37,7 @@ export async function updateVendorProduct<S extends MarketplaceDbSchema>(
     throw new VendorProductNotFoundError({ productId })
   }
 
-  if (!actor.isAdmin) {
+  if (!managesVendors(actor)) {
     const v = await requireVendorForActor(tx, actor)
     if (v.id !== product.vendorId) {
       throw new VendorProductNotFoundError({ productId })

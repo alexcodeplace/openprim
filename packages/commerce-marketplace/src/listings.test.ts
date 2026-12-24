@@ -1,9 +1,10 @@
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
-import type { Actor } from '@openprim/commerce-orders'
+import type { Actor } from '@openprim/util/actor'
 import { product, pushSchema as pushCatalog } from '@openprim/commerce-catalog'
 import { commitStock, inventoryItem, inventorySchema, pushSchema as pushInventory, reserve } from '@openprim/commerce-inventory'
+import { system } from '@openprim/util/actor'
 import { marketplaceDbSchema } from './schema.js'
 import { pushSchema } from './migrate.js'
 import { applyAsVendor, approveVendor, suspendVendor } from './vendor.js'
@@ -11,7 +12,7 @@ import { createVendorListing, getVendorListing, updateVendorListing, VendorListi
   isVendorListingValidationError, type CreateVendorListingInput, type VendorVariantInput } from './listings.js'
 
 const schema = { ...marketplaceDbSchema, ...inventorySchema }
-const admin: Actor = { isAdmin: true }
+const admin: Actor = system
 
 describe('seller listing composition', () => {
   let db: ReturnType<typeof createPgliteClient<typeof schema>>
@@ -29,10 +30,10 @@ describe('seller listing composition', () => {
     variants: [item()],
   })
   async function seller(status: 'pending' | 'approved' | 'suspended' = 'approved') {
-    const actor = { userId: crypto.randomUUID() }
+    const actor = { userId: crypto.randomUUID(), capabilities: [] }
     const vendor = await db.transaction(tx => applyAsVendor(tx, { ownerUserId: actor.userId, name: 'Seller' }))
-    if (status !== 'pending') await db.transaction(tx => approveVendor(tx, vendor.id, admin))
-    if (status === 'suspended') await db.transaction(tx => suspendVendor(tx, vendor.id, admin))
+    if (status !== 'pending') await db.transaction(tx => approveVendor(tx, admin, vendor.id))
+    if (status === 'suspended') await db.transaction(tx => suspendVendor(tx, admin, vendor.id))
     return { actor, vendorId: vendor.id }
   }
   const create = (actor: Actor, spec = input()) => db.transaction(tx => createVendorListing(tx, actor, spec))
@@ -86,7 +87,7 @@ describe('seller listing composition', () => {
       expect(await db.select().from(product).where(eq(product.slug, spec.product.slug))).toEqual([])
     }
     const s = await seller(), owned = await create(s.actor)
-    await db.transaction(tx => suspendVendor(tx, s.vendorId, admin))
+    await db.transaction(tx => suspendVendor(tx, admin, s.vendorId))
     expect(await getVendorListing(db, s.actor, owned.product.id)).toEqual(owned)
     await expect(db.transaction(tx => updateVendorListing(tx, s.actor, owned.product.id, { patch: { title: 'No' } })))
       .rejects.toMatchObject({ code: 'VENDOR_STATE' })
@@ -148,7 +149,7 @@ describe('seller listing composition', () => {
     const s = await seller(), actor: Actor = { ...s.actor }, spec = input()
     const saved = await db.transaction(async tx => {
       const pending = createVendorListing(tx, actor, spec)
-      actor.userId = crypto.randomUUID(); actor.isAdmin = true
+      actor.userId = crypto.randomUUID(); actor.capabilities = ['vendors.manage']
       spec.product.title = 'Mutated'; spec.variants[0]!.quantityTotal = 999
       spec.variants[0]!.prices[0]!.amount = 9999n
       return pending
