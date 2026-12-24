@@ -1,10 +1,6 @@
 // packages/commerce-catalog-react/src/revive.ts
-import type {
-  Page,
-  Product,
-  Variant,
-  VariantPrice,
-} from '@openprim/commerce-catalog'
+import type { Product, Variant, VariantPrice } from '@openprim/commerce-catalog'
+import type { Page } from '@openprim/util/react'
 import { ProductWireError } from './errors.js'
 
 function asObject(v: unknown, ctx: string): Record<string, unknown> {
@@ -95,26 +91,10 @@ export function reviveProduct(raw: unknown): Product {
   }
 }
 
-function reviveCount(v: unknown, field: string): number {
-  // Counts are JSON-faithful numbers (§3/§5 stringify only Money + Date over the
-  // wire, never counts), so a non-number is corrupt wire — reject it, never
-  // silently coerce ''/null → 0 (the count-analog of the forbidden silent 0n
-  // amount). Number('')/Number(null) are 0 and would pass a bare isFinite.
-  // Non-negative safe integer — same JSON-rounding footgun as amounts (≥2^53).
-  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) {
-    throw new ProductWireError(`reviveProductPage: ${field} must be a non-negative safe integer, got ${String(v)}`)
-  }
-  return v
-}
-
 /** Wire JSON → typed Page<Product>, revival mapped over items. §5 */
 export function reviveProductPage(raw: unknown): Page<Product> {
   const r = asObject(raw, 'reviveProductPage')
   if (!Array.isArray(r.items)) throw new ProductWireError('reviveProductPage: items must be an array')
-  return {
-    items: r.items.map((it) => reviveProduct(it)),
-    total: reviveCount(r.total, 'total'),
-    page: reviveCount(r.page, 'page'),
-    pageSize: reviveCount(r.pageSize, 'pageSize'),
-  }
+  if (r.nextCursor !== null && typeof r.nextCursor !== 'string') throw new ProductWireError('reviveProductPage: nextCursor must be a string or null')
+  return { items: r.items.map((it) => reviveProduct(it)), nextCursor: r.nextCursor }
 }

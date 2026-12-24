@@ -13,10 +13,10 @@ const wire = value => JSON.parse(JSON.stringify(value, (_key, item) => typeof it
 let reads = 0, requests = 0
 function Surface() {
   const state = useSellerSettlement(), account = state.data?.balances[0]
-  return createElement('section', { 'aria-busy': state.busy },
+  return createElement('section', { 'aria-busy': state.pending },
     createElement('p', { role: 'status' }, state.data?.profile?.status ?? 'empty'),
     createElement('output', null, account?.maturedMinor.toString() ?? ''),
-    createElement('button', { disabled: state.busy || state.needsRefresh || state.data?.profile?.status !== 'approved' || account?.account.status !== 'active' }, 'Request payout review'))
+    createElement('button', { disabled: state.pending || state.needsReload || state.data?.profile?.status !== 'approved' || account?.account.status !== 'active' }, 'Request payout review'))
 }
 try {
   const seller = await listing(db), context = await pay(db, await prepare(db, [seller]))

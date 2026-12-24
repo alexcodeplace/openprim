@@ -108,51 +108,16 @@ describe('reviveProduct', () => {
 })
 
 describe('reviveProductPage', () => {
-  it('maps revival over items and carries counts', () => {
-    const page = reviveProductPage({
-      items: [wireProduct(), wireProduct({ id: 'p2', slug: 'mug' })],
-      total: 2, page: 1, pageSize: 20,
-    })
-    expect(page.items).toHaveLength(2)
+  it('turns the JSON of every product, and says where the next page starts', () => {
+    const page = reviveProductPage({ items: [wireProduct(), wireProduct({ id: 'p2', slug: 'mug' })], nextCursor: 'after-p2' })
+    expect(page.items.map(({ id }) => id)).toEqual(['p1', 'p2'])
     expect(page.items[0]!.variants[0]!.prices[0]!.amount).toBe(1999n)
     expect(page.items[1]!.createdAt).toBeInstanceOf(Date)
-    expect(page.total).toBe(2)
-    expect(page.pageSize).toBe(20)
+    expect(page.nextCursor).toBe('after-p2')
+    expect(reviveProductPage({ items: [], nextCursor: null })).toEqual({ items: [], nextCursor: null })
   })
-  it('non-array items → ProductWireError', () => {
-    try { reviveProductPage({ items: 'nope', total: 0, page: 1, pageSize: 20 }) }
-    catch (e) { expect(isProductWireError(e)).toBe(true) }
-  })
-  it('non-number count (empty string / null / coercible) → ProductWireError (no silent 0)', () => {
-    // Number('') and Number(null) are 0; counts are JSON-faithful numbers, so a
-    // non-number is corrupt wire and must throw, never silently become 0 (§5).
-    for (const total of ['', null, 'abc', undefined]) {
-      expect(() => reviveProductPage({ items: [], total, page: 1, pageSize: 20 })).toThrow()
-      try { reviveProductPage({ items: [], total, page: 1, pageSize: 20 }) }
-      catch (e) { expect(isProductWireError(e)).toBe(true) }
-    }
-  })
-  it('accepts total: 0 — a real empty page keeps its 0 count (not coerced away)', () => {
-    const p = reviveProductPage({ items: [], total: 0, page: 1, pageSize: 20 })
-    expect(p.items).toEqual([])
-    expect(p.total).toBe(0)
-    expect(p.page).toBe(1)
-    expect(p.pageSize).toBe(20)
-  })
-  it('negative count → ProductWireError', () => {
-    expect(() => reviveProductPage({ items: [], total: -1, page: 1, pageSize: 20 })).toThrow()
-    try { reviveProductPage({ items: [], total: -1, page: 1, pageSize: 20 }) }
-    catch (e) { expect(isProductWireError(e)).toBe(true) }
-  })
-  it('fractional count → ProductWireError', () => {
-    expect(() => reviveProductPage({ items: [], total: 2, page: 1.5, pageSize: 20 })).toThrow()
-    try { reviveProductPage({ items: [], total: 2, page: 1.5, pageSize: 20 }) }
-    catch (e) { expect(isProductWireError(e)).toBe(true) }
-  })
-  it('unsafe-integer count → ProductWireError', () => {
-    expect(() => reviveProductPage({ items: [], total: 9007199254740992, page: 1, pageSize: 20 })).toThrow()
-    try { reviveProductPage({ items: [], total: 9007199254740992, page: 1, pageSize: 20 }) }
-    catch (e) { expect(isProductWireError(e)).toBe(true) }
+  it.each([[{ items: 'nope', nextCursor: null }], [{ items: [] }], [{ items: [], nextCursor: 2 }], [null]])('refuses %j', (answer) => {
+    expect(() => reviveProductPage(answer)).toThrow(expect.objectContaining({ name: 'ProductWireError' }))
   })
 })
 

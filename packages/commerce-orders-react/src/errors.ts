@@ -9,17 +9,6 @@ import {
   isImmutableFieldError,
 } from '@openprim/commerce-orders/contract'
 
-/** Thrown when an orders hook is used outside <OrdersProvider> (§5). */
-export class OrdersProviderError extends Error {
-  override readonly name = 'OrdersProviderError'
-  constructor(hook: string) {
-    super(`${hook} must be used within <OrdersProvider>`)
-  }
-}
-export function isOrdersProviderError(e: unknown): e is OrdersProviderError {
-  return typeof e === 'object' && e !== null && (e as { name?: string }).name === 'OrdersProviderError'
-}
-
 /** Thrown by reviveOrder/reviveOrderPage on malformed serialized wire input (§3). */
 export class OrderWireError extends Error {
   override readonly name = 'OrderWireError'

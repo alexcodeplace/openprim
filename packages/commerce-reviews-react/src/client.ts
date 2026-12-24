@@ -1,7 +1,3 @@
-import { createContext, useContext } from 'react'
-import type { Review } from '@openprim/commerce-reviews'
-import { ReviewsProviderError } from './errors.js'
-
 export interface ReviewListOpts {
   cursor?: string
   limit?: number
@@ -14,18 +10,11 @@ export interface SubmitReviewWire {
   body?: string | null
 }
 
-export type OptimisticReview = Omit<Review, 'id' | 'userId'> & { id: null; userId?: string }
-
+/** Your routes, as the hooks call them. Each gives back the JSON as it is: the hooks check it and turn the dates into `Date`. */
 export interface ReviewsClient {
+  /** A page of reviews, `{ items, nextCursor }`. */
   listReviews(productId: string, opts?: ReviewListOpts): Promise<unknown>
   getRatingAggregate(productId: string): Promise<unknown>
+  /** Your route reads the user from the session. */
   submitReview(input: SubmitReviewWire): Promise<unknown>
-}
-
-export const ReviewsContext = createContext<ReviewsClient | null>(null)
-
-export function useReviewsClient(hook: string): ReviewsClient {
-  const c = useContext(ReviewsContext)
-  if (!c) throw new ReviewsProviderError(hook)
-  return c
 }
