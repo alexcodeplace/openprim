@@ -45,6 +45,8 @@ async function unitCostOf(
       AND kind = 'adjust'
       AND qty_delta = 0
       AND starts_with(holder_ref, ${`${movement.holderRef}:trueup:`})
+      -- Another movement can have the same reference. Corrections of versions up to 0.1.7 have no ID in it.
+      AND (holder_ref ~ ':trueup:[^:]+:q:' OR strpos(holder_ref, ${`:${movement.id}:q:`}) > 0)
   `)
   const cost = Number(movement.cogsAmount ?? 0) + numericValue(corrections?.total)
   const guess = Number(movement.unitCost ?? 0)

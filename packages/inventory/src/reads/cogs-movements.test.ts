@@ -212,6 +212,17 @@ describe.each(['fifo', 'weighted_average'] as const)('cost of goods and value of
     expect(await books()).toEqual({ cogs: 0, stock: 18 })
   })
 
+  it('a later sale that is reversed changes nothing for one that waits for its goods', async () => {
+    const { receive, sell, reverse, books } = await shop(method)
+    await receive(LOCATION_A, 1, 5, 8)
+    await sell(LOCATION_A, 3, 9, 'waiting')
+    await receive(LOCATION_A, 1, 9, 10)
+    await sell(LOCATION_A, 2, 11, 'cancelled')
+    await reverse('cancelled')
+    // One for 5, one for 9, and one for 5 that is still a guess.
+    expect(await books()).toEqual({ cogs: 19, stock: -5 })
+  })
+
   it('while goods are missing, their cost is missing in the stock, too', async () => {
     const { receive, sell, books } = await shop(method)
     await receive(LOCATION_A, 2, 5, 8)
@@ -252,7 +263,7 @@ describe.each(['fifo', 'weighted_average'] as const)('cost of goods and value of
     await receive(LOCATION_A, 5, 7, 10)
     // Three movements and two corrections.
     expect(await movements()).toHaveLength(5)
-    expect((await books()).stock).toBe(7)
+    expect(await books()).toEqual({ cogs: 14, stock: 7 })
   })
 
   it('a sale that version 0.1.7 corrected is not corrected again', async () => {
@@ -350,12 +361,13 @@ describe('fifo', () => {
       VALUES (${item}, ${crypto.randomUUID()}::uuid, ${receipt}::uuid, 9, 10, '2026-07-04T12:00:00Z')
     `)
 
-    expect([await stockAt(9), await stockAt(13)]).toEqual([15, 72])
+    // At eleven, two were missing: 15 came in, and 25 were booked for the sale.
+    expect([await stockAt(9), await stockAt(11), await stockAt(13)]).toEqual([15, -10, 72])
     const before = await cogsUntil(13)
     await receive(LOCATION_A, 10, 4, 14)
     // The eight that are left for 9 each, and one for 4.
     await sell(LOCATION_A, 9, 15)
     expect((await cogsUntil(15)) - before).toBe(76)
-    expect([await stockAt(9), await stockAt(13), await stockAt(15)]).toEqual([15, 72, 36])
+    expect([await stockAt(9), await stockAt(11), await stockAt(13), await stockAt(15)]).toEqual([15, -10, 72, 36])
   })
 })

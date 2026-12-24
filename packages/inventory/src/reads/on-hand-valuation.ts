@@ -127,7 +127,7 @@ export async function getValuation(
   }))
 
   // From the movements and not from the layers, which only know what is there today. Versions up to 0.1.7 could book a wrong cost for goods that
-  // were sold before they arrived. So for a position that was below zero, the difference to what is really there today is taken off, unless it
+  // were sold before they arrived. Once such a version had corrected a sale, the difference to what is really there today is taken off, unless it
   // comes from rounding.
   const asOf = sql`${input.asOf.toISOString()}::timestamptz`
   const fifoRows = await db.execute(sql`
@@ -137,7 +137,10 @@ export async function getValuation(
              SUM(COALESCE(-cogs_amount, qty_delta * unit_cost, 0)) AS value_today,
              SUM(qty_delta) FILTER (WHERE occurred_at <= ${asOf}) AS qty,
              SUM(COALESCE(-cogs_amount, qty_delta * unit_cost, 0)) FILTER (WHERE occurred_at <= ${asOf}) AS value,
-             COALESCE(BOOL_OR(pending_cost) FILTER (WHERE occurred_at <= ${asOf}), false) AS was_short,
+             SUM(qty_delta) >= 0
+               AND COALESCE(BOOL_OR(pending_cost) FILTER (WHERE occurred_at <= ${asOf}), false)
+               -- Only those versions wrote a correction without the ID of the sale.
+               AND NOT COALESCE(BOOL_OR(holder_ref ~ ':trueup:[^:]+:q:') FILTER (WHERE occurred_at > ${asOf}), false) AS was_short,
              COUNT(*) * 0.0001 + SUM(ABS(qty_delta)) * 0.000001 AS rounding
       FROM stock_movement
       WHERE tenant_id = ${input.tenantId}::uuid
@@ -147,27 +150,19 @@ export async function getValuation(
           SELECT id FROM stock_item WHERE tenant_id = ${input.tenantId}::uuid AND method = 'fifo'
         )
       GROUP BY item_id, location_id
-    ), goods AS (
-      -- Above zero the goods that are there, and below zero the ones that are missing.
-      SELECT layer.item_id, layer.location_id, layer.qty_remaining AS qty, layer.unit_cost, 1 AS side,
-             layer.created_at AS came, receipt.created_at AS posted, layer.id
-      FROM stock_cost_layer AS layer
-      LEFT JOIN stock_movement AS receipt ON receipt.id = layer.receipt_movement_id
-      WHERE layer.tenant_id = ${input.tenantId}::uuid AND layer.qty_remaining > 0
-      UNION ALL
-      SELECT item_id, location_id, -qty_delta, unit_cost, -1, created_at, occurred_at, id
-      FROM stock_movement
-      WHERE tenant_id = ${input.tenantId}::uuid AND pending_cost
     ), newest_first AS (
-      SELECT goods.*, booked.qty_today,
-             SUM(goods.qty) OVER (
-               PARTITION BY goods.item_id, goods.location_id ORDER BY goods.came DESC, goods.posted DESC, goods.id DESC
-             ) - goods.qty AS newer
+      SELECT layer.item_id, layer.location_id, layer.unit_cost, layer.qty_remaining, booked.qty_today,
+             SUM(layer.qty_remaining) OVER (
+               PARTITION BY layer.item_id, layer.location_id ORDER BY layer.created_at DESC, receipt.created_at DESC, layer.id DESC
+             ) - layer.qty_remaining AS newer
       FROM booked
-      JOIN goods ON goods.item_id = booked.item_id AND goods.location_id = booked.location_id AND goods.side = SIGN(booked.qty_today)
-      WHERE booked.was_short
+      JOIN stock_cost_layer AS layer
+        ON layer.tenant_id = ${input.tenantId}::uuid AND layer.item_id = booked.item_id AND layer.location_id = booked.location_id
+      LEFT JOIN stock_movement AS receipt ON receipt.id = layer.receipt_movement_id
+      WHERE booked.was_short AND layer.qty_remaining > 0
     ), really AS (
-      SELECT item_id, location_id, SUM(side * unit_cost * LEAST(qty, GREATEST(0, ABS(qty_today) - newer))) AS value
+      -- Only the newest goods, as many as there are: those versions kept some that were gone.
+      SELECT item_id, location_id, SUM(unit_cost * LEAST(qty_remaining, GREATEST(0, qty_today - newer))) AS value
       FROM newest_first
       GROUP BY item_id, location_id
     )

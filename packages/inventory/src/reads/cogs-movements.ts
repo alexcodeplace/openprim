@@ -34,9 +34,10 @@ export async function getCogs(
     SELECT item_id,
            COALESCE(SUM(COALESCE(cogs_amount, -ROUND(qty_delta * unit_cost, 4))), 0)::numeric AS total
     FROM stock_movement AS movement
-    -- What a correction or a reversal belongs to: its reference, or its ID when it has none.
+    -- What a correction or a reversal belongs to: its reference, or its ID when it has none. Corrections of versions after 0.1.7 have both.
     CROSS JOIN LATERAL (
-      SELECT regexp_replace(split_part(COALESCE(movement.holder_ref, movement.id::text), ':trueup:', 1), '(:reversed)+$', '') AS reference
+      SELECT regexp_replace(split_part(COALESCE(movement.holder_ref, movement.id::text), ':trueup:', 1), '(:reversed)+$', '') AS reference,
+             substring(movement.holder_ref FROM ':trueup:[^:]+:([^:]+):q:') AS corrected
     ) AS original
     WHERE tenant_id = ${input.tenantId}::uuid
       AND occurred_at BETWEEN ${input.from.toISOString()}::timestamptz AND ${input.to.toISOString()}::timestamptz
@@ -56,6 +57,8 @@ export async function getCogs(
                 -- Goods that came in were taken back after they were sold, so the correction belongs to that sale.
                 OR (sale.qty_delta > 0 AND movement.holder_ref LIKE '%:reversed:trueup:%')
               )
+              -- A write-off can have the same reference as a sale.
+              AND (original.corrected IS NULL OR original.corrected = sale.id::text OR movement.holder_ref LIKE '%:reversed:trueup:%')
               AND (
                 sale.holder_ref = original.reference
                 OR (sale.holder_ref IS NULL AND sale.id = CASE
