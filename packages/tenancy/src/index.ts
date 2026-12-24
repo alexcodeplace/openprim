@@ -61,9 +61,9 @@ export type TenancyStore = {
   /**
    * Changes a member who has the status `from` at this moment, and leaves everybody else as they are. An invited one becomes active. A
    * frozen one gets back the status from before, so whoever was only invited still has to be approved. Returns the member as they are
-   * then. Without it, `approveMember` and `unfreezeMember` throw.
+   * then. Without it, `approveMember` and `unfreezeMember` throw. Of `was`, only the role counts here.
    */
-  activateMember?(tenantId: string, userId: string, from: 'pending_approval' | 'frozen'): Promise<Membership>
+  activateMember?(tenantId: string, userId: string, from: 'pending_approval' | 'frozen', was?: Pick<MemberState, 'roleKey'>): Promise<Membership>
   listMembers(tenantId: string): Promise<Membership[]>
   getMembership(tenantId: string, userId: string): Promise<Membership | null>
   /** The active teams in which this user is an active member, by name. Without it, `teamsOf` of `@openprim/tenancy/members` throws. */
@@ -389,10 +389,11 @@ export function createMemoryTenancyStore({ ownerRole = 'owner' }: { ownerRole?: 
       memberships.set(key, updated)
       return updated
     },
-    async activateMember(tenantId, userId, from) {
+    async activateMember(tenantId, userId, from, was) {
       const key = memberKey(tenantId, userId)
       const existing = memberships.get(key)
       if (!existing) throw new NotAMemberError('not a member', tenantId, userId)
+      if (was && existing.roleKey !== was.roleKey) throw new MemberChangedError('this member was changed', tenantId, userId)
       if (existing.status !== from) return existing
       const updated = { ...existing, status: (from === 'frozen' && beforeFreeze.get(key)) || 'active' as const }
       memberships.set(key, updated)

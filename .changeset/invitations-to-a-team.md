@@ -20,4 +20,4 @@ await invitations.accept(secret, { userId, email }) // the user who is signed in
 
 **`dbTenants(tx)`** takes a transaction of your app, so that a change of members is saved together with yours. At the levels `repeatable read` and `serializable` it throws for the changes that the last owner can't make, because two owners could leave at once there.
 
-**If you wrote a `TenancyStore` of your own**, it works as before. `removeMember`, `setMemberRole` and `freezeMember` can take one more argument, `was`, which `createMembers` gives them: change the member only while they are still that.
+**If you wrote a `TenancyStore` of your own**, it works as before. `removeMember`, `setMemberRole`, `freezeMember` and `activateMember` can take one more argument, `was`, which `createMembers` gives them: change the member only while they are still that.

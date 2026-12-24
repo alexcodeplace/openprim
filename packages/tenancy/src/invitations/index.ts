@@ -76,7 +76,7 @@ export type InvitationsOptions<S extends Record<string, unknown> = InvitationsSc
    * `sendWaiting` tries again. Leave it out in a transaction, because an email can't be undone: `sendWaiting` sends it afterwards.
    */
   send?: (email: InvitationEmail) => Promise<unknown>
-  /** How many emails one person may send, whatever team they do it in, because anybody can make more teams: `dbRateLimit` of `@openprim/db/rate-limit`. */
+  /** How many emails one person may send, whatever team they do it in, because anybody can make more teams: `dbRateLimit` of `@openprim/db/rate-limit`. The `system` is not counted. */
   rateLimit: RateLimit
   /**
    * The emails of your users, so that `invite` can say that somebody is in the team already. Whether an address has an account in your app
@@ -220,8 +220,9 @@ export function createInvitations<S extends Record<string, unknown> = Invitation
     return team
   }
 
-  async function countEmail({ userId }: Actor): Promise<void> {
-    if (!(await rateLimit.limit({ key: userId })).success) throw new RateLimitedError()
+  /** The app itself is no person, and all teams together would use up its number. */
+  async function countEmail(actor: Actor): Promise<void> {
+    if (!can(actor, ANYTHING) && !(await rateLimit.limit({ key: actor.userId })).success) throw new RateLimitedError()
   }
 
   async function assertNoMember(tenantId: string, email: string): Promise<void> {

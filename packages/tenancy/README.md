@@ -110,8 +110,8 @@ await invitations.accept(secret, { userId, email }) // the user who is signed in
 - For an address with an open invitation, `invite` changes the role and sends no second email.
 - **An invitation works as long as the one who made it is an active member who may give this role.** When they leave, are frozen or get a lower role, it opens
   nothing. It stays in the list, and works again when another member calls `sendAgain`, or `invite` with the same address.
-- Your own code can invite with `{ ...system, tenantId }`, with `system` from `@openprim/util/actor`. Those rest on nobody. Anybody else who is no active
-  member of the team can't.
+- Your own code can invite with `{ ...system, tenantId }`, with `system` from `@openprim/util/actor`. Those rest on nobody and are not counted
+  by `rateLimit`. Anybody else who is no active member of the team can't invite, and neither can an API key.
 - Nobody can find out who has an account. With `people`, as above but with an `email` for each, `invite` throws `AlreadyMemberError` for a member of this
   team, whom everybody who may invite can see anyway.
 - `send` has failed when it throws, takes longer than a minute, or gives back an `error` or a `Response` that is not ok. The invitation stays, with
@@ -146,7 +146,7 @@ If you have team tables already, implement `TenancyStore` over them:
   invited gets in without an approval.
 - `listTeamsOf` and `handOver` are optional, too. Without them, `teamsOf` and `handOver` of `createMembers` throw. Let `handOver` change both members and
   `ownerId` in one transaction, and look there whether the one who hands over is still an owner.
-- `removeMember`, `setMemberRole` and `freezeMember` get what the member was as `was`. Make it a part of the statement, and throw `MemberChangedError` when
+- `removeMember`, `setMemberRole`, `freezeMember` and `activateMember` get what the member was as `was`. For `activateMember`, only its role counts. Make it a part of the statement, and throw `MemberChangedError` when
   it does not fit any more, so that nobody changes a member who got a higher role a moment ago.
 - Put a unique index on the slug. Without one, a second team with the same slug can be the answer of `getTenantBySlug`.
 

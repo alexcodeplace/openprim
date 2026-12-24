@@ -64,6 +64,9 @@ describe.each([['Postgres', postgres], ['D1', d1], ['the memory', memory]] as co
       await expect(change()).rejects.toMatchObject({ name: 'MemberChangedError', publicError: { status: 409 } })
     }
     await expect(store.removeMember(id, 'ann', { roleKey: 'owner', status: 'frozen' })).rejects.toMatchObject({ name: 'MemberChangedError' })
+    await store.freezeMember(id, 'bob')
+    await expect(store.activateMember!(id, 'bob', 'frozen', seen)).rejects.toMatchObject({ name: 'MemberChangedError' })
+    expect(await store.activateMember!(id, 'bob', 'frozen', { roleKey: 'owner' })).toMatchObject({ status: 'active' })
     expect(await rolesNow()).toEqual({ ann: 'owner', bob: 'owner' })
     await store.removeMember(id, 'bob', { roleKey: 'owner', status: 'active' })
     await expect(store.removeMember(id, 'ann', { roleKey: 'owner', status: 'active' })).rejects.toBeInstanceOf(LastOwnerError)

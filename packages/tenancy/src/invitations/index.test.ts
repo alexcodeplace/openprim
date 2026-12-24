@@ -232,6 +232,8 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('invitations on %s'
     await expect(make().invite(outside, { email: 'new@example.com', roleKey: 'viewer' })).rejects.toMatchObject(DENIED)
     await make().invite({ ...system, tenantId: id }, { email: 'boss@example.com', roleKey: 'owner' })
     await expect(make().sendAgain(outside, (await make().list(outside))[0]!.id)).rejects.toMatchObject(DENIED)
+    // The app itself is no person who is counted.
+    expect(limit).not.toHaveBeenCalled()
     expect(await make().accept(sent[0]!.secret, { userId: 'bea', email: 'boss@example.com' })).toMatchObject({ roleKey: 'owner' })
   })
 

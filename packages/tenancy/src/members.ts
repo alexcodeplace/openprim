@@ -73,14 +73,14 @@ export function createMembers<P extends { userId: string } = { userId: string }>
       return store.freezeMember(tenantId, userId, was)
     },
     async unfreeze(actor, userId) {
-      const { tenantId } = await mayChange(actor, userId)
+      const { tenantId, was } = await mayChange(actor, userId)
       if (!store.activateMember) throw new TypeError('your TenancyStore has no activateMember, so nobody can be let in')
-      return store.activateMember(tenantId, userId, 'frozen')
+      return store.activateMember(tenantId, userId, 'frozen', was)
     },
     async approve(actor, userId) {
-      const { tenantId } = await mayChange(actor, userId)
+      const { tenantId, was } = await mayChange(actor, userId)
       if (!store.activateMember) throw new TypeError('your TenancyStore has no activateMember, so nobody can be let in')
-      const member = await store.activateMember(tenantId, userId, 'pending_approval')
+      const member = await store.activateMember(tenantId, userId, 'pending_approval', was)
       if (member.status === 'frozen') throw new MembershipFrozenError('this member is frozen', tenantId, userId)
       return member
     },

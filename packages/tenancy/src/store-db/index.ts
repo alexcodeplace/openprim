@@ -109,13 +109,14 @@ export function dbTenants<S extends TenantSchema>(client: TransactionalDatabase<
       // Both read the row as it was. Whoever is frozen already keeps what they had.
       frozenFrom: sql`case when ${members.status} = 'frozen' then ${members.frozenFrom} else ${members.status} end`,
     }, { mayLeaveOwners: true, was }),
-    async activateMember(tenantId, userId, from) {
+    async activateMember(tenantId, userId, from, was) {
       // The status is part of the statement, so somebody who is frozen at this moment stays frozen.
       const status = from === 'frozen' ? sql`coalesce(${members.frozenFrom}, 'active')` : 'active'
       const activated = await first(db.update(members).set({ status, frozenFrom: null })
-        .where(and(isMember(tenantId, userId), eq(members.status, from))).returning(membership))
+        .where(and(isMember(tenantId, userId), eq(members.status, from), was && eq(members.roleKey, was.roleKey))).returning(membership))
       const member = activated ?? await first(db.select(membership).from(members).where(isMember(tenantId, userId)))
       if (!member) throw new NotAMemberError('not a member', tenantId, userId)
+      if (!activated && was && member.roleKey !== was.roleKey) throw new MemberChangedError('this member was changed', tenantId, userId)
       return member
     },
     listMembers: async (tenantId) => db.select(membership).from(members).where(eq(members.tenantId, tenantId)).orderBy(members.userId),

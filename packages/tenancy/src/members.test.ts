@@ -88,6 +88,12 @@ describe('members', () => {
       await expect(act(changing(() => store.setMemberRole(id, 'vic', 'owner')))).rejects.toMatchObject({ name: 'MemberChangedError' })
       expect(await store.getMembership(id, 'vic')).toMatchObject({ roleKey: 'owner', status: 'active' })
     }
+    await store.freezeMember(id, 'anna')
+    await store.addMember({ tenantId: id, userId: 'pia', roleKey: 'viewer', status: 'pending_approval' })
+    for (const [userId, status, act] of [['anna', 'frozen', (on: Members) => on.unfreeze(adam, 'anna')], ['pia', 'pending_approval', (on: Members) => on.approve(adam, 'pia')]] as const) {
+      await expect(act(changing(() => store.setMemberRole(id, userId, 'owner')))).rejects.toMatchObject({ name: 'MemberChangedError' })
+      expect(await store.getMembership(id, userId)).toMatchObject({ roleKey: 'owner', status })
+    }
     await expect(changing(() => store.freezeMember(id, 'vic')).leave(vic)).rejects.toMatchObject({ name: 'MemberChangedError' })
     expect(await store.getMembership(id, 'vic')).toMatchObject({ status: 'frozen' })
   })
