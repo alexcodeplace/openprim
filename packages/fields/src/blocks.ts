@@ -900,6 +900,24 @@ function attachRegistryReader(registry: ResolvedFieldBlockRegistry, reader: Fiel
   return registry
 }
 
+/** Looks among the versions that are given first, and reads each other one once. */
+function versionsFirst<Version>(given: readonly (readonly [string, Version])[], read: (key: string, revision: number) => Promise<Version>) {
+  const versions = new Map<string, Promise<Version>>(given.map(([at, version]) => [at, Promise.resolve(version)]))
+  return (key: string, revision: number): Promise<Version> => {
+    const at = `${key}@${revision}`, version = versions.get(at) ?? read(key, revision)
+    versions.set(at, version)
+    return version
+  }
+}
+
+/** The registry as it is once these versions are saved. An import checks its documents before that. */
+export function withImportedVersions(stored: ResolvedFieldBlockRegistry, blocks: readonly FieldBlockDefinitionVersion[], groups: readonly FieldDefinitionVersion[]): ResolvedFieldBlockRegistry {
+  const block = versionsFirst<FieldBlockDefinitionVersion | null>(blocks.map((version) => [`${version.blockKey}@${version.revision}`, version]), (key, revision) => stored.definitions.resolve(key, revision))
+  const registry: ResolvedFieldBlockRegistry = Object.freeze({ ...stored, definitions: Object.freeze({ resolve: block }) })
+  registryFieldResolvers.set(registry, versionsFirst(groups.map((version) => [`${version.groupKey}@${version.revision}`, version]), registryFieldResolver(stored)))
+  return registry
+}
+
 export function parseBlockDocument(input: string, policy: BlockPolicy): BlockDocument {
   validatePolicy(policy)
   const bytes = new TextEncoder().encode(input).byteLength

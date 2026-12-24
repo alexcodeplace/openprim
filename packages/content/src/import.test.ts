@@ -21,10 +21,8 @@ import {
   startContentImport,
   prepareStartContentImportD1,
   prepareResumeContentImportD1 as prepareResumeWith,
-  prepareStagedContentImportGuardD1,
   preparePublishContentImportD1,
   prepareRollbackContentImportD1,
-  estimateRollbackContentImportD1,
   prepareReversePublishedContentImportD1,
   resumeContentImport as resumeWith,
   publishContentImport,
@@ -38,7 +36,7 @@ import {
   type ContentImportLimits,type OnContentImportChange,
   type ContentImportPlan,
   type ContentImportSession,
-} from './index.js'
+} from './import.js'
 import { exportContent } from './export.js'
 
 type WithoutDeps<Args extends unknown[]> = Required<Args> extends [...infer Rest, unknown] ? Rest : never
@@ -196,30 +194,6 @@ describe('native content import',()=>{
     expect(firstRow<{version:number;state:string}>(await pg.db.execute(sql`SELECT version,state FROM content_import_journal WHERE import_id=${session.id}`))).toMatchObject({version:0,state:'validated'})
   })
 
-  it('prepares a deterministic read-only staged guard and rejects stale retained evidence',async()=>{
-    const {pg,manifest,journal,plan,session:start}=await prepare(),initial=firstRow<{payload:unknown}>(await pg.db.execute(sql`SELECT payload FROM content_import_journal WHERE import_id=${start.id}`))!,initialPayload=typeof initial.payload==='string'?JSON.parse(initial.payload):initial.payload
-    await pg.db.execute(sql`UPDATE content_import_journal SET payload=${JSON.stringify({...initialPayload,plan})} WHERE import_id=${start.id}`)
-    const staged=await stageAll(pg,manifest,journal,plan,start),prepared:SQLWrapper[]=[]
-    const db={execute:<Row extends Record<string,unknown>>(query:SQLWrapper)=>pg.db.execute<Row>(query),prepare:<Row=unknown>(query:SQLWrapper)=>{prepared.push(query);return Object.freeze({}) as D1BatchItem<Row>}} as unknown as D1Client<ContentSchema>
-    const stagedCommand=command(plan,staged,'d1:staged-guard:unused')
-    const first=await prepareStagedContentImportGuardD1(db,admin,authorization,staged.id,stagedCommand),second=await prepareStagedContentImportGuardD1(db,admin,authorization,staged.id,stagedCommand)
-    expect(first.items).toHaveLength(1);expect(second.items).toHaveLength(1);expect(prepared).toHaveLength(2);expect(first.result).toEqual(staged);expect(second.result).toEqual(first.result)
-    expect(firstRow<{state:string;version:number;receipts:number}>(await pg.db.execute(sql`SELECT state,version,(SELECT COUNT(*) FROM content_lifecycle_journal WHERE operation_id='d1:staged-guard:unused')::int AS receipts FROM content_import_journal WHERE import_id=${staged.id}`))).toMatchObject({state:'staged',version:Number(staged.journalVersion),receipts:0})
-    const retained=firstRow<{payload:unknown}>(await pg.db.execute(sql`SELECT payload FROM content_import_journal WHERE import_id=${staged.id}`)),retainedPayload=typeof retained.payload==='string'?JSON.parse(retained.payload):retained.payload
-    await pg.db.execute(sql`UPDATE content_import_journal SET payload=${JSON.stringify({...retainedPayload,plan:{...plan,manifestHash:'drifted'}})} WHERE import_id=${staged.id}`)
-    await expect(prepareStagedContentImportGuardD1(db,admin,authorization,staged.id,stagedCommand)).rejects.toMatchObject({code:'integrity'})
-  })
-
-  it('authorizes a staged guard before journal lookup',async()=>{
-    let reads=0
-    const denied:ContentImportAuthorization=Object.freeze({assert:async()=>{throw new Error('denied')}})
-    const db={execute:async()=>{reads++;return []},prepare:<Row=unknown>()=>Object.freeze({}) as D1BatchItem<Row>} as unknown as D1Client<ContentSchema>
-    const fakePlan={planHash:'plan',manifestHash:'manifest',authorizationPolicyVersion:'policy-1',scope:{tenantKey:'tenant-1',typeKeys:['book']},requiredAuthority:[]} as unknown as ContentImportPlan
-    const fakeSession={journalVersion:'1',nextSection:null,nextOffset:0} as ContentImportSession
-    await expect(prepareStagedContentImportGuardD1(db,admin,denied,'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa9',command(fakePlan,fakeSession,'guard:denied'))).rejects.toMatchObject({code:'authorization'})
-    expect(reads).toBe(0)
-  })
-
   it('rejects oversized native D1 planning scope before authorization or database access',async()=>{
     let authorizations=0,reads=0
     const trackingAuthorization:ContentImportAuthorization=Object.freeze({assert:async()=>{authorizations++;return {policyVersion:'policy-1'}}})
@@ -227,31 +201,6 @@ describe('native content import',()=>{
     const manifest=await bundle(),typeKeys=Array.from({length:101},(_,index)=>`type-${index}`)
     await expect(planContentImport(db as never,admin,trackingAuthorization,manifest,{scope:{tenantKey:'tenant-1',typeKeys},conflictPolicy:'mappedReplacement'})).rejects.toMatchObject({code:'limit',field:'scope.typeKeys'})
     expect({authorizations,reads}).toEqual({authorizations:0,reads:0})
-  })
-
-  it('rejects an oversized native D1 scope before authorization or database access',async()=>{
-    let authorizations=0,reads=0,prepares=0
-    const trackingAuthorization:ContentImportAuthorization=Object.freeze({assert:async()=>{authorizations++;return {policyVersion:'policy-1'}}})
-    const db={execute:async()=>{reads++;return []},prepare:<Row=unknown>()=>{prepares++;return Object.freeze({}) as D1BatchItem<Row>}} as unknown as D1Client<ContentSchema>
-    const typeKeys=Array.from({length:101},(_,index)=>`type-${index}`),fakePlan={planHash:'plan',manifestHash:'manifest',authorizationPolicyVersion:'policy-1',scope:{tenantKey:'tenant-1',typeKeys},requiredAuthority:[]} as unknown as ContentImportPlan
-    const fakeSession={journalVersion:'1',nextSection:null,nextOffset:0} as ContentImportSession
-    await expect(prepareStagedContentImportGuardD1(db,admin,trackingAuthorization,'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa9',command(fakePlan,fakeSession,'guard:oversized'))).rejects.toMatchObject({code:'limit',field:'scope.typeKeys'})
-    expect({authorizations,reads,prepares}).toEqual({authorizations:0,reads:0,prepares:0})
-  })
-
-  it('rejects an exact D1 corpus guard that would exceed the per-statement bind ceiling',async()=>{
-    const pg=await fixture(),manifest=await bundle(),typeKeys=['book',...Array.from({length:33},(_,index)=>`type-${index}`)],plan=await pg.db.transaction((tx)=>planContentImport(tx,admin,authorization,manifest,{scope:{tenantKey:'tenant-1',typeKeys},conflictPolicy:'mappedReplacement'})),prepares:SQLWrapper[]=[]
-    const db={execute:<Row extends Record<string,unknown>>(query:SQLWrapper)=>pg.db.execute<Row>(query),prepare:<Row=unknown>(query:SQLWrapper)=>{prepares.push(query);return Object.freeze({}) as D1BatchItem<Row>}} as unknown as D1Client<ContentSchema>
-    await expect(prepareStartContentImportD1(db,admin,authorization,manifest,{plan,staging:{hostSessionId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa8',visibility:'hiddenUntilPublish'},operationId:'d1:start:bind-limit'})).rejects.toMatchObject({code:'limit',field:'d1BindParameters'})
-    expect(prepares).toHaveLength(0)
-  })
-
-  it('rejects a D1 publication plan that exceeds the atomic statement budget',async()=>{
-    const pg=await fixture(),base=await bundle(),revisions=Array.from({length:40},(_,index)=>({...(base.revisions[0] as Record<string,unknown>),id:`22222222-2222-4222-8222-${String(index+1).padStart(12,'0')}`,seq:index+1})),manifest=JSON.parse(JSON.stringify({...base,revisions})) as ContentExportBundle,journal=createDbContentImportJournal(),plan=await pg.db.transaction((tx)=>planContentImport(tx,admin,authorization,manifest,{scope:{tenantKey:'tenant-1',typeKeys:['book']},conflictPolicy:'mappedReplacement'}))
-    const start=await pg.db.transaction((tx)=>startContentImport(tx,admin,journal,authorization,manifest,{plan,staging:{hostSessionId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa6',visibility:'hiddenUntilPublish'},operationId:'budget:start'})),staged=await stageAll(pg,manifest,journal,plan,start)
-    const db={execute:<Row extends Record<string,unknown>>(query:SQLWrapper)=>pg.db.execute<Row>(query),prepare:<Row=unknown>()=>Object.freeze({}) as D1BatchItem<Row>} as unknown as D1Client<ContentSchema>
-    await expect(preparePublishContentImportD1(db,admin,authorization,staged.id,command(plan,staged,'budget:publish'))).rejects.toMatchObject({code:'limit',field:'d1Statements'})
-    expect(firstRow<{state:string;receipts:number}>(await pg.db.execute(sql`SELECT state,(SELECT COUNT(*) FROM content_lifecycle_journal WHERE operation_id='budget:publish')::int AS receipts FROM content_import_journal WHERE import_id=${staged.id}`))).toMatchObject({state:'staged',receipts:0})
   })
 
   it('prepares D1 publication without exposing success or mutating before the host batch',async()=>{
@@ -280,15 +229,6 @@ describe('native content import',()=>{
     expect(firstRow<{state:string;entries:number;receipts:number}>(await pg.db.execute(sql`SELECT state,(SELECT COUNT(*) FROM content_entries)::int AS entries,(SELECT COUNT(*) FROM content_lifecycle_journal WHERE operation_id='d1:reverse:1')::int AS receipts FROM content_import_journal WHERE import_id=${published.id}`))).toMatchObject({state:'published',entries:1,receipts:0})
   })
 
-  it('reports exact conservative D1 rollback preflight and contribution metadata without mutation',async()=>{
-    const {pg,manifest,journal,plan,session:start}=await prepare(),applying=await pg.db.transaction((tx)=>resumeContentImport(tx,admin,journal,authorization,manifest,start.id,command(plan,start,'d1:estimate:resume')))
-    const db={execute:<Row extends Record<string,unknown>>(query:SQLWrapper)=>pg.db.execute<Row>(query),prepare:<Row=unknown>(query:SQLWrapper)=>Object.freeze({query}) as unknown as D1BatchItem<Row>} as unknown as D1Client<ContentSchema>
-    const rollbackCommand=command(plan,applying,'d1:estimate:rollback'),first=await estimateRollbackContentImportD1(db,admin,authorization,applying,rollbackCommand),second=await estimateRollbackContentImportD1(db,admin,authorization,applying,rollbackCommand)
-    expect(first).toEqual(second);expect(first).toMatchObject({preflightQueries:3,contributionItems:8});expect(first.coordinateHash).toMatch(/^[0-9a-f]{64}$/)
-    expect(firstRow<{state:string;version:number;receipts:number}>(await pg.db.execute(sql`SELECT state,version,(SELECT COUNT(*) FROM content_lifecycle_journal WHERE operation_id='d1:estimate:rollback')::int AS receipts FROM content_import_journal WHERE import_id=${applying.id}`))).toMatchObject({state:'applying',version:Number(applying.journalVersion),receipts:0})
-    await expect(estimateRollbackContentImportD1(db,admin,authorization,{...applying,nextOffset:applying.nextOffset+1},rollbackCommand)).rejects.toMatchObject({code:'stale-journal'})
-  })
-
   it('prepares D1 rollback as an atomic terminal result without exposing it before commit',async()=>{
     const {pg,manifest,journal,plan,session:start}=await prepare(),applying=await pg.db.transaction((tx)=>resumeContentImport(tx,admin,journal,authorization,manifest,start.id,command(plan,start,'d1:rollback:resume'))),prepared:SQLWrapper[]=[]
     const db={execute:<Row extends Record<string,unknown>>(query:SQLWrapper)=>pg.db.execute<Row>(query),prepare:<Row=unknown>(query:SQLWrapper)=>{prepared.push(query);return Object.freeze({}) as D1BatchItem<Row>}} as unknown as D1Client<ContentSchema>
@@ -300,15 +240,16 @@ describe('native content import',()=>{
     expect(firstRow<{state:string;version:number;batches:number}>(await pg.db.execute(sql`SELECT state,version,jsonb_array_length(payload->'batches')::int AS batches FROM content_import_journal WHERE import_id=${applying.id}`))).toMatchObject({state:'applying',version:Number(applying.journalVersion),batches:1})
   })
 
-  it('enforces the native D1 statement budget before publish or reverse arrays are materialized',async()=>{
-    const budgetWorker=new Miniflare({modules:true,script:'export default { fetch(){ return new Response("ok") } }',d1Databases:{ACCEPTED:'00000000-0000-4000-8000-000000000040',REJECTED:'00000000-0000-4000-8000-000000000041',EXACT:'00000000-0000-4000-8000-000000000042',OVER:'00000000-0000-4000-8000-000000000043'}})
+  it('says before it starts how many statements an import takes on D1, and prepares exactly that many',async()=>{
+    const budgetWorker=new Miniflare({modules:true,script:'export default { fetch(){ return new Response("ok") } }',d1Databases:{ACCEPTED:'00000000-0000-4000-8000-000000000040',REJECTED:'00000000-0000-4000-8000-000000000041',EXACT:'00000000-0000-4000-8000-000000000042'}})
     d1Workers.push(budgetWorker)
     const acceptedFixture=await d1Fixture({worker:budgetWorker,database:'ACCEPTED'}),acceptedManifest=await budgetBundle(17,3),acceptedPlan=await d1Plan(acceptedFixture.client,acceptedManifest),acceptedStaged=await d1StartAndStage(acceptedFixture.client,acceptedManifest,acceptedPlan,'40'),acceptedCounter={prepared:0}
     const acceptedPublish=await preparePublishContentImportD1(countingD1(acceptedFixture.client,acceptedCounter),admin,authorization,acceptedStaged.id,command(acceptedPlan,acceptedStaged,'budget:publish:49'))
     expect(acceptedPublish.items).toHaveLength(50);expect(acceptedCounter.prepared).toBe(50)
 
-    const rejectedFixture=await d1Fixture({worker:budgetWorker,database:'REJECTED'}),rejectedManifest=await budgetBundle(18,2),rejectedPlan=await d1Plan(rejectedFixture.client,rejectedManifest),rejectedStaged=await d1StartAndStage(rejectedFixture.client,rejectedManifest,rejectedPlan,'41'),rejectedCounter={prepared:0}
-    await expect(preparePublishContentImportD1(countingD1(rejectedFixture.client,rejectedCounter),admin,authorization,rejectedStaged.id,command(rejectedPlan,rejectedStaged,'budget:publish:51'))).rejects.toMatchObject({code:'limit',field:'d1Statements'})
+    const rejectedFixture=await d1Fixture({worker:budgetWorker,database:'REJECTED'}),rejectedManifest=await budgetBundle(0,450),rejectedPlan=await d1Plan(rejectedFixture.client,rejectedManifest),rejectedCounter={prepared:0}
+    await expect(prepareStartContentImportD1(countingD1(rejectedFixture.client,rejectedCounter),admin,authorization,rejectedManifest,{plan:rejectedPlan,staging:{hostSessionId:uuidFor(999),visibility:'hiddenUntilPublish'},operationId:'budget:start'}))
+      .rejects.toMatchObject({code:'limit',field:'file',detail:expect.stringMatching(/undoing it takes 9\d\d of 900 statements/)})
     expect(rejectedCounter.prepared).toBe(0)
 
     const exactFixture=await d1Fixture({worker:budgetWorker,database:'EXACT'}),exactManifest=await budgetBundle(12,0)
@@ -327,12 +268,6 @@ describe('native content import',()=>{
     await exactFixture.client.batch(exactReverse.items)
     expect(await exactFixture.client.execute(sql`SELECT term_id FROM content_entry_terms WHERE entry_id = ${entryId}`))
       .toEqual([{ term_id: retainedTerm }])
-
-    const overFixture=await d1Fixture({worker:budgetWorker,database:'OVER'}),overManifest=await budgetBundle(13,0),overPlan=await d1Plan(overFixture.client,overManifest),overStaged=await d1StartAndStage(overFixture.client,overManifest,overPlan,'43'),overPublish=await preparePublishContentImportD1(overFixture.client as never,admin,authorization,overStaged.id,command(overPlan,overStaged,'budget:reverse:publish:51'))
-    await overFixture.client.batch(overPublish.items)
-    const overReversePlan=await planPublishedContentImportReverseD1(overFixture.client as never,admin,authorization,overPublish.result.id,{scope:overPlan.scope,requiredAuthority:overPlan.requiredAuthority,expectedPolicyVersion:overPlan.authorizationPolicyVersion}),overCounter={prepared:0},overReverseCommand={...command(overPlan,overPublish.result,'budget:reverse:51'),expectedReversePlanHash:overReversePlan.reversePlanHash,expectedPublishedCorpusVersion:overReversePlan.publishedCorpusVersion}
-    await expect(prepareReversePublishedContentImportD1(countingD1(overFixture.client,overCounter),admin,authorization,overReversePlan,overReverseCommand)).rejects.toMatchObject({code:'limit',field:'d1Statements'})
-    expect(overCounter.prepared).toBe(0)
   },60_000)
 
   it('fails D1 start and resume atomically when their exact pre-state corpus changes after preparation',async()=>{

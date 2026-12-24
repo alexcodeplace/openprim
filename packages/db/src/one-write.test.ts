@@ -4,7 +4,7 @@ import { sql, type SQLWrapper } from 'drizzle-orm'
 import { drizzle as drizzleNeonHttp } from 'drizzle-orm/neon-http'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fromDrizzle } from './index.js'
-import { batchOnce, together, writeOnce } from './one-write.js'
+import { batchOnce, ChangedWhileReadingError, readTogether, together, writeOnce } from './one-write.js'
 import { createPgliteClient } from './postgres/pglite.js'
 import { createD1Client, isD1BatchError, type D1Client } from './sqlite/d1.js'
 
@@ -141,5 +141,18 @@ describe('writeOnce on D1', () => {
     expect(await writeOnce(db, {}, take())).toBe(-1)
     expect(batch).not.toHaveBeenCalled()
     batch.mockRestore()
+  })
+
+  it('reads until two readings agree, also when a part of it reads like that itself', async () => {
+    await db.execute(sql`UPDATE stock SET pieces = 3 WHERE id = 'cup'`)
+    const change = () => db.execute(sql`UPDATE stock SET pieces = pieces + 1 WHERE id = 'cup'`)
+    const read = vi.fn(async (client: Reads) => ({ pieces: await piecesOf(client), names: await names(client) }))
+    expect(await readTogether(db, async (client) => {
+      const result = await readTogether(client, read)
+      if (read.mock.calls.length === 1) await change()
+      return result
+    })).toEqual({ pieces: 4, names: ['cup'] })
+    expect(read).toHaveBeenCalledTimes(3)
+    await expect(readTogether(db, async (client) => { await change(); return piecesOf(client) })).rejects.toThrow(ChangedWhileReadingError)
   })
 })

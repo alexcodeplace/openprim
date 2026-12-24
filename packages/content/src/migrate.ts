@@ -17,7 +17,14 @@ import { contentEntries, contentEntryTerms, contentStatusDefinitions, contentTer
 
 export type { Actor } from '@openprim/util/actor'
 export type { Sanitize } from './model.js'
-export { ContentMigrateError, exportContent, type ContentArchive, type ContentArchiveEntry, type ContentExportOptions, type ContentMigrateErrorCode } from './export.js'
+export { ContentMigrateError, exportContent, type ContentArchive, type ContentArchiveEntry, type ContentExportOptions, type ContentMigrateErrorCode, type ExportFieldsOptions } from './export.js'
+export {
+  previewImport, startImport, getImport, continueImport, publishImport, undoImport,
+  type ImportFieldsOptions, type ImportJob, type ImportOptions, type ImportPreview, type StartImportOptions,
+} from './transfer.js'
+export {
+  ContentImportError, type ContentImportAuthorization, type ContentImportAuthorizationInput, type ContentImportErrorCode, type ContentImportLifecycleEvent, type OnContentImportChange,
+} from './import.js'
 
 export interface ContentImportReport {
   imported: number
@@ -410,6 +417,7 @@ export async function importContent(
   if (archive.entries.length > MAX_ENTRIES) {
     throw new ContentMigrateError(`archive exceeds ${MAX_ENTRIES} entries`)
   }
+  if (archive.fields) throw new ContentMigrateError('the file has fields. Bring it with startImport, or take `fields` out of the file')
   if (mode !== 'replace') return runImport(db, archive, { actor, mode, sanitize })
   assertTransactional(db)
   return db.transaction(async (tx) => {

@@ -3,15 +3,15 @@
  */
 import { Miniflare } from 'miniflare'
 import { afterEach, expect, it } from 'vitest'
-import { createD1Client, type D1BatchItem } from '@openprim/db/sqlite/d1'
+import { createD1Client } from '@openprim/db/sqlite/d1'
 import { createEntry, listRevisions, pushSchema as pushContent, registerContentTypes, type Actor, type ContentDb } from '@openprim/content'
 import { loadEntry, restoreEntryVersion, saveEntry } from '@openprim/content/fields'
 import {
-  canonicalFieldGroupHash, canonicalFieldsMigrationHash, createFieldTypeRegistry, defineFieldGroup, generateFieldsHeadlessSchema, getValues, isFieldsImportError,
-  parseFieldsImport, planFieldsImportD1, planPublishedFieldsImportReverseD1, preparePublishFieldsImportD1, prepareResumeFieldsImportD1,
-  prepareReversePublishedFieldsImportD1, prepareStartFieldsImportD1, pushSchema as pushFields, registerFieldGroups, setValues,
-  type FieldGroup, type FieldsDb, type FieldsImportCommand, type FieldsImportJournal, type FieldsImportRemappers, type FieldsSchema,
+  generateFieldsHeadlessSchema, getValues, pushSchema as pushFields, registerFieldGroups, setValues, type FieldGroup, type FieldsDb, type FieldsSchema,
 } from '@openprim/fields'
+import {
+  continueFieldsImport, exportFields, isFieldsImportError, previewFieldsImport, publishFieldsImport, startFieldsImport, undoFieldsImport, type FieldsExportManifest,
+} from '@openprim/fields/migrate'
 
 const group: FieldGroup = {
   key: 'profile', title: 'Profile', active: true, location: [[{ parameter: 'entityType', operator: 'eq', value: 'content' }]],
@@ -59,35 +59,21 @@ it('saves the entry together with its fields, or neither, and goes back', async 
 })
 
 it('takes in values from another site, and gives back the old ones', async () => {
-  const { client, entry, headline } = await site()
-  const registry = createFieldTypeRegistry(), limits = { maxBytes: 100_000, maxDefinitions: 100, maxEntities: 100, maxRevisions: 100, maxBlockNodes: 100, maxDepth: 12 }
-  const version = { groupKey: 'profile', revision: 1, canonicalHash: await canonicalFieldGroupHash(group), definition: group, createdAt: '2026-08-23T06:00:00.000Z', origin: 'db' }
-  const file = {
-    version: 1, definitions: { groups: [group], versions: [version], optionsPages: [], blocks: [], blockVersions: [] }, omissions: [],
-    entities: [{ sourceRef: { entityType: 'content', entityId: entry.id }, values: { profile: { headline: 'Imported' } }, definitionVersions: { profile: 1 } }],
-  }
-  const parse = (content: unknown) => parseFieldsImport(new TextEncoder().encode(JSON.stringify(content)), limits, registry)
-  await expect(parse({ ...file, passwordCredential: 'x' })).rejects.toSatisfy(isFieldsImportError)
+  const from = await site(), options = { authorization: context.authorization }
+  await setValues(from.db, author, { type: 'content', id: from.entry.id }, { profile: { headline: 'Imported' } })
+  const file = JSON.parse(JSON.stringify(await exportFields(from.db, author, { records: [{ type: 'content', id: from.entry.id }] }, options))) as FieldsExportManifest
+  await worker!.dispose()
 
-  const code = { version: 'v1', groups: [defineFieldGroup(group)], optionsPages: [], blocks: [] }
-  const snapshot = { ...code, canonicalHash: await canonicalFieldsMigrationHash(code) }
-  const same = async <T>(value: T) => value
-  const remappers: FieldsImportRemappers = { entity: same, user: same, media: same, term: same, reusableBlock: same }
-  const plan = await planFieldsImportD1(client, { tenantKey: 'site', entityTypes: ['content'] }, await parse(file), 'replaceMapped', remappers, registry, snapshot, context)
-  const command = (journal?: FieldsImportJournal): FieldsImportCommand => ({
-    operationId: crypto.randomUUID(), expectedPlanId: plan.planId, expectedManifestHash: plan.manifestHash, scope: plan.scope,
-    expectedJournalVersion: journal?.version ?? null, expectedSection: journal?.nextSection ?? null, expectedOffset: journal?.nextOffset ?? null,
-  })
-  const save = async ({ items, result }: { items: readonly [D1BatchItem, ...D1BatchItem[]]; result: FieldsImportJournal }) => { await client.batch(items); return result }
-
-  let journal = await save(await prepareStartFieldsImportD1(client, plan, { hostSessionId: crypto.randomUUID(), visibility: 'hiddenUntilPublish' }, command(), registry, snapshot, context))
-  while (journal.state !== 'staged') journal = await save(await prepareResumeFieldsImportD1(client, journal.importId, 50, command(journal), registry, snapshot, context))
+  const { db, entry, headline } = await site()
+  // The entry has another id here.
+  const input = { file, onConflict: 'replace', remap: { entity: async (ref: { entityType: string }) => ({ ...ref, entityId: entry.id }) } } as const
+  await expect(previewFieldsImport(db, author, { ...input, file: { ...file, passwordCredential: 'x' } as FieldsExportManifest }, options)).rejects.toSatisfy(isFieldsImportError)
+  expect((await previewFieldsImport(db, author, input, options)).counts).toMatchObject({ entities: 1 })
+  let job = await startFieldsImport(db, author, input, options)
+  while (job.state === 'applying') job = await continueFieldsImport(db, author, { id: job.id }, options)
   expect(await headline()).toEqual({ profile: { headline: 'Before' } })
-  journal = await save(await preparePublishFieldsImportD1(client, journal.importId, command(journal), registry, snapshot, context))
+  await publishFieldsImport(db, author, { id: job.id }, options)
   expect(await headline()).toEqual({ profile: { headline: 'Imported' } })
-
-  const reverse = await planPublishedFieldsImportReverseD1(client, journal.importId, plan.scope, registry, snapshot, context)
-  await save(await prepareReversePublishedFieldsImportD1(client, reverse,
-    { ...command(journal), expectedReversePlanId: reverse.reversePlanId, expectedPublishedValueCorpusVersion: reverse.publishedValueCorpusVersion }, registry, snapshot, context))
+  expect(await undoFieldsImport(db, author, { id: job.id }, options)).toEqual({ id: job.id, state: 'undone' })
   expect(await headline()).toEqual({ profile: { headline: 'Before' } })
 }, 30_000)
