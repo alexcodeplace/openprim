@@ -13,6 +13,8 @@ beforeAll(async () => {
   harness = await startNativeProofDatabase(schema, async db => { await db.execute(sql`CREATE TABLE node_pg_probe (id text PRIMARY KEY, value integer NOT NULL)`) })
   database = nodePg(harness.pool, schema)
 })
+/** The harness listens on a socket in a directory of its own. */
+const address = () => `postgres://test@localhost:5432/postgres?host=${encodeURIComponent(String(harness.pool.options.host))}`
 afterAll(async () => { if (harness) await harness.stop() })
 describe('native node-postgres adapter', () => {
   it('gives plain rows and the portable branded transaction contract', async () => {
@@ -50,6 +52,28 @@ describe('native node-postgres adapter', () => {
     })).rejects.toBeDefined()
     expect(await database.select().from(probe).where(eq(probe.id, 'caught-failure'))).toEqual([])
     expect((await harness.pool.query('SELECT 1::integer AS value')).rows[0]?.value).toBe(1)
+  })
+  it('ends the pool that it opened, also when asked twice, and leaves a pool of yours open', async () => {
+    const own = nodePg(address(), schema)
+    expect(await own.execute(sql`SELECT 1::integer AS value`)).toEqual([{ value: 1 }])
+    await Promise.all([own.close(), own.close()])
+    await own.close()
+    await expect(own.execute(sql`SELECT 1`)).rejects.toThrow()
+    await database.close()
+    expect(await database.execute(sql`SELECT 1::integer AS value`)).toEqual([{ value: 1 }])
+  })
+  it('goes on after a connection broke in the middle of a transaction', async () => {
+    const own = nodePg(address(), schema)
+    try {
+      // Without a listener for it, the broken connection would be an unhandled error and end the process.
+      await expect(own.transaction(async tx => {
+        const [row] = await tx.execute<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`)
+        await harness.pool.query('SELECT pg_terminate_backend($1)', [row!.pid])
+        await new Promise(resolve => setTimeout(resolve, 200))
+        await tx.execute(sql`SELECT 1`)
+      })).rejects.toBeDefined()
+      expect(await own.execute(sql`SELECT 1::integer AS value`)).toEqual([{ value: 1 }])
+    } finally { await own.close() }
   })
   it('rejects invalid configuration and recognizes only its safe structural error identity', () => {
     expect(() => nodePg(null as unknown as typeof harness.pool, schema)).toThrow(NodePgConfigurationError)

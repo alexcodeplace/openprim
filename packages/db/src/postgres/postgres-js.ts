@@ -14,6 +14,8 @@ export function postgresJs<S extends Schema>(url: string, schema?: S, { logger }
   /** Drizzle's query logger. It also receives the bound parameter values. */
   logger?: Logger | undefined
 } = {}): PostgresJsClient<S> {
+  // Without an address, the driver would look for a database on this computer.
+  if (typeof url !== 'string' || url.trim() === '') throw new TypeError('postgresJs needs the address of your database as text')
   const client = postgres(url)
   return withTransactionIdentity(drizzle(client, { schema, logger })) as unknown as PostgresJsClient<S>
 }

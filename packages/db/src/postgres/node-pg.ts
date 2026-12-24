@@ -6,7 +6,7 @@ import { withTransactionIdentity, type Executes } from '../transaction.js'
 
 export type NodePgTransactionalDatabase<S extends Schema> = Omit<NodePgDatabase<S>, 'transaction' | 'execute'> & Executes & {
   transaction: TransactionalDatabase<S>['transaction']
-  /** Ends the pool that nodePg opened for an address. A pool of your own stays open. */
+  /** Ends the pool that nodePg opened for an address, also when you call it twice. A pool of your own stays open. */
   close(): Promise<void>
 }
 export type NodePgOptions = {
@@ -39,7 +39,10 @@ export function nodePg<S extends Schema>(urlOrPool: string | Pool, schema: S, op
   const pool = isUrl ? new Pool({ connectionString: urlOrPool }) : urlOrPool
   // Without a listener, a connection that breaks while nobody uses it would end the process.
   if (isUrl) pool.on('error', onError)
+  // The same while a transaction uses it. The next query of the transaction fails.
+  if (isUrl) pool.on('connect', (client) => { client.on('error', () => undefined) })
   const db = withTransactionIdentity(drizzle(pool, { schema, logger }))
-  const close = async () => { if (isUrl) await pool.end() }
+  let closing: Promise<void> | undefined
+  const close = async () => { if (isUrl) await (closing ??= pool.end()) }
   return Object.assign(db, { close }) as unknown as NodePgTransactionalDatabase<S>
 }

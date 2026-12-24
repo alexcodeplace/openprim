@@ -10,6 +10,13 @@ const mocks = vi.hoisted(() => ({
 vi.mock('postgres', () => ({ default: mocks.postgres }))
 vi.mock('drizzle-orm/postgres-js', () => ({ drizzle: mocks.drizzle }))
 
+it('refuses options in the place of the address, and an address that is missing', () => {
+  for (const url of [{ connectionString: 'postgres://test' }, undefined, ''] as unknown as string[]) {
+    expect(() => postgresJs(url)).toThrow('postgresJs needs the address of your database as text')
+  }
+  expect(mocks.postgres).not.toHaveBeenCalled()
+})
+
 it('wraps postgres-js transactions with normalized callback capabilities', async () => {
   const raw = {
     execute: vi.fn(async () => [{ value: 1 }]),
