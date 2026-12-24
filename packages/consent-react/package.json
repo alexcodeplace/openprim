@@ -1,0 +1,63 @@
+{
+  "name": "@openprim/consent-react",
+  "version": "0.0.0",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "description": "Cookie consent banner and hook for React, with a button to reject all next to the one to accept all.",
+  "homepage": "https://openprim.net/packages/consent-react",
+  "keywords": [
+    "cookie-banner",
+    "cookie-consent",
+    "consent-banner",
+    "gdpr",
+    "eprivacy",
+    "react",
+    "react-hooks",
+    "typescript"
+  ],
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/openprim/openprim.git",
+    "directory": "packages/consent-react"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@openprim/consent": "workspace:^"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "devDependencies": {
+    "@testing-library/react": "catalog:",
+    "@tooling/tsdown-config": "workspace:*",
+    "@tooling/vitest-config": "workspace:^",
+    "@types/node": "22.20.1",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "jsdom": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "tsdown": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

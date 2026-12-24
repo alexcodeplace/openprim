@@ -741,6 +741,36 @@
         }
       ]
     },
+    "@openprim/consent": {
+      "version": "0.0.0",
+      "directory": "packages/consent",
+      "description": "Cookie consent for TypeScript apps: read what a visitor agreed to and check that it still counts, on the server and in the browser.",
+      "deps": [],
+      "subpaths": [
+        {
+          "name": "."
+        },
+        {
+          "name": "policy"
+        }
+      ]
+    },
+    "@openprim/consent-react": {
+      "version": "0.0.0",
+      "directory": "packages/consent-react",
+      "description": "Cookie consent banner and hook for React, with a button to reject all next to the one to accept all.",
+      "deps": [
+        "@openprim/consent"
+      ],
+      "peer": [
+        "react"
+      ],
+      "subpaths": [
+        {
+          "name": "."
+        }
+      ]
+    },
     "@openprim/content": {
       "version": "0.5.1",
       "directory": "packages/content",
@@ -770,9 +800,6 @@
           "name": "migrate"
         },
         {
-          "name": "privacy"
-        },
-        {
           "name": "schema"
         },
         {
@@ -799,9 +826,6 @@
       "subpaths": [
         {
           "name": "."
-        },
-        {
-          "name": "consent"
         }
       ]
     },

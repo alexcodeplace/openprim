@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
+  isConsentCurrent,
   parseConsent,
   type ConsentCategory,
   type ConsentState,
-} from '@openprim/content/privacy'
+} from '@openprim/consent'
 
 /**
  * Persistence seam for consent. Sync (localStorage/cookie are sync) — an async seam would force
@@ -44,34 +45,25 @@ export function createLocalStorageConsentStorage(key: string = DEFAULT_KEY): Con
 export interface UseConsentOptions {
   /** The CONFIGURED policy version. Stored consent whose version ≠ this is treated as absent (re-prompt). */
   version: string
-  /** After this many months the visitor is asked again. */
+  /** After this many months the visitor is asked again. 12 when you leave it out, `Infinity` for never. */
   maxAgeMonths?: number
   /** Defaults to a localStorage-backed store. */
   storage?: ConsentStorage
 }
 
-const DEFAULT_MAX_AGE_MONTHS = 12
-
-/** A date that can't be read, or that is in the future, counts as too old. */
-function isTooOld(recordedAt: string, months: number): boolean {
-  const until = new Date(recordedAt), now = new Date()
-  if (!(until <= now)) return true
-  until.setUTCMonth(until.getUTCMonth() + months)
-  return until <= now
-}
-
 export interface UseConsentResult {
   /** false during SSR + first client render; true after the mount effect (prevents hydration mismatch). */
   ready: boolean
-  /** version-matched stored consent, else null. */
+  /** The stored choice while it still counts, else null. */
   consent: ConsentState | null
   save(categories: Record<ConsentCategory, boolean>): ConsentState
-  acceptAll(): ConsentState
+  /** Says yes to the categories that the visitor was shown, and no to the others. All of them when you leave it out. */
+  acceptAll(shown?: ConsentCategory[]): ConsentState
   rejectAll(): ConsentState
 }
 
-/** Read + parse + version-gate. Fail-safe: any throw or mismatch → null (no-consent), never a crash. */
-function readStored(storage: ConsentStorage, version: string, maxAgeMonths: number): ConsentState | null {
+/** The stored choice while it still counts. Storage that fails, or a value that can't be read, is no choice. */
+function readStored(storage: ConsentStorage, version: string, maxAgeMonths?: number): ConsentState | null {
   let raw: string | null
   try {
     raw = storage.load()
@@ -86,13 +78,11 @@ function readStored(storage: ConsentStorage, version: string, maxAgeMonths: numb
     return null
   }
   const state = parseConsent(parsed)
-  if (state == null) return null
-  // Version gate lives HERE — parseConsent returns whatever version is stored, it does not compare.
-  return state.version === version && !isTooOld(state.recordedAt, maxAgeMonths) ? state : null
+  return state && isConsentCurrent(state, { version, maxAgeMonths }) ? state : null
 }
 
 export function useConsent(options: UseConsentOptions): UseConsentResult {
-  const { version, maxAgeMonths = DEFAULT_MAX_AGE_MONTHS } = options
+  const { version, maxAgeMonths } = options
   // Stable storage instance; lazy initializer runs once, no localStorage touch at construction.
   const [storage] = useState<ConsentStorage>(
     () => options.storage ?? createLocalStorageConsentStorage(),
@@ -114,7 +104,11 @@ export function useConsent(options: UseConsentOptions): UseConsentResult {
         recordedAt: new Date().toISOString(),
         version,
       }
-      storage.save(JSON.stringify(state))
+      try {
+        storage.save(JSON.stringify(state))
+      } catch {
+        // The choice counts until the page is left, and the visitor is asked again on the next one.
+      }
       setConsent(state)
       return state
     },
@@ -126,7 +120,13 @@ export function useConsent(options: UseConsentOptions): UseConsentResult {
     [persist],
   )
   const acceptAll = useCallback(
-    () => persist({ necessary: true, analytics: true, marketing: true, preferences: true }),
+    (shown: ConsentCategory[] = ['analytics', 'marketing', 'preferences']) =>
+      persist({
+        necessary: true,
+        analytics: shown.includes('analytics'),
+        marketing: shown.includes('marketing'),
+        preferences: shown.includes('preferences'),
+      }),
     [persist],
   )
   const rejectAll = useCallback(

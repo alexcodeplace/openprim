@@ -1,18 +1,16 @@
 import { defineConfig } from 'tsdown'
 import { tsdownBase } from '@tooling/tsdown-config'
 
-// `@openprim/content` root is types-only at runtime; its pure `/privacy` subpath is a
-// runtime import (externalized below, resolved from the consumer). `@openprim/ui-editor`
-// is a workspace dep. `react`/`react-dom` are peers. `@tiptap/*` are ui-editor peers — externalized
+// `@openprim/content` is types-only at runtime. `@openprim/ui-editor` is a workspace dep.
+// `react`/`react-dom` are peers. `@tiptap/*` are ui-editor peers — externalized
 // so they are never bundled.
 export default defineConfig(
   tsdownBase({
-    entry: ['src/index.tsx', 'src/consent.ts'],
+    entry: ['src/index.tsx'],
     neverBundle: [
       'react',
       'react-dom',
       '@openprim/content',
-      '@openprim/content/privacy',
       '@openprim/ui-editor',
       '@openprim/util',
       '@tiptap/react',

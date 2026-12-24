@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { renderToString } from 'react-dom/server'
-import type { ConsentStorage } from './useConsent.js'
-import { ConsentBanner } from './ConsentBanner.js'
+import { useEffect, useState } from 'react'
+import { ConsentBanner, useConsent, type ConsentState, type ConsentStorage } from './index.js'
 
 function memStorage(initial: string | null = null): ConsentStorage & { value: string | null } {
   const box = { value: initial }
@@ -112,6 +112,44 @@ describe('ConsentBanner', () => {
     expect(saved.categories.marketing).toBe(false)
   })
 
+  it('shows with storage that fails, and still tells onChange what was chosen', () => {
+    const fail = () => {
+      throw new Error('blocked')
+    }
+    const onChange = vi.fn()
+    render(<ConsentBanner version="1" storage={{ load: fail, save: fail }} onChange={onChange} />)
+    fireEvent.click(screen.getByRole('button', { name: /reject all/i }))
+    expect(onChange.mock.calls[0]![0].categories.analytics).toBe(false)
+    expect(screen.queryByRole('region', { name: /cookie/i })).toBeNull()
+  })
+
+  it('has "Reject all" as a button right after "Accept all"', () => {
+    render(<ConsentBanner version="1" storage={memStorage(null)} />)
+    const accept = screen.getByRole('button', { name: /accept all/i })
+    expect(accept.nextElementSibling).toBe(screen.getByRole('button', { name: /reject all/i }))
+  })
+
+  it('lets an app load analytics after a yes, now or on an earlier visit, and not before', () => {
+    const loadAnalytics = vi.fn()
+    const storage = memStorage(null)
+    function Cookies() {
+      const { consent } = useConsent({ version: '1', storage })
+      const [choice, setChoice] = useState<ConsentState>()
+      const allowed = (choice ?? consent)?.categories.analytics === true
+      useEffect(() => {
+        if (allowed) loadAnalytics()
+      }, [allowed])
+      return <ConsentBanner version="1" storage={storage} onChange={setChoice} />
+    }
+    const first = render(<Cookies />)
+    expect(loadAnalytics).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /accept all/i }))
+    expect(loadAnalytics).toHaveBeenCalledTimes(1)
+    first.unmount()
+    render(<Cookies />)
+    expect(loadAnalytics).toHaveBeenCalledTimes(2)
+  })
+
   it('renders a policy link when policyHref is set', () => {
     render(<ConsentBanner version="1" storage={memStorage(null)} policyHref="/privacy" />)
     const link = screen.getByRole('link', { name: /privacy policy/i }) as HTMLAnchorElement
@@ -144,6 +182,18 @@ describe('ConsentBanner', () => {
     expect(screen.queryByRole('link', { name: /privacy policy/i })).toBeNull()
   })
 
+  it('keeps a mailto: policyHref, and drops data: and vbscript:', () => {
+    const link = (policyHref: string) => {
+      const { unmount } = render(<ConsentBanner version="1" storage={memStorage(null)} policyHref={policyHref} />)
+      const href = screen.queryByRole('link', { name: /privacy policy/i })?.getAttribute('href')
+      unmount()
+      return href
+    }
+    expect(link('mailto:privacy@example.com')).toBe('mailto:privacy@example.com')
+    expect(link('data:text/html,<script>alert(1)</script>')).toBeUndefined()
+    expect(link(' VBScript:msgbox(1)')).toBeUndefined()
+  })
+
   it('drops a javascript: scheme even with embedded control/whitespace chars', () => {
     render(
       <ConsentBanner
@@ -159,6 +209,71 @@ describe('ConsentBanner', () => {
     render(<ConsentBanner version="1" storage={memStorage(null)} categories={['analytics']} />)
     expect(screen.queryByRole('checkbox', { name: /marketing/i })).toBeNull()
     expect(screen.getByRole('checkbox', { name: /analytics/i })).toBeTruthy()
+  })
+
+  const storedChoice = (categories: Partial<ConsentState['categories']>) =>
+    memStorage(JSON.stringify({ categories, recordedAt: new Date(Date.now() - 86_400_000).toISOString(), version: '1' }))
+  const isChecked = (name: RegExp) => (screen.getByRole('checkbox', { name }) as HTMLInputElement).checked
+
+  it('Accept all says no to a category that is not shown', () => {
+    const storage = memStorage(null)
+    const onChange = vi.fn()
+    render(<ConsentBanner version="1" storage={storage} categories={['analytics']} onChange={onChange} />)
+    fireEvent.click(screen.getByRole('button', { name: /accept all/i }))
+    const expected = { necessary: true, analytics: true, marketing: false, preferences: false }
+    expect(onChange.mock.calls[0]![0].categories).toEqual(expected)
+    expect(JSON.parse(storage.value as string).categories).toEqual(expected)
+  })
+
+  it('starts from the stored choice when it is opened again, which arrives after the first render', () => {
+    const storage = storedChoice({ analytics: true })
+    const banner = <ConsentBanner version="1" storage={storage} open />
+    // Only the necessary one is on in the first render, because nothing is read yet.
+    expect(renderToString(banner).match(/checked=""/g)).toHaveLength(1)
+    render(banner)
+    expect(isChecked(/analytics/i)).toBe(true)
+    expect(isChecked(/marketing/i)).toBe(false)
+    fireEvent.click(screen.getByRole('checkbox', { name: /marketing/i }))
+    fireEvent.click(screen.getByRole('button', { name: /save preferences/i }))
+    expect(JSON.parse(storage.value as string).categories).toEqual({
+      necessary: true,
+      analytics: true,
+      marketing: true,
+      preferences: false,
+    })
+  })
+
+  it('forgets what was clicked when it closes without a choice, and after a choice', () => {
+    const storage = storedChoice({ analytics: true })
+    const { rerender } = render(<ConsentBanner version="1" storage={storage} open />)
+    fireEvent.click(screen.getByRole('checkbox', { name: /analytics/i }))
+    expect(isChecked(/analytics/i)).toBe(false)
+    rerender(<ConsentBanner version="1" storage={storage} />)
+    expect(screen.queryByRole('region', { name: /cookie/i })).toBeNull()
+    rerender(<ConsentBanner version="1" storage={storage} open />)
+    expect(isChecked(/analytics/i)).toBe(true)
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /marketing/i }))
+    fireEvent.click(screen.getByRole('button', { name: /reject all/i }))
+    expect(isChecked(/analytics/i)).toBe(false)
+    expect(isChecked(/marketing/i)).toBe(false)
+  })
+
+  it('Save preferences does not keep a yes for a category that is not shown', () => {
+    const storage = storedChoice({ analytics: true, marketing: true })
+    render(<ConsentBanner version="1" storage={storage} categories={['analytics']} open />)
+    fireEvent.click(screen.getByRole('button', { name: /save preferences/i }))
+    const saved = JSON.parse(storage.value as string)
+    expect(saved.categories.analytics).toBe(true)
+    expect(saved.categories.marketing).toBe(false)
+  })
+
+  it('has a legend that labels can replace', () => {
+    const { rerender } = render(<ConsentBanner version="1" storage={memStorage(null)} />)
+    expect(screen.getByRole('group', { name: 'Cookie categories' })).toBeTruthy()
+    rerender(<ConsentBanner version="1" storage={memStorage(null)} labels={{ legend: 'Your choice' }} />)
+    expect(screen.getByRole('group', { name: 'Your choice' })).toBeTruthy()
+    expect(screen.queryByText('Cookie categories')).toBeNull()
   })
 
   it('renders nothing during SSR (no storage access in render; ready=false → null), even with stored consent', () => {

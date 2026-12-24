@@ -6,4 +6,4 @@ export {
   type UseConsentResult,
 } from './useConsent.js'
 export { ConsentBanner, type ConsentBannerProps, type ConsentBannerLabels } from './ConsentBanner.js'
-export type { ConsentCategory, ConsentState } from '@openprim/content/privacy'
+export type { ConsentCategory, ConsentState } from '@openprim/consent'

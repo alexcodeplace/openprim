@@ -1772,9 +1772,9 @@ assert.deepEqual(shownMenu.getMenuTree.items, [])
 console.log('SMOKE PASS: menus are made and read at one address, only from our own site and with the right')
 
 
-// @openprim/content W2 capability extensions — settings KV, privacy consent, migrate backup/restore (admin-gated at the seam)
+// @openprim/content W2 capability extensions — settings KV, migrate backup/restore (admin-gated at the seam); and @openprim/consent
 import { dbSettings, settingsTableSql, settingsSchema, SettingsValidationError } from '@openprim/content/settings'
-import { parseConsent } from '@openprim/content/privacy'
+import { parseConsent } from '@openprim/consent'
 import { exportContent, importContent, ContentMigrateError } from '@openprim/content/migrate'
 import { contentSchema, pushSchema as pushContentSchema } from '@openprim/content'
 import { isPermissionDeniedError, system } from '@openprim/util/actor'
@@ -1790,7 +1790,7 @@ try { await settingsStore.set('__proto__', 1) } catch (e) { settingsRejected = e
 assert.equal(settingsRejected, true) // prototype-pollution key rejected
 assert.equal(({}).polluted, undefined)
 
-// privacy — parseConsent forces categories.necessary:true even when the attacker blob sets it false (trust boundary)
+// consent — parseConsent forces categories.necessary:true even when the attacker blob sets it false (trust boundary)
 const smokeConsent = parseConsent({ categories: { necessary: false, analytics: true }, recordedAt: '2026-06-19T00:00:00.000Z', version: '1' })
 assert.ok(smokeConsent && smokeConsent.categories.necessary === true)
 assert.equal(smokeConsent.categories.analytics, true) // non-necessary categories preserved as-set
@@ -1841,7 +1841,7 @@ try {
 } catch (e) { replaceGuardOk = e instanceof ContentMigrateError }
 assert.equal(replaceGuardOk, true)
 
-console.log('SMOKE PASS: content settings pollution-floor + privacy necessary:true + migrate admin-gated export/import round-trip + sanitize-on-restore + replace tx-guard')
+console.log('SMOKE PASS: content settings pollution-floor + consent necessary:true + migrate admin-gated export/import round-trip + sanitize-on-restore + replace tx-guard')
 
 // @openprim/commerce-catalog — pushSchema + multi-kind products + prices + visibility + immutability (packaged dist)
 import {

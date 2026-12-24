@@ -28,6 +28,8 @@
     "commerce-promotions": "Discount and coupon codes for ecommerce apps in TypeScript, with usage limits. Drizzle and Postgres.",
     "commerce-reviews": "Ratings and reviews from people who bought the product, with moderation and seller replies.",
     "commerce-reviews-react": "React hooks to show and collect reviews.",
+    "consent": "Cookie consent for TypeScript apps: read what a visitor agreed to and check that it still counts, on the server and in the browser.",
+    "consent-react": "Cookie consent banner and hook for React, with a button to reject all next to the one to accept all.",
     "content": "An embedded headless CMS for Astro, Hono and Cloudflare Workers apps: drafts, scheduling and versions on D1 or Postgres.",
     "content-react": "React editor and hooks for an embedded CMS: write, autosave, schedule and publish posts from your own admin page.",
     "db": "Typed Drizzle client for Postgres, Neon and Cloudflare D1, with transactions, locks and a rate limiter.",

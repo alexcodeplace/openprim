@@ -94,6 +94,8 @@ await executeRefund(db, actor, orderId, lines, refund)
 ### Content and language
 
 - [@openprim/comments](https://openprim.net/packages/comments): Comment system for any page or record: threaded comments with moderation. Drizzle on Postgres or Cloudflare D1.
+- [@openprim/consent](https://openprim.net/packages/consent): Cookie consent for TypeScript apps: read what a visitor agreed to and check that it still counts, on the server and in the browser.
+- [@openprim/consent-react](https://openprim.net/packages/consent-react): Cookie consent banner and hook for React, with a button to reject all next to the one to accept all.
 - [@openprim/content](https://openprim.net/packages/content): An embedded headless CMS for Astro, Hono and Cloudflare Workers apps: drafts, scheduling and versions on D1 or Postgres.
 - [@openprim/content-react](https://openprim.net/packages/content-react): React editor and hooks for an embedded CMS: write, autosave, schedule and publish posts from your own admin page.
 - [@openprim/fields](https://openprim.net/packages/fields): Custom fields and content blocks for any record, with filters. Drizzle on Postgres or Cloudflare D1.
