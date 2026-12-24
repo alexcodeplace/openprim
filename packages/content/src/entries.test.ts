@@ -297,8 +297,7 @@ describe.each(await bothDatabases())('entries on %s', (database, { db, other, st
     const [last, first] = (await listRevisions(db, editor, entry.id)).items
     expect([last!.body, last!.snapshot!.body, first!.body]).toEqual([long.slice(1_000), long.slice(1_000), long])
 
-    await db.execute(sql`UPDATE content_entries SET body = ${long} WHERE id = ${entry.id}`)
-    expect((await restoreRevision(db, editor, entry.id, last!.id, options)).body).toBe(long.slice(1_000))
+    expect((await restoreRevision(db, editor, entry.id, first!.id, options)).body).toBe(long)
     expect((await trash(db, editor, entry.id)).status).toBe('trashed')
     await remove(db, editor, entry.id)
     expect(await getEntry(db, editor, { id: entry.id })).toBeNull()
@@ -313,6 +312,8 @@ describe.each(await bothDatabases())('entries on %s', (database, { db, other, st
     await expect(updateEntry(db, editor, entry.id, { body: long }, options)).rejects.toMatchObject({ code: 'validation', field: 'body' })
     await expect(draft(editor, { body: long })).rejects.toMatchObject({ code: 'validation', field: 'body' })
     await updateEntry(db, editor, entry.id, { body: 'a'.repeat(900_000) }, options)
+    // Fewer letters, and more bytes.
+    await expect(updateEntry(db, editor, entry.id, { body: 'ש'.repeat(800_000) }, options)).rejects.toMatchObject({ code: 'validation', field: 'body' })
     expect((await trash(db, editor, entry.id)).status).toBe('trashed')
     await remove(db, editor, entry.id)
     expect(await getEntry(db, editor, { id: entry.id })).toBeNull()

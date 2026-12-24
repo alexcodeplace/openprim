@@ -104,7 +104,7 @@ In `@openprim/content-react`:
 
 Calls that change an entry give it back without its text when it has a password and the actor has no `readProtected`, as a list does. `listRevisions`, `getRevision` and `getAutosave` leave the text out too and set `textHidden`; what somebody wrote themselves in an autosave they get back. `restoreRevision` works for them as well and gives the entry back without its text.
 
-On D1 a new text can be about 1 MB long, and quotation marks count more than once. An entry that is longer already can be changed, shortened, published and deleted. Its versions can be restored when they are not longer than what is there now.
+On D1 a new text can be about 1 MB long, and quotation marks count more than once. An entry that is longer already can be changed, shortened, published and deleted. Its versions can be restored.
 
 `ContentEditorForm` saves the text only when it could show it: the text of an entry with a password stays as it is for an editor who may not read it.
 
