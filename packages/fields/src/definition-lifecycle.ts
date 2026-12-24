@@ -1283,7 +1283,7 @@ async function exportGroupBackup(db: FieldsLifecycleReader, key: string, context
   }
   const payload = await projectCompleteGroupBackup(db, resolvedFinalGroup(row), corpus, context)
   if (d1 && groupD1Encoder.encode(JSON.stringify(payload)).byteLength > maximumGroupBackupBytes) {
-    throw new FieldsLifecycleError('capability-unavailable', 'field group backup exceeds D1 capacity')
+    throw new FieldsLifecycleError('too-large', 'field group backup exceeds D1 capacity')
   }
   return payload
 }
@@ -1333,7 +1333,7 @@ async function prepareFieldGroupPurge(db: Pick<D1Client, 'prepare'>, reader: Fie
   await assertD1GroupPurgeSafety(reader, groupKey, corpus)
   const payload = await projectCompleteGroupBackup(reader, current, corpus, context)
   const byteCount = groupD1Encoder.encode(JSON.stringify(payload)).byteLength
-  if (byteCount > maximumGroupBackupBytes) throw new FieldsLifecycleError('capability-unavailable', 'field group backup exceeds D1 capacity')
+  if (byteCount > maximumGroupBackupBytes) throw new FieldsLifecycleError('too-large', 'field group backup exceeds D1 capacity')
   const restorativeWrites = await groupRestoreDataD1(reader, payload, context, authorized.actor.userId)
   for (const write of restorativeWrites) assertGroupD1StatementBounds(write)
   const scope = { definitionKind: 'group' as const, definitionKey: groupKey, strategy: freezeStorage(strategy, 'strategy'),
@@ -1404,7 +1404,7 @@ export async function prepareApplyFieldGroupChangeD1(
       const observed = observations.get(identity)
       if (observed) return observed as readonly Row[]
       if ((strategy.kind === 'migrateValues' || strategy.kind === 'purgeValues') && guards.length >= 24) {
-        throw new FieldsLifecycleError('capability-unavailable', 'field group change exceeds the D1 query limit')
+        throw new FieldsLifecycleError('too-large', 'field group change exceeds the D1 query limit')
       }
       const rows = await db.execute<Row>(statement)
       guards.push(preparation.prepare(exactGroupRows(statement, rows)))
@@ -1818,7 +1818,7 @@ async function readOptionsRestoreSource(db: Pick<D1Client, 'execute'>, key: stri
   let snapshot: FieldsBackupSnapshot
   try { snapshot = await source.readBackup(db, key, backupId) }
   catch (error) {
-    if (error instanceof FieldsLifecycleError && error.code === 'capability-unavailable') throw error
+    if (error instanceof FieldsLifecycleError && (error.code === 'capability-unavailable' || error.code === 'too-large')) throw error
     throw new FieldsLifecycleError('backup-invalid', 'options backup is unavailable')
   }
   const manifest = snapshot?.manifest
@@ -1935,7 +1935,7 @@ export function observeBackupRestoreD1(db: Pick<D1Client, 'execute' | 'prepare'>
       const identity = JSON.stringify([compiled.sql, compiled.params])
       const cached = observations.get(identity)
       if (cached) return cached.rows as readonly Row[]
-      if (observations.size >= 24) throw new FieldsLifecycleError('capability-unavailable', 'backup restore exceeds the D1 query limit')
+      if (observations.size >= 24) throw new FieldsLifecycleError('too-large', 'backup restore exceeds the D1 query limit')
       assertGroupD1StatementBounds(query)
       const rows = await db.execute<Row>(query)
       const guard = exactGroupRows(query, rows)
@@ -1954,7 +1954,7 @@ export function observeBackupRestoreD1(db: Pick<D1Client, 'execute' | 'prepare'>
   const contribute = (result: FieldsBackupRestoreResult, authority: readonly D1BatchItem[], writes: readonly SQL[],
     effects: readonly D1BatchItem[] = []): D1PreparedContribution<FieldsBackupRestoreResult> => {
     if (observations.size * 2 + authority.length + effects.length + writes.length > 50) {
-      throw new FieldsLifecycleError('capability-unavailable', 'backup restore exceeds the D1 query limit')
+      throw new FieldsLifecycleError('too-large', 'backup restore exceeds the D1 query limit')
     }
     for (const write of writes) assertGroupD1StatementBounds(write)
     const statements = prepareGuards()

@@ -280,7 +280,7 @@ export async function projectFieldGroupBackup(db: FieldsReader, group: FieldGrou
   context: FieldsContext): Promise<FieldsBackupPayload> {
   const { key } = group
   if (corpus.nodes.length + corpus.revisions.length + corpus.documents.length > 20_000) {
-    throw new FieldsLifecycleError('capability-unavailable', 'field group backup exceeds the row limit')
+    throw new FieldsLifecycleError('too-large', 'field group backup exceeds the row limit')
   }
   const refs = new Map<string, EntityRef>()
   for (const row of [...corpus.nodes, ...corpus.revisions]) {
@@ -418,7 +418,7 @@ export async function exportOptionsPageBackup(db: FieldsReader, key: string, con
   }
   const maxRows = 20_000
   const [nodes, history] = await Promise.all([readNodes(db, oneRef(ref), maxRows + 1), readRevisions(db, oneRef(ref), maxRows + 1)])
-  if (nodes.length > maxRows || history.length > maxRows) throw new FieldsLifecycleError('capability-unavailable', 'options backup exceeds the row limit')
+  if (nodes.length > maxRows || history.length > maxRows) throw new FieldsLifecycleError('too-large', 'options backup exceeds the row limit')
   const omissions: ExportOmission[] = []
   const current = await exportEntityValues(nodes, ref, registry, resolve, omissions)
   const values = Object.entries(current.values).map(([groupKey, value]) => Object.freeze({

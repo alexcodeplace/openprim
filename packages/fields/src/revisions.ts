@@ -1,6 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm'
 import { isD1Client } from '@openprim/db/locking'
-import type { Actor } from '@openprim/util/actor'
+import { can, type Actor } from '@openprim/util/actor'
 import { collectDefinitionVersions, DEFAULT_BLOCK_POLICY, parseBlockDocument } from './blocks.js'
 import { byBytes, bytesOf, D1_JSON_BYTES, D1_ROW_BYTES } from './d1-size.js'
 import { fieldsImportSessionIsVisible, resolveFieldDefinitionVersion } from './definitions.js'
@@ -20,6 +20,7 @@ import {
   type FieldsLifecycleErrorCode,
 } from './definition-lifecycle.js'
 import type { FieldsDb } from './one-write.js'
+import { assertReadOnlyBlocks, currentGroups, restorable, withoutEmpty, type CurrentGroup } from './read-only.js'
 import { changeRecord, type FieldsRecordOptions } from './record-change.js'
 import { contextOf, createFieldTypeRegistry, type AuthorizedFieldsContext, type FieldsCallOptions, type FieldsContext } from './types.js'
 import {
@@ -667,18 +668,23 @@ function deleteBlockSnapshot(ref: EntityRef): SQL {
   return sql`DELETE FROM field_block_documents WHERE entity_type = ${ref.entityType} AND entity_id = ${ref.entityId}`
 }
 
-function restoredBlockPins(document: StoredBlockDocument): Readonly<Record<string, number>> {
-  return collectDefinitionVersions(parseBlockDocument(JSON.stringify(document), DEFAULT_BLOCK_POLICY))
-}
+const parsedBlocks = (document: StoredBlockDocument) => parseBlockDocument(JSON.stringify(document), DEFAULT_BLOCK_POLICY)
 
 async function restoreValueNodes(db: FieldsRevisionReader, ref: EntityRef, source: FieldsRevision,
-  current: EntitySnapshot, context: FieldsContext): Promise<FieldValueNodeRow[]> {
-  const nodes: FieldValueNodeRow[] = []
-  for (const [groupKey, definitionRevision] of Object.entries(source.definitionVersions).sort(([left], [right]) => left.localeCompare(right))) {
-    const definition = await resolveFieldDefinitionVersion(db, groupKey, definitionRevision)
+  current: EntitySnapshot, context: AuthorizedFieldsContext): Promise<FieldValueNodeRow[]> {
+  const nodes: FieldValueNodeRow[] = [], mayEditReadOnly = can(context.actor, 'fields.editReadOnly')
+  // What the version does not have goes away, except for read-only fields.
+  const revisions = mayEditReadOnly ? source.definitionVersions : { ...current.definitionVersions, ...source.definitionVersions }
+  const today = mayEditReadOnly ? new Map<string, CurrentGroup>() : await currentGroups(db, Object.keys(revisions))
+  for (const [groupKey, definitionRevision] of Object.entries(revisions).sort(([left], [right]) => left.localeCompare(right))) {
+    const definition = await resolveFieldDefinitionVersion(db, groupKey, definitionRevision), { fields } = definition.definition
     const revisionValues = record(source.values[groupKey] ?? {}, `revision.values.${groupKey}`)
-    const currentValues = record(current.values[groupKey] ?? {}, `current.values.${groupKey}`)
-    const restoredValues = preservePasswordValues(definition.definition.fields, revisionValues, currentValues, context)
+    const currentValues = record(current.values[groupKey] ?? {}, `current.values.${groupKey}`), wasThere = Object.hasOwn(source.definitionVersions, groupKey)
+    let restoredValues: FieldValueMap = wasThere ? preservePasswordValues(fields, revisionValues, currentValues, context) : {}
+    if (!mayEditReadOnly) {
+      restoredValues = await restorable({ key: groupKey, fields, today: today.get(groupKey)?.definition.fields }, restoredValues, current.decoded[groupKey], context.cloneResolver)
+      if (!wasThere && Object.keys(withoutEmpty(fields, restoredValues, context.cloneResolver)).length === 0) continue
+    }
     const ids = new Map<string, string>()
     const nodeIdForPath = (path: string) => {
       let id = ids.get(path)
@@ -698,9 +704,11 @@ async function planRestore(db: FieldsRevisionReader, ref: EntityRef, source: Fie
   parentRevisionId: string, context: AuthorizedFieldsContext, d1: boolean) {
   const bytes = (value: unknown) => d1 ? boundedRestoreValue(value) : JSON.stringify(value), { userId } = context.actor
   const nodes = await restoreValueNodes(db, ref, source, current, context)
-  const block = source.blockDocument ? {
+  const blocks = source.blockDocument && parsedBlocks(source.blockDocument)
+  if (blocks) await assertReadOnlyBlocks(db, context.actor, blocks, current.blockDocument && parsedBlocks(current.blockDocument), context.cloneResolver)
+  const block = source.blockDocument && blocks ? {
     version: Number((await readEntityBlock(db, ref))?.version ?? 0) + 1,
-    document: bytes(source.blockDocument), definitionVersions: restoredBlockPins(source.blockDocument),
+    document: bytes(source.blockDocument), definitionVersions: collectDefinitionVersions(blocks),
   } : undefined
   const snapshot = await projectEntitySnapshot(await projectFieldNodes(db, nodes.map(node => ({ ...node })), context), [], block)
   const revision = buildRevision(ref, parentRevisionId, snapshot, userId)
@@ -713,7 +721,11 @@ async function planRestore(db: FieldsRevisionReader, ref: EntityRef, source: Fie
   return { version: snapshot.version, revision, blockVersion: block?.version ?? null, writes }
 }
 
-/** Makes the values and blocks of a record what they were in a version, and keeps the result as a new version. */
+/**
+ * Makes the values and blocks of a record what they were in a version, and keeps the result as a new version. Without the right
+ * `fields.editReadOnly`, it throws when a read-only field had another value then, as `setValues` does. One that was empty then keeps
+ * today's value.
+ */
 export async function restoreFieldsRevision(
   db: FieldsDb, actor: Actor, input: FieldsRevisionCommand & { readonly revisionId: string }, options: FieldsRecordOptions,
 ): Promise<{ version: string; revision: FieldsRevision }> {
