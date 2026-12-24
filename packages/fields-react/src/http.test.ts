@@ -83,6 +83,10 @@ it('define a group and change it', async () => {
   const { token } = await client.previewGroupChange({ key: 'care', expectedVersion: 1, patch: { title: 'Cleaning' }, strategy })
   expect(await client.applyGroupChange({ key: 'care', impactToken: token, strategy })).toMatchObject({ title: 'Cleaning', version: 2 })
   expect((await client.listGroups()).find(({ key }) => key === 'care')).toMatchObject({ title: 'Cleaning' })
+  for (const [expectedVersion, description] of [[2, 'How to wash it'], [3, undefined]] as const) {
+    const preview = await client.previewGroupChange({ key: 'care', expectedVersion, patch: { description }, strategy })
+    expect((await client.applyGroupChange({ key: 'care', impactToken: preview.token, strategy }))?.description).toBe(description)
+  }
   await expect(client.previewGroupChange({ key: 'care', expectedVersion: 2, patch: {}, strategy: { kind: 'guess' } as never })).rejects.toMatchObject({ code: 'INVALID_INPUT', fields: [{ field: 'strategy.kind' }] })
   await expect(client.createGroup({ ...care, key: 'Not a key' })).rejects.toMatchObject({ code: 'FIELDS_INVALID', status: 422 })
 
@@ -154,5 +158,10 @@ it('define a block and change it', async () => {
   const strategy = { kind: 'reject' } as const
   const { token } = await client.previewBlockChange({ key: 'quote', expectedVersion: 1, patch: { title: 'Words' }, strategy })
   expect(await client.applyBlockChange({ key: 'quote', impactToken: token, strategy })).toMatchObject({ title: 'Words' })
+  for (const [expectedVersion, description] of [[2, 'What somebody said'], [3, undefined]] as const) {
+    const preview = await client.previewBlockChange({ key: 'quote', expectedVersion, patch: { description }, strategy })
+    expect((await client.applyBlockChange({ key: 'quote', impactToken: preview.token, strategy }))?.description).toBe(description)
+  }
+  await expect(client.previewBlockChange({ key: 'quote', expectedVersion: 4, strategy })).rejects.toMatchObject({ code: 'FIELDS_INVALID', status: 422, fields: [{ field: 'strategy' }] })
   expect((await client.listBlocks()).map(({ key }) => key).sort()).toEqual(['hero', 'quote'])
 })

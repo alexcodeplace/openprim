@@ -764,7 +764,9 @@ async function previewGroupChange(
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
     throw new FieldsLifecycleError('validation', 'field-group patch must be an object', 'patch')
   }
-  const next=normalizeSubmittedFieldGroup({...codeGroupDefinition(current),...patch,key:groupKey,active:strategy.kind==='deactivate'?false:(patch.active??current.active)})
+  const merged={...codeGroupDefinition(current),...patch,key:groupKey,active:strategy.kind==='deactivate'?false:(patch.active??current.active)}
+  // What is `undefined` in a patch is taken away.
+  const next=normalizeSubmittedFieldGroup(Object.fromEntries(Object.entries(merged).filter(([,value])=>value!==undefined)))
   const corpus=await groupCorpus(db,groupKey,d1,strategy.kind==='purgeValues')
   const migration=await assertDefinitionMigration(context,corpus.entityTypes.length?corpus.entityTypes:['fields-definition'])
   if (d1 && strategy.kind === 'purgeValues') await assertD1GroupPurgeSafety(db, groupKey, corpus)
