@@ -5,7 +5,7 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "The Astryx component library for OpenPrim apps, with its layers in place in older browsers.",
+  "description": "The React components of Astryx, such as buttons, inputs and menus, for apps that also have visitors with an older Firefox or Safari.",
   "homepage": "https://openprim.net/packages/ui-astryx",
   "keywords": [
     "astryx",

@@ -111,7 +111,7 @@ await executeRefund(db, actor, orderId, lines, refund)
 ### Messages and support
 
 - [@openprim/helpdesk](https://openprim.net/packages/helpdesk): Helpdesk conversations with status history, attachments and response deadlines.
-- [@openprim/mail](https://openprim.net/packages/mail): A unified email API for TypeScript: send with Resend, Postmark, Amazon SES, Brevo or SendGrid, and switch providers in one file.
+- [@openprim/mail](https://openprim.net/packages/mail): One email API for TypeScript: send with Resend, Postmark, Amazon SES, Brevo or SendGrid, and switch providers in one file.
 - [@openprim/marketing](https://openprim.net/packages/marketing): Contact lists and campaigns that check consent and unsubscribes before anything is sent.
 - [@openprim/notifications](https://openprim.net/packages/notifications): In-app notifications, email and web push for TypeScript apps, with the inbox in your own Postgres or Cloudflare D1.
 - [@openprim/notifications-react](https://openprim.net/packages/notifications-react): Notification bell and list for React, for in-app notifications from your own database.
@@ -134,7 +134,7 @@ await executeRefund(db, actor, orderId, lines, refund)
 
 - [@openprim/perf-react](https://openprim.net/packages/perf-react): Measures Core Web Vitals in your React app.
 - [@openprim/query-react](https://openprim.net/packages/query-react): TanStack Query helpers for prefetching, optimistic updates and saved caches.
-- [@openprim/ui-astryx](https://openprim.net/packages/ui-astryx): The Astryx component library for OpenPrim apps, with its layers in place in older browsers.
+- [@openprim/ui-astryx](https://openprim.net/packages/ui-astryx): The React components of Astryx, such as buttons, inputs and menus, for apps that also have visitors with an older Firefox or Safari.
 - [@openprim/ui-editor](https://openprim.net/packages/ui-editor): Rich text (WYSIWYG) editor component for React, built on Tiptap.
 - [@openprim/ui-primitives](https://openprim.net/packages/ui-primitives): Accessible React components you can theme, from buttons to data tables.
 - [@openprim/ui-tokens](https://openprim.net/packages/ui-tokens): Colors, corners, shadows and type for your whole app, as CSS variables.
