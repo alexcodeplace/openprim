@@ -8,6 +8,7 @@
     "src/internal/post-movement.ts",
     "src/internal/pg-harness.ts",
     "src/internal/public-helpers.ts",
+    "src/internal/undo.ts",
     "src/post-receipt.ts",
     "src/post-issue.ts",
     "src/post-adjustment.ts",

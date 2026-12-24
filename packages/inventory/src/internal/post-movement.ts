@@ -130,7 +130,7 @@ function requireIntegerQuantity(value: number, field: string): void {
   }
 }
 
-function validateInput(input: PostMovementInput): void {
+export function validateInput(input: PostMovementInput): void {
   requireNonEmptyString(input.tenantId, 'tenantId')
   requireNonEmptyString(input.itemId, 'itemId')
   requireNonEmptyString(input.locationId, 'locationId')
@@ -194,10 +194,33 @@ function mapMovement(row: SqlRow): Movement {
   }
 }
 
-async function getLastKnownUnitCost(
+/** What the last goods cost that came in. A price that was taken back counts only when there is no other one. */
+export async function getLastKnownUnitCost(
   tx: PostgresTransaction<InventorySchema>,
-  input: PostMovementInput,
+  input: Position,
 ): Promise<number> {
+  const [valid] = await tx.execute(sql`
+    SELECT unit_cost
+    FROM stock_movement AS incoming
+    WHERE tenant_id = ${input.tenantId}::uuid
+      AND item_id = ${input.itemId}::uuid
+      AND location_id = ${input.locationId}::uuid
+      AND unit_cost IS NOT NULL
+      AND qty_delta > 0
+      AND NOT EXISTS (
+        SELECT 1
+        FROM stock_movement AS reversal
+        WHERE reversal.tenant_id = incoming.tenant_id
+          AND reversal.holder_ref = incoming.holder_ref || ':reversed'
+          AND reversal.item_id = incoming.item_id
+          AND reversal.location_id = incoming.location_id
+          AND reversal.qty_delta = -incoming.qty_delta
+      )
+    ORDER BY occurred_at DESC, created_at DESC
+    LIMIT 1
+  `)
+  if (valid) return numericField(valid, 'unit_cost')
+
   const [row] = await tx.execute(sql`
     SELECT unit_cost
     FROM stock_movement
@@ -532,7 +555,7 @@ const sumOf = (layers: readonly CostLayer[]): number => layers.reduce((sum, laye
  * Movements of one position are saved one after the other, and `created_at` says in which order. The default of the column is the start of the
  * transaction, which is the same for all that a transaction saves.
  */
-const nextCreatedAt = ({ tenantId, itemId, locationId }: Position) => sql`GREATEST(clock_timestamp(), (
+export const nextCreatedAt = ({ tenantId, itemId, locationId }: Position) => sql`GREATEST(clock_timestamp(), (
   SELECT MAX(earlier.created_at) + interval '1 microsecond'
   FROM stock_movement AS earlier
   WHERE earlier.tenant_id = ${tenantId}::uuid

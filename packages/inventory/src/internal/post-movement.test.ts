@@ -7,6 +7,7 @@ import { pushSchema } from '../migrate.js'
 import { inventorySchema, type InventorySchema } from '../schema.js'
 import { getCogs } from '../reads/cogs-movements.js'
 import { getValuation } from '../reads/on-hand-valuation.js'
+import { reverseMovement } from '../reverse-movement.js'
 import { startPg } from './pg-harness.js'
 import { postMovement } from './post-movement.js'
 
@@ -314,6 +315,24 @@ describe('postMovement concurrency (real Postgres)', () => {
         AND location_id = ${LOCATION_ID}::uuid
     `)
     expect(Number(counted?.count ?? 0)).toBe(2)
+  })
+
+  it.each(['fifo', 'weighted_average'] as const)('two calls at once reverse a receipt once, %s', async (method) => {
+    const position = { tenantId: TENANT_ID, itemId: crypto.randomUUID(), locationId: crypto.randomUUID() }
+    const holderRef = `mistake-${method}`
+    await db.execute(sql`
+      INSERT INTO stock_location (id, tenant_id, name) VALUES (${position.locationId}::uuid, ${TENANT_ID}::uuid, 'Reversals')
+    `)
+    await seedItem(db, position.itemId, method)
+    const receive = (qtyDelta: number, unitCost: number, reference?: string) => db.transaction((tx) =>
+      postMovement(tx, { ...position, kind: 'receipt', qtyDelta, unitCost, holderRef: reference, occurredAt: NOW }))
+    await receive(10, 5)
+    await receive(2, 50, holderRef)
+
+    const [one, two] = await Promise.all([1, 2].map(() => reverseMovement(db, { tenantId: TENANT_ID, holderRef })))
+    expect(one?.map(({ movement }) => movement.id)).toEqual(two?.map(({ movement }) => movement.id))
+    const { qty, value } = await getValuation(db, { ...position, asOf: new Date('2100-01-01T00:00:00.000Z') })
+    expect([Number(qty), Number(value)]).toEqual([10, 50])
   })
 
   it.each(['fifo', 'weighted_average'] as const)('two deliveries at once cover a sale that waits for its goods once, %s', async (method) => {

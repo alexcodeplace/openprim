@@ -10,6 +10,15 @@ export interface PostAdjustmentInput {
   readonly locationId: string
   readonly qtyDelta: number
   readonly unitCost?: number
+  /**
+   * An ID of your own for this adjustment, as in `postIssue` and `transferStock`: the same call again books nothing. `reason` is only text then,
+   * and isn't saved, so keep it with your ID.
+   */
+  readonly holderRef?: string
+  /**
+   * **Without `holderRef`, this is the ID.** A second adjustment with the same reason, item, location and quantity is taken for the first one: it
+   * books nothing, and you get the first one back. With another item, location or quantity it throws `InventoryValidationError`.
+   */
   readonly reason: string
   readonly occurredAt: Date
 }
@@ -26,7 +35,7 @@ export async function postAdjustment(
       kind: 'adjust',
       qtyDelta: input.qtyDelta,
       unitCost: input.unitCost,
-      holderRef: input.reason,
+      holderRef: input.holderRef ?? input.reason,
       occurredAt: input.occurredAt,
     }),
   )

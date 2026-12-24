@@ -2,7 +2,7 @@ import { InventoryValidationError } from './errors.js'
 import type { Database, PostgresTransaction } from '@openprim/db'
 import type { InventorySchema } from './schema.js'
 import type { TransferResult } from './types.js'
-import { postMovement } from './internal/post-movement.js'
+import { lockPosition, postMovement, validateInput } from './internal/post-movement.js'
 import { withInventoryTransaction } from './internal/public-helpers.js'
 
 export interface TransferStockInput {
@@ -25,7 +25,7 @@ export async function transferStock(
 
   return withInventoryTransaction(db, async (tx) => {
     const transferGroup = crypto.randomUUID()
-    const transferOut = await postMovement(tx, {
+    const out = {
       tenantId: input.tenantId,
       itemId: input.itemId,
       locationId: input.fromLocationId,
@@ -35,7 +35,15 @@ export async function transferStock(
       transferGroup,
       occurredAt: input.occurredAt,
       allowNegative: false,
-    })
+    } as const
+    validateInput(out)
+    validateInput({ ...out, locationId: input.toLocationId })
+    // In the order that `reverseMovement` uses, too, so that two calls never block each other.
+    for (const locationId of [input.fromLocationId, input.toLocationId].sort()) {
+      await lockPosition(tx, { tenantId: input.tenantId, itemId: input.itemId, locationId })
+    }
+
+    const transferOut = await postMovement(tx, out)
 
     const unitCost = Number(transferOut.movement.unitCost ?? 0)
     const transferIn = await postMovement(tx, {

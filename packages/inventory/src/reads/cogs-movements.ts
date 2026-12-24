@@ -22,8 +22,8 @@ export interface GetMovementsInput {
 /**
  * What the goods cost that were sold in this time, and the goods that a count
  * found missing. If their cost was corrected later, or `reverseMovement` took
- * them back, that counts on the day it happened. Transfers and adjustments are
- * no sales.
+ * them back, that counts on the day it happened. So does a new cost, because
+ * goods that came in were reversed. Transfers and adjustments are no sales.
  */
 export async function getCogs(
   db: Database<InventorySchema> | PostgresTransaction<InventorySchema>,
@@ -37,7 +37,7 @@ export async function getCogs(
     -- What a correction or a reversal belongs to: its reference, or its ID when it has none. Corrections of versions after 0.1.7 have both.
     CROSS JOIN LATERAL (
       SELECT regexp_replace(split_part(COALESCE(movement.holder_ref, movement.id::text), ':trueup:', 1), '(:reversed)+$', '') AS reference,
-             substring(movement.holder_ref FROM ':trueup:[^:]+:([^:]+):q:') AS corrected
+             substring(movement.holder_ref FROM ':trueup:[^:]+:([^:]+):(?:q:|price$)') AS corrected
     ) AS original
     WHERE tenant_id = ${input.tenantId}::uuid
       AND occurred_at BETWEEN ${input.from.toISOString()}::timestamptz AND ${input.to.toISOString()}::timestamptz
@@ -55,7 +55,7 @@ export async function getCogs(
                 sale.kind = 'issue'
                 OR (sale.kind = 'count_variance' AND sale.qty_delta < 0)
                 -- Goods that came in were taken back after they were sold, so the correction belongs to that sale.
-                OR (sale.qty_delta > 0 AND movement.holder_ref LIKE '%:reversed:trueup:%')
+                OR (sale.qty_delta > 0 AND movement.holder_ref LIKE '%:reversed:trueup:%:q:%')
               )
               -- A write-off can have the same reference as a sale.
               AND (original.corrected IS NULL OR original.corrected = sale.id::text OR movement.holder_ref LIKE '%:reversed:trueup:%')
