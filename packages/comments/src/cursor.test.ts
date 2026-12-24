@@ -27,6 +27,10 @@ describe('encodeCursor / decodeCursor', () => {
     expect(() => decodeCursor(bad)).toThrow(InvalidCursorError)
   })
 
+  it('throws InvalidCursorError on numbers that are not whole', () => {
+    for (const key of [{ c: 1.5, s: 1 }, { c: 1, s: 1.5 }, { c: 1e300, s: 1 }]) expect(() => decodeCursor(btoa(JSON.stringify(key)))).toThrow(InvalidCursorError)
+  })
+
   it('throws InvalidCursorError on non-finite numbers', () => {
     // Infinity in JSON serializes to null — guard must reject
     const bad = btoa(JSON.stringify({ c: null, s: null })).replace(/=/g, '')

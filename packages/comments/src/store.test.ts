@@ -235,6 +235,7 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('comments on %s',
       expect(await bodies(moderator, {})).toEqual(['elsewhere', 'waiting'])
       expect(await bodies(moderator, { status: [] })).toEqual(['elsewhere', 'waiting'])
       expect(await bodies(moderator, { target, status: ['pending', 'published'] })).toEqual(['public', 'waiting'])
+      expect(await bodies(null, { target, status: Array.from({ length: 200 }, () => 'published' as const) })).toEqual(['public'])
       expect(await count(db, target)).toBe(1)
     })
 

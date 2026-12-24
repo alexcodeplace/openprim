@@ -72,7 +72,8 @@ function assertSanitize(sanitize: unknown): void {
 /** The comments of a record, or of all records for a moderator. */
 export async function list(db: CommentsDb, actor: Actor | null, query: ListQuery, options: CommentOptions = {}): Promise<Page<Comment>> {
   const { target, order = target ? 'oldest' : 'newest', cursor, withTotal } = query
-  const asked = query.status === undefined ? [] : [query.status].flat()
+  // Each once, because D1 takes a hundred values per statement.
+  const asked = query.status === undefined ? [] : [...new Set([query.status].flat())]
   // An empty list is not "all of them".
   const statuses: readonly CommentStatus[] = asked.length > 0 ? asked : [target ? 'published' : 'pending']
   if (!target || statuses.some((status) => status !== 'published')) assertMayModerate(actor)
