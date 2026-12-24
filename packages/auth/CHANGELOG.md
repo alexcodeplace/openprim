@@ -1,5 +1,13 @@
 # @openprim/auth
 
+## 0.8.1
+
+### Patch Changes
+
+- b75524c: The README links to a guide on openprim.net that shows the package in a small app.
+- Updated dependencies [b75524c]
+  - @openprim/util@0.8.1
+
 ## 0.8.0
 
 ### Minor Changes

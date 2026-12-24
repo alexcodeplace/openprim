@@ -1,5 +1,11 @@
 # @openprim/uploads
 
+## 0.4.2
+
+### Patch Changes
+
+- b75524c: The README links to a guide on openprim.net that shows the package in a small app.
+
 ## 0.4.1
 
 ### Patch Changes
