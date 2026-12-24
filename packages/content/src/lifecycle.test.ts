@@ -139,8 +139,8 @@ describe('content lifecycle',()=>{
       expect(Number(revisions[0]?.count ?? 0)).toBe(0)
       const receipts=await fx.db.transaction((tx)=>tx.execute<{count:number|string}>(sql`SELECT COUNT(*) AS count FROM content_lifecycle_journal WHERE operation_id = 'atomic:update'`))
       expect(Number(receipts[0]?.count ?? 0)).toBe(0)
-      const outbox=await fx.db.execute(sql`SELECT COUNT(*)::int AS count FROM test_content_outbox`) as unknown as {rows:Array<{count:number}>}
-      expect(outbox.rows[0]?.count).toBe(0)
+      const outbox=await fx.db.execute<{count:number}>(sql`SELECT COUNT(*)::int AS count FROM test_content_outbox`)
+      expect(outbox[0]?.count).toBe(0)
     }finally{await fx.stop()}
   },90_000)
 
