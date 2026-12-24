@@ -1,5 +1,16 @@
 # @openprim/commerce-orders-react
 
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies [942021e]
+- Updated dependencies [37b7830]
+- Updated dependencies [e06f56a]
+- Updated dependencies [942021e]
+- Updated dependencies [67bf27f]
+  - @openprim/commerce-orders@0.4.0
+
 ## 0.2.0
 
 ### Minor Changes

@@ -1,5 +1,46 @@
 # @openprim/metering
 
+## 0.2.0
+
+### Minor Changes
+
+- c7cc698: `metering.use` holds units, does the work and counts them, in one call:
+  
+  ```ts
+  await metering.use({ account: 'acme', meter: 'emails', units: 50n, idempotencyKey: 'campaign-1' }, async () => {
+    const sent = await sendCampaign()
+    return BigInt(sent) // or nothing, when it used all of them
+  })
+  ```
+  
+  - When the work throws, the units are free again and you can try once more with the same key.
+  - Once it has succeeded, the work never runs again under this key.
+  - `account` is enough. Add `tenantId` if you count per account within a tenant.
+  
+  `reserve`, `commit` and `release` stay for work that outlives a request.
+
+### Patch Changes
+
+- 37b7830: One place turns our errors into answers for your visitors:
+  
+  ```ts
+  import { errorResponse } from '@openprim/util/errors'
+  
+  app.onError((error) => errorResponse(error, texts))
+  ```
+  
+  - Every answer has the same shape: `{ error: { code, message, fields: [{ field, code, message }] } }`.
+  - `texts` is your own list from code to text. Visitors never read our messages.
+  - Each error that a visitor may know about has its status now. Everything else is a 500 without details.
+  - `publicError(error)` gives you the code, the status and the fields if you write the answer yourself.
+  
+  Your own checks, such as `isOrderNotFoundError`, work as before.
+- Updated dependencies [2458cf4]
+- Updated dependencies [71f90fd]
+- Updated dependencies [3eabd21]
+- Updated dependencies [62d6097]
+  - @openprim/db@0.4.0
+
 ## 0.1.6
 
 ### Patch Changes

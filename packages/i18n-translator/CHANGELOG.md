@@ -1,5 +1,24 @@
 # @openprim/i18n-translator
 
+## 0.2.5
+
+### Patch Changes
+
+- Updated dependencies [2458cf4]
+- Updated dependencies [71f90fd]
+- Updated dependencies [3eabd21]
+- Updated dependencies [90e39ce]
+- Updated dependencies [4a081aa]
+- Updated dependencies [a88d31a]
+- Updated dependencies [b30196f]
+- Updated dependencies [2e3dd15]
+- Updated dependencies [cab5e36]
+- Updated dependencies [62d6097]
+  - @openprim/db@0.4.0
+  - @openprim/jobs@0.5.0
+  - @openprim/ai@0.2.4
+  - @openprim/i18n-content@0.2.0
+
 ## 0.2.4
 
 ### Patch Changes

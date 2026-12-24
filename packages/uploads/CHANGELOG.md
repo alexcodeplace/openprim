@@ -1,5 +1,48 @@
 # @openprim/uploads
 
+## 0.3.0
+
+### Minor Changes
+
+- 53eb9ff: Keep files on S3, in a folder of your own server or on Vercel, with the same calls as on R2 and Postgres:
+  
+  - `s3({ endpoint, region, bucket, accessKeyId, secretAccessKey })` from `@openprim/uploads/s3` works with Amazon S3 and everything that speaks its language, such as R2, MinIO, Backblaze B2 and Hetzner. The same keys sign the addresses that a browser uploads to.
+  - `folder('/data/media')` from `@openprim/uploads/folder` needs nothing else. A file is there whole or not at all, also when an upload breaks off.
+  - `vercelBlob(blob)` from `@openprim/uploads/vercel-blob` takes the package `@vercel/blob` and keeps files in a private store. A name can't have `?`, `#`, `%`, `\` or `//` in it.
+  
+  A store can also have `readRange` and `copy`, for a look at the start of a large file and for a copy that does not pass through your app. S3 and R2 have both. A store of your own works without them.
+- 245c240: `createUploads({ storage, secret })` from `@openprim/uploads` takes pictures that a browser sends straight to your storage:
+  
+  - `start` checks the type, the size and the quota, and gives you a ticket and an address for this one file.
+  - `finish(ticket, { userId, folder, keep })` copies the file to a name that nobody can guess, checks the copy, and has you save it. When a check or `keep` fails, both files are deleted.
+  
+  It works with `s3` and with `createR2Storage` when it has `presign`. The README says which CORS and lifecycle rules the bucket needs.
+- 629f370: A presigned upload can be bound to the exact size of the file and to an empty key.
+  
+  - `presignPut` takes `contentLength`, and `presignR2Put` takes it in a new last argument. The bucket accepts only a body of that size. **Pass the size that you give to `checkStorageQuota`.** Nothing changes in the browser, as long as the body is a file or a blob.
+  - `createOnly: true` signs `If-None-Match: *`, so the URL works only while the key is empty. The browser has to send that header, so first allow `if-none-match` in the CORS rules of the bucket.
+  - `presignPut` gives you a URL only when all of this is signed. Otherwise it throws `PresignHeaderError`.
+  - The README has the steps to confirm an upload. Follow them, also if your app already does this in another way. They include a lifecycle rule on the folder for new uploads, and the headers to set when you copy a large file.
+  - An adapter of your own should honor the two options or refuse them. The URL of `createMemoryStorage` names both limits, so that a test can check them.
+- 78f1762: `uploads.receive(request, { folder, accept, maxBytes, quota, keep })` takes a picture that a browser sends to your own server, as the body or in a form. It refuses a request that is too long before reading it, takes the type from the bytes, stores the file and has you save it. When `keep` fails, the file is deleted. `createUploads({ storage })` needs no secret for this, and every store works.
+
+### Patch Changes
+
+- 37b7830: One place turns our errors into answers for your visitors:
+  
+  ```ts
+  import { errorResponse } from '@openprim/util/errors'
+  
+  app.onError((error) => errorResponse(error, texts))
+  ```
+  
+  - Every answer has the same shape: `{ error: { code, message, fields: [{ field, code, message }] } }`.
+  - `texts` is your own list from code to text. Visitors never read our messages.
+  - Each error that a visitor may know about has its status now. Everything else is a 500 without details.
+  - `publicError(error)` gives you the code, the status and the fields if you write the answer yourself.
+  
+  Your own checks, such as `isOrderNotFoundError`, work as before.
+
 ## 0.2.0
 
 ### Minor Changes

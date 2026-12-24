@@ -1,5 +1,24 @@
 # @openprim/auth-react
 
+## 0.2.0
+
+### Minor Changes
+
+- 823ded4: `<AuthProvider client={client} initialUser={user}>` starts with the user that your server already found, or with `null` for nobody. The page then doesn't ask again. Without `initialUser` everything stays as it was.
+
+### Patch Changes
+
+- Updated dependencies [2458cf4]
+- Updated dependencies [44933dc]
+- Updated dependencies [de82835]
+- Updated dependencies [62556e9]
+- Updated dependencies [99867f1]
+- Updated dependencies [0df6dea]
+- Updated dependencies [84a5aea]
+- Updated dependencies [37b7830]
+- Updated dependencies [b30196f]
+  - @openprim/auth@0.5.0
+
 ## 0.1.6
 
 ### Patch Changes
