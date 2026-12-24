@@ -169,7 +169,7 @@ export function dbSubscriptions<S extends Schema>(db: SubscriptionDatabase<S>, o
   }
 
   /**
-   * Of the active ones, the one that goes on: whoever cancels and buys another plan gets what they pay for now, and the rest of the old
+   * Of the active ones, the one that goes on: whoever cancels and buys another plan gets the new one at once, and the rest of the old
    * one after it. Then the one that lasts longest, or else the newest.
    */
   function best(rows: readonly Row[], at: Date): Row | undefined {
