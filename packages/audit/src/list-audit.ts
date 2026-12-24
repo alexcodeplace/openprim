@@ -45,6 +45,8 @@ function contains(column: SQLWrapper, text: string) {
 
 function buildFilterConditions(filter: ListAuditFilter) {
   const conditions = []
+  // A filter that nobody reads would give the entries of everybody.
+  if ('tenant' in filter || 'actor' in filter) throw new TypeError('listAudit: the filters are called tenantId and actorId')
 
   if (filter.tenantId !== undefined) {
     conditions.push(eq(auditLog.tenantId, filter.tenantId))
@@ -91,9 +93,9 @@ function buildFilterConditions(filter: ListAuditFilter) {
 /**
  * List audit records, newest first, with keyset pagination (cursor = `(created_at_ms, id)`).
  *
- * `tenant` is OPTIONAL (single-tenant hosts store `tenant_id` null). When provided it
+ * `tenantId` is OPTIONAL (single-tenant hosts store `tenant_id` null). When provided it
  * constrains correctly; when omitted the query spans ALL tenants — scoping is the host's
- * responsibility. On a multi-tenant audit surface, always pass `tenant` (fail-open default).
+ * responsibility. On a multi-tenant audit surface, always pass `tenantId` (fail-open default).
  */
 export async function listAudit<S extends AuditSchema>(
   db: PortableQuerier<S>,

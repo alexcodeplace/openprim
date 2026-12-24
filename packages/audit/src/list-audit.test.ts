@@ -214,4 +214,12 @@ onBothDatabases('listAudit', (createTestDb) => {
       listAudit(db, { tenantId: 'tenant-1', to: new Date('not-a-date') }),
     ).rejects.toThrow(RangeError)
   })
+
+  it('refuses the earlier names of its filters, because it would give the entries of everybody', async () => {
+    const { db } = await seedFixture()
+    const byTenant = { tenant: 'tenant-1', limit: 10 }
+    const byActor = { actor: 'actor-a', limit: 10 }
+    await expect(listAudit(db, byTenant)).rejects.toThrow('tenantId and actorId')
+    await expect(listAudit(db, byActor)).rejects.toThrow('tenantId and actorId')
+  })
 })
