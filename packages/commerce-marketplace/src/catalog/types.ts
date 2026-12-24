@@ -3,7 +3,7 @@ export interface MarketplaceCatalogMarket { currency: string; priceMode: PriceMo
 export interface MarketplaceCatalogItem { product: Product; seller: { id: string; name: string } }
 export interface MarketplaceCatalogInput extends MarketplaceCatalogMarket {
   limit: number
-  cursor?: string
+  cursor?: string | null
   vendorId?: string
   query?: string
   kind?: ProductKind

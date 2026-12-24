@@ -70,7 +70,10 @@ export async function createShop(provider: PaymentProvider) {
     onFail: async (tx, order) => { for (const { id } of await heldFor(tx, order)) await release(tx, id) },
   }
 
-  /** Before the buyer pays. It throws `OversoldError` when something isn't there any more, and holds nothing then. */
+  /**
+   * Before the buyer pays. It throws `OversoldError` when something isn't there any more, and holds nothing then. When `startCheckout`
+   * refuses before there is an order, such as with `TOTAL_CHANGED`, no `onFail` runs: release what you held yourself.
+   */
   const hold = (cart: Cart, idempotencyKey: string) => db.transaction(async (tx) => {
     // Everybody in the same order, so that two buyers never wait for each other.
     for (const { variantId, qty } of [...cart.lines].sort((a, b) => (a.variantId < b.variantId ? -1 : 1))) {
