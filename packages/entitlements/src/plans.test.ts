@@ -120,9 +120,20 @@ describe('extras', () => {
     await plans.setExtras(db, team, {})
   })
 
+  it('are replaced by name, together with their end', async () => {
+    const team = owner()
+    nowIs('2027-01-10T00:00:00Z')
+    await plans.setExtras(db, team, { monthly: { reports: 1 }, limits: { seats: 5 } })
+    await plans.setExtras(db, team, { limits: { seats: 2 } }, { until: new Date('2027-01-11T00:00:00Z') })
+    expect(await plans.limit(db, team, 'seats')).toBe(3)
+    nowIs('2027-01-11T00:00:00Z')
+    expect(await plans.limit(db, team, 'seats')).toBe(1)
+    await report(team, 4n) // the extra that nobody named again has no end
+  })
+
   it('are refused when nothing has that name, or the number makes no sense', async () => {
     const team = owner()
-    for (const wrong of [{ limits: { chairs: 1 } }, { limits: { seats: -1 } }, { limits: { seats: 1.5 } }, { monthly: { reports: Infinity } }, { features: { api: false } }]) {
+    for (const wrong of [{ limits: { chairs: 1 } }, { limits: { seats: -1 } }, { limits: { seats: 1.5 } }, { monthly: { reports: Infinity } }, { features: { api: false } }, { limit: { seats: 1 } }]) {
       await expect(plans.setExtras(db, team, wrong as never)).rejects.toBeInstanceOf(TypeError)
     }
     expect(await plans.limit(db, team, 'seats')).toBe(1)
@@ -142,6 +153,26 @@ describe('monthly limits', () => {
     expect(monthly.reports).toEqual({ limit: 3, used: 103, left: 0 })
     await plans.setPlan(db, team, 'pro')
     expect((await plans.overview(db, team, { metering, used: { seats: 1 } })).monthly.reports).toEqual({ limit: 500, used: 103, left: 397 })
+  })
+
+  it('let a call finish that started before the plan went down, and count it', async () => {
+    const team = owner()
+    await plans.setPlan(db, team, 'pro')
+    await metering.use({ account: team, meter: 'reports', units: 100n, idempotencyKey: crypto.randomUUID() }, () => plans.setPlan(db, team, null))
+    expect((await plans.overview(db, team, { metering, used: { seats: 1 } })).monthly.reports).toEqual({ limit: 3, used: 100, left: 0 })
+    await expect(report(team)).rejects.toMatchObject({ code: 'QUOTA_EXHAUSTED' })
+  })
+
+  it('start again with the first moment of the month in UTC', async () => {
+    const team = owner()
+    nowIs('2027-01-31T23:59:59.999Z')
+    await report(team, 3n)
+    await expect(report(team)).rejects.toMatchObject({ code: 'QUOTA_EXHAUSTED' })
+    nowIs('2027-02-01T00:00:00Z')
+    await report(team)
+    const { monthly, monthlyStartsAgain } = await plans.overview(db, team, { metering, used: { seats: 1 } })
+    expect(monthly.reports).toEqual({ limit: 3, used: 1, left: 2 })
+    expect(monthlyStartsAgain).toEqual(new Date('2027-03-01T00:00:00Z'))
   })
 
   it('count without a limit when the plan has none', async () => {
@@ -229,6 +260,7 @@ describe('definePlans', () => {
       [{ free: { monthly: { reports: 1.5 } } }, 'free'],
       [{ free: { monthly: { reports: Number.NaN } } }, 'free'],
       [{ free: { features: { api: 1 } } }, 'free'],
+      [{ free: { limit: { seats: 1 } } }, 'free'],
     ] as const
     for (const [given, by] of wrong) expect(() => define(given, { default: by }), JSON.stringify(given)).toThrow(TypeError)
     expect(() => define({ free: {} }, { default: 'fre' })).toThrow('unknown entitlement tier: fre')
@@ -248,5 +280,24 @@ describe('coming from setTier', () => {
       ON CONFLICT (owner) DO NOTHING`)
     expect(await plans.planOf(db, team)).toEqual({ plan: 'pro', until })
     expect((await plans.overview(db, team, { metering, used: { seats: 0 } })).monthly.reports).toEqual({ limit: 500, used: 2, left: 498 })
+  })
+
+  it('finds who paid for something that the copied plan does not have', async () => {
+    const [copied, missed, longer] = [owner(), owner(), owner()]
+    const [soon, late] = [new Date('2098-01-01T00:00:00Z'), new Date('2099-01-01T00:00:00Z')]
+    await db.insert(entitlementTierGrants).values({ capability: 'plugin:chat', tier: 'pro' })
+    const chat = { capability: 'plugin:chat', tier: 'pro' }
+    for (const [team, until] of [[copied, late], [missed, null], [longer, late]] as const) await createEntitlements({ db }).setTier(team, chat, { expiresAt: until })
+    await plans.setPlan(db, copied, 'pro', { until: late })
+    await plans.setPlan(db, longer, 'pro', { until: soon })
+    // As in the README.
+    const left = await db.execute<{ account: string }>(sql`
+      SELECT account, capability, tier, expires_at FROM entitlements
+      WHERE (expires_at IS NULL OR expires_at > now()) AND NOT EXISTS (
+        SELECT 1 FROM entitlement_plans
+        WHERE owner = account AND plan = tier AND (until IS NULL OR until >= expires_at)
+      )`)
+    const accounts = left.map(({ account }) => account)
+    expect([copied, missed, longer].map((team) => accounts.includes(team))).toEqual([false, true, true])
   })
 })

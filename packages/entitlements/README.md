@@ -39,10 +39,30 @@ await plans.overview(db, 'team-1', { metering, used: { seats: 4 } })
 ```
 
 - `features` are on or off, `monthly` counts through a calendar month in UTC, and `limits` are how many there can be at the same time.
-- Every plan names the same things, and a wrong name doesn't compile. Write `Infinity` for no limit: `overview` then says `limit: null`.
+- Every plan names the same things, and a wrong name doesn't compile. Leave out a whole part, such as `limits`, and the plan has none of it. Write `Infinity` for no limit: `overview` then says `limit: null`.
 - The owner of a plan is any text, such as the ID of a team or of a person. Your app checks who may ask.
 
 The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`. With Drizzle Kit, export `ownerPlans` and `ownerExtras` from your schema file instead of calling `pushSchema`. Without monthly limits you don't need `@openprim/metering`.
+
+## The page with the prices
+
+Keep the object in a variable, and the page shows the same numbers that the checks use:
+
+```ts
+export const contents = {
+  free: { features: { api: false }, monthly: { reports: 3 }, limits: { seats: 1 } },
+  pro: { features: { api: true }, monthly: { reports: 500 }, limits: { seats: 10 } },
+}
+export const plans = definePlans(contents, { default: 'free' })
+
+for (const [name, { features, monthly, limits }] of Object.entries(contents)) {
+  // one column: the name, the price, monthly.reports, limits.seats, and features.api as a check mark
+}
+```
+
+The prices are not in here, because your payment provider has them. If you send `contents` to the browser as JSON, `Infinity` arrives there as null.
+
+For somebody who is signed in, `planOf` says which column is theirs, and `overview` has everything for the page about their plan.
 
 ## When somebody pays, and when they stop
 
@@ -51,7 +71,7 @@ Call `setPlan` in the transaction that saves the subscription. Null is the defau
 ```ts
 await db.transaction(async (tx) => {
   // save the subscription here
-  await plans.setPlan(tx, subscription.owner, subscription.active ? subscription.plan : null, { until })
+  await plans.setPlan(tx, subscription.owner, subscription.active ? subscription.plan : null, { until: subscription.until })
 })
 ```
 
@@ -71,7 +91,18 @@ await db.transaction(async (tx) => {
 })
 ```
 
-Everybody else who adds a seat to this team waits until your transaction has ended, and then counts. When the plan is full, it throws `PlanLimitError`. Both errors tell the visitor 402. A team that goes down to a smaller plan keeps the seats it has and gets no new ones.
+Count with `tx`. Everybody else who adds a seat to this team waits until your transaction has ended, and then counts. When the plan is full, it throws `PlanLimitError`. A team that goes down to a smaller plan keeps the seats it has and gets no new ones.
+
+A month that is used up throws `QuotaExhaustedError`, from `metering`. `overview` shows what was used under the owner, so don't pass another `tenantId` to `metering`. All three errors can lead to the page with the prices:
+
+```ts
+import { isPlanLimitError, isPlanRequiredError } from '@openprim/entitlements/plans'
+import { isQuotaExhaustedError } from '@openprim/metering'
+
+const needsMore = (error: unknown) => isPlanRequiredError(error) || isPlanLimitError(error) || isQuotaExhaustedError(error)
+```
+
+The first two have the status 402, and the third has 429.
 
 ## More for one customer
 
@@ -81,15 +112,17 @@ await plans.setExtras(db, 'team-1', { limits: { seats: 2 } }, { until: new Date(
 await plans.setExtras(db, 'team-1', { features: { api: null } }) // takes it away again
 ```
 
-An extra goes on top of the plan and stays when the plan changes. `seats: 5` is five more, and the second line makes that two more until 2030.
+An extra goes on top of the plan and stays when the plan changes. It can only add. A call replaces the extras that it names, together with their `until`, and leaves the others: `seats: 5` is five more, and the second line makes that two more until 2030, and none after that. Without `until`, an extra has no end.
+
+`setPlan` and `setExtras` don't ask who calls. Call them where a payment arrives, or from an admin page that checks who is there, and never with a plan or a number that the customer has sent.
 
 ## If you use `setTier`
 
 `createEntitlements`, `setTier` and `monthlyLimits` work as before, and you don't have to change anything. To move to `definePlans`:
 
 1. Write your tiers in `definePlans`, under the same names. The quota `reports:month` becomes `monthly: { reports: … }`, the capability `plugin:api` becomes `features: { api: true }`, and other quotas become `limits`. Add a default plan, with nothing in it if you have no free one.
-2. Create the two new tables, and call `setPlan` wherever you call `setTier` or `revoke`.
-3. Copy what your customers have now. Without this step they would all have the default plan:
+2. Create the two new tables. Keep your calls of `setTier` and `revoke`, and next to them call `setPlan` once, with the plan that the account has after the change and its `expiresAt` as `until`. Pass null only when nothing is left.
+3. When that runs on all your servers, copy what your customers have now. Without this step they would all have the default plan:
 
    ```sql
    INSERT INTO entitlement_plans (owner, plan, until)
@@ -98,8 +131,19 @@ An extra goes on top of the plan and stays when the plan changes. `seats: 5` is 
    ON CONFLICT (owner) DO NOTHING
    ```
 
-   Take a capability that every paid tier has. An account with different tiers for different capabilities has one plan now, so choose it, and give the rest with `setExtras`.
-4. Pass `plans.monthlyLimits(db)` to `createMetering`, and ask `plans.can` and `plans.limit`. What was used this month stays counted, because the meter has the same name.
+   Take a capability that every paid tier has. An account with different tiers for different capabilities has one plan now, so choose it, and give the rest with `setExtras`. This finds everybody who has something that their new plan doesn't cover, or not for as long:
+
+   ```sql
+   SELECT account, capability, tier, expires_at FROM entitlements
+   WHERE (expires_at IS NULL OR expires_at > now()) AND NOT EXISTS (
+     SELECT 1 FROM entitlement_plans
+     WHERE owner = account AND plan = tier AND (until IS NULL OR until >= expires_at)
+   )
+   ```
+
+   `SELECT DISTINCT plan FROM entitlement_plans` must give only names that are in `definePlans`.
+4. Only then pass `plans.monthlyLimits(db)` to `createMetering`, and ask `plans.can` and `plans.limit`. What was used this month stays counted, because the meter has the same name. Somebody without a plan has the default one now, so `metering` throws `QuotaExhaustedError` for them and no longer `EntitlementDeniedError`.
+5. When nothing asks `createEntitlements` any more, take out `setTier` and `revoke`.
 
 This is how `setTier` works on its own:
 

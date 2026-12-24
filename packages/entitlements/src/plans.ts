@@ -71,11 +71,14 @@ export interface Plans<Plan extends string, Feature extends string = never, Mont
 
   /**
    * Gives the owner this plan, and with null the default one. It takes your transaction, and calling it again changes nothing. What was used
-   * this month stays counted, and extras stay, too.
+   * this month stays counted, and extras stay, too. It doesn't ask who calls.
    */
   setPlan<S extends Schema, Given extends string>(db: Querier<S>, owner: string, plan: PlanName<Plan, Given> | null, period?: PlanPeriod): Promise<void>
 
-  /** Gives one owner something on top of every plan: `{ limits: { seats: 5 } }` is five more seats. Calling it again doesn't add another five. */
+  /**
+   * Gives one owner something on top of every plan: `{ limits: { seats: 5 } }` is five more seats. Calling it again doesn't add another five: each
+   * extra that you name is replaced, together with its `until`, and the others stay. It doesn't ask who calls.
+   */
   setExtras<S extends Schema>(db: Querier<S>, owner: string, extras: PlanExtras<Feature, Monthly, Limit>, period?: PlanPeriod): Promise<void>
 
   planOf<S extends Schema>(db: Querier<S>, owner: string): Promise<{ plan: Plan; until: Date | null }>
@@ -106,11 +109,17 @@ type Contents = Readonly<Partial<Record<Kind, Readonly<Record<string, boolean | 
 
 const isAmount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0
 
+function assertKinds(given: object, from: string): void {
+  const wrong = Object.keys(given).find((kind) => !(KINDS as readonly string[]).includes(kind))
+  if (wrong !== undefined) throw new TypeError(`${from}: there is no ${wrong}, only ${KINDS.join(', ')}`)
+}
+
 /** Every plan names the same things, also in plain JavaScript. */
 function checkPlans(plans: Readonly<Record<string, Contents>>): Names {
   const names = (kind: Kind) => new Set(Object.values(plans).flatMap((plan) => Object.keys(plan[kind] ?? {})))
   const all = { features: names('features'), monthly: names('monthly'), limits: names('limits') }
   for (const [plan, contents] of Object.entries(plans)) {
+    assertKinds(contents, `definePlans: ${plan}`)
     for (const kind of KINDS) {
       const given = contents[kind]
       if (!given) continue // the whole part is off, or 0
@@ -208,6 +217,7 @@ export function definePlans<
 
     async setExtras(db, owner, extras, period = {}) {
       assertOwner(owner)
+      assertKinds(extras, 'setExtras')
       const until = endOf(period)
       const rows = KINDS.flatMap((kind) => Object.entries((extras as unknown as GivenExtras)[kind] ?? {}).flatMap(([name, value]) => {
         if (value === undefined) return []

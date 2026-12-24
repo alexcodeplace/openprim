@@ -102,6 +102,15 @@ describe('@openprim/entitlements', () => {
     expect(secondRows).toEqual(firstRows)
   })
 
+  it('setTier works with a client that has no transactions', async () => {
+    const db = await createTestDb()
+    await seedTierGrant(db, { capability: 'plugin:seats', tier: 'pro' })
+    const without = Object.create(db, { transaction: { value: undefined } }) as typeof db
+    const service = createEntitlements({ db: without })
+    await service.setTier('account-1', { capability: 'plugin:seats', tier: 'pro' })
+    expect(await service.can('account-1', 'plugin:seats')).toBe(true)
+  })
+
   it('setTier upserts the entitlement row for the referenced capability', async () => {
     const db = await createTestDb()
     const entitlements = createEntitlements({ db })
