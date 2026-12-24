@@ -280,6 +280,22 @@ Subscribe your webhook to these events at PayPal. `paypalOrderId` finds the orde
 | `PAYMENT.CAPTURE.DENIED` | PayPal refused a payment it was checking. |
 | `CHECKOUT.PAYMENT-APPROVAL.REVERSED` | The approval ran out. |
 
+### Subscriptions
+
+```ts
+// The buyer subscribes. Send them to `approvalUrl`, where they agree.
+const { id, approvalUrl } = await paypal.createSubscription({ planId, customId: accountId, idempotencyKey, returnUrl, cancelUrl })
+
+// Their page: how it is now, what it costs, and when PayPal takes the next payment.
+const { state, recurringPrices, nextBillingAt } = await paypal.getSubscription(id)
+
+// They stop.
+await paypal.cancelSubscription({ subscriptionId: id, reason: 'Canceled by the customer', idempotencyKey: cancelKey })
+```
+
+`suspendSubscription` and `activateSubscription` take the same as `cancelSubscription`. `reviseSubscription` changes the plan or the price,
+and `listSubscriptionTransactions` lists the payments. Errors are `PaypalSubscriptionError`.
+
 ### Payments of a subscription
 
 Subscribe your webhook to `PAYMENT.SALE.COMPLETED` and `PAYMENT.SALE.REFUNDED` too. `ingestWebhook` books each payment, and
@@ -313,7 +329,7 @@ dispatch: async (event) => {
 
   Choose keys of letters, digits and hyphens, up to 38 of them. PayPal then keeps the key with the refund, and the event has it as
   `requestKey`. So the refund counts once too when you book the answer under your own key.
-- Any other event has the kind `other`, and `raw` is what the message says. Read the subscription with `getSubscriptionSnapshot`
+- Any other event has the kind `other`, and `raw` is what the message says. Read the subscription with `getSubscription`
   before you give access.
 
 ## What `ingestWebhook` takes

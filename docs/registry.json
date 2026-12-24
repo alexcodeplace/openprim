@@ -236,9 +236,6 @@
         },
         {
           "name": "stripe"
-        },
-        {
-          "name": "subscriptions"
         }
       ]
     },

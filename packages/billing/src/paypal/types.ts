@@ -1,5 +1,4 @@
 import { InvalidRequestError, type ChargeRequest, type RefundRequest } from '../index.js'
-import type { CreateSubscriptionInput, Subscription } from '../subscriptions/index.js'
 
 const MAX_DECIMAL_DIGITS = 21
 /** `idempotencyKey` joins its parts with ":" and encodes the rest with "%". */
@@ -8,15 +7,6 @@ const CHARGE_KEY = /^[A-Za-z0-9._:%-]+$/
 const SUBSCRIPTION_KEY = /:\d{4}-\d{2}$/
 /** The key is also the PayPal-Request-Id, and this is all that PayPal takes there. */
 const MAX_CHARGE_KEY = 108
-const PAYPAL_SUBSCRIPTION_STATUSES = new Set([
-  'APPROVAL_PENDING',
-  'APPROVED',
-  'ACTIVE',
-  'SUSPENDED',
-  'CANCELLED',
-  'EXPIRED',
-])
-
 export type PaypalCreds = {
   clientId: string
   clientSecret: string
@@ -107,14 +97,6 @@ export type PaypalSale = {
   amount?: PaypalMoney
   billing_agreement_id?: string
   create_time?: string
-}
-
-export type PaypalSubscriptionRecord = {
-  id?: string
-  status?: string
-  plan_id?: string
-  custom_id?: string
-  start_time?: string
 }
 
 export type PaypalWebhookHeaders = {
@@ -267,30 +249,6 @@ export function parsePositivePaypalMoney(money: PaypalMoney | undefined): {
   }
 }
 
-export function mapSubscriptionRecord(record: PaypalSubscriptionRecord): Subscription {
-  const id = requireString(record.id, 'subscription.id')
-  const planId = requireString(record.plan_id, 'subscription.plan_id')
-  const currentPeriod = resolveSubscriptionPeriod(record)
-  const status = requireString(record.status, 'subscription.status')
-  if (!PAYPAL_SUBSCRIPTION_STATUSES.has(status)) {
-    throw new PaypalPayloadError(`unsupported PayPal subscription status "${status}"`)
-  }
-
-  return {
-    id,
-    status,
-    currentPeriod,
-    planId,
-  }
-}
-
-export function buildSubscriptionCreateBody(input: CreateSubscriptionInput) {
-  return {
-    plan_id: input.planId,
-    custom_id: input.currentPeriod,
-  }
-}
-
 export function webAddress(value: unknown, field: string): string {
   if (typeof value === 'string' && URL.canParse(value) && /^https?:$/.test(new URL(value).protocol)) return value
   throw new InvalidRequestError(`PayPal charge requires ${field} to be a complete web address`, { field })
@@ -357,29 +315,6 @@ export function assertPaymentOfCharge(capture: PaypalCapture, captureId: string,
 export function pathId(value: unknown, field: string): string {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(value)) {
     throw new InvalidRequestError(`${field} is not a PayPal ID`, { field })
-  }
-  return value
-}
-
-export function resolveSubscriptionPeriod(record: {
-  custom_id?: string
-  start_time?: string
-}): string {
-  if (typeof record.custom_id === 'string' && record.custom_id.trim() !== '') {
-    return validatePeriod(record.custom_id, 'subscription.custom_id')
-  }
-
-  const normalized = normalizePeriod(record.start_time)
-  if (normalized) {
-    return normalized
-  }
-
-  throw new PaypalPayloadError('missing PayPal subscription current period')
-}
-
-export function validatePeriod(value: string, field: string): string {
-  if (!/^\d{4}-\d{2}$/.test(value)) {
-    throw new PaypalPayloadError(`invalid PayPal ${field} period "${value}"`)
   }
   return value
 }
