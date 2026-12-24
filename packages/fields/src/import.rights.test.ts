@@ -236,6 +236,45 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('fields import on %
     await expect(site.undo(done, undoPlan, owner)).resolves.toMatchObject({ state: 'reversed' })
   }, 90_000)
 
+  it('takes back values with filled rows, and puts back the ones from before', async () => {
+    const site = await open(), owner = person(), sourceRef = { entityType: 'content', entityId: 'entry-1' }
+    const withRows = (...texts: string[]) => manifestOf({ groups: [profile()], entities: [{ sourceRef, definitionVersions: { profile: 1 },
+      values: { profile: { text: texts[0]!, rows: texts.map((text, index) => ({ rowId: `row-${index}`, values: { text } })) } } }] as never })
+    const stored = async () => (await site.query<{ text: string }>(sql`SELECT value_text AS text FROM field_value_nodes WHERE value_text IS NOT NULL AND path LIKE '%row%' ORDER BY value_text`)).map(({ text }) => text)
+    const first = await importAs(site, await withRows('a', 'b'), owner)
+    const second = await importAs(site, await withRows('c', 'd', 'e'), owner)
+    expect(await stored()).toEqual(['c', 'd', 'e'])
+    await expect(site.undo(second, await site.planUndo(second, owner), owner)).resolves.toMatchObject({ state: 'reversed' })
+    expect(await stored()).toEqual(['a', 'b'])
+    await expect(site.undo(first, await site.planUndo(first, owner), owner)).resolves.toMatchObject({ state: 'reversed' })
+    expect(await site.query(sql`SELECT node_id FROM field_value_nodes`)).toHaveLength(0)
+  }, 90_000)
+
+  it('stays when something of another type was saved with a version from it', async () => {
+    const site = await open(), owner = person(), hero = { key: 'hero', title: 'Hero', fieldGroupKeys: ['profile'] }
+    const done = await importAs(site, await manifestOf({ groups: [profile()], blocks: [hero] }), owner), undoPlan = await site.planUndo(done, owner)
+    const id = crypto.randomUUID(), pins = JSON.stringify({ 'block:hero': 1, 'group:profile': 1 })
+    const document = JSON.stringify({ version: 1, roots: [{ kind: 'inline', id: 'b1', type: 'hero', blockDefinitionRevision: 1, fieldGroups: [{ groupKey: 'profile', definitionRevision: 1, values: {} }] }] })
+    const revision = (versions: string, blocks: string | null) => sql`INSERT INTO field_revisions (id, entity_type, entity_id, parent_revision_id, kind, definition_versions, "values", block_document, created_at, created_by, source_version)
+      VALUES (${id}, 'user', 'user-1', 'parent', 'revision', ${versions}, '{}', ${blocks}, ${stamp}, 'someone', 'v1')`
+    for (const [table, save] of [
+      ['field_value_nodes', sql`INSERT INTO field_value_nodes (node_id, entity_type, entity_id, group_key, definition_revision, field_key, path, node_kind, ordinal, is_null, value_text, created_at, updated_at)
+        VALUES (${id}, 'user', 'user-1', 'profile', 1, 'text', '/f:text', 'leaf', 0, false, 'Hello', ${stamp}, ${stamp})`],
+      ['field_block_documents', sql`INSERT INTO field_block_documents (entity_type, entity_id, version, document, definition_versions, parent_revision_id, updated_by, updated_at)
+        VALUES ('user', 'user-1', 1, ${document}, ${pins}, 'parent', 'someone', ${stamp})`],
+      ['field_reusable_blocks', sql`INSERT INTO field_reusable_blocks (id, version, document, definition_versions, updated_by, updated_at) VALUES ('shared', 1, ${document}, ${pins}, 'someone', ${stamp})`],
+      ['field_revisions', revision('{"profile":1}', null)],
+      ['field_revisions', revision('{}', document)],
+    ] as const) {
+      await site.query(save)
+      await expect(site.planUndo(done, owner), table).rejects.toMatchObject({ code: 'stale-plan' })
+      await expect(site.undo(done, undoPlan, owner), table).rejects.toMatchObject({ code: 'stale-plan' })
+      await site.query(sql`DELETE FROM ${sql.identifier(table)} WHERE ${table === 'field_reusable_blocks' ? sql`id = 'shared'` : sql`entity_type = 'user'`}`)
+    }
+    await site.query(revision('{"profile":2,"other":1}', null)) // not from this import
+    await expect(site.undo(done, undoPlan, owner)).resolves.toMatchObject({ state: 'reversed' })
+  }, 120_000)
+
   it('changes a definition with a long key', async () => {
     const site = await open(), key = 'profile_'.repeat(8)
     for (const title of ['One', 'Two']) {
