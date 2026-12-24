@@ -48,19 +48,21 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@guidepup/virtual-screen-reader": "^0.32.1",
+    "@tailwindcss/node": "^4.3.3",
     "@testing-library/jest-dom": "catalog:",
-    "@tooling/vitest-config": "workspace:^",
     "@testing-library/react": "catalog:",
     "@tooling/tsdown-config": "workspace:*",
-    "@types/react": "catalog:",
+    "@tooling/vitest-config": "workspace:^",
     "@types/node": "22.20.1",
+    "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
     "@typescript-eslint/parser": "^8.67.0",
-    "@guidepup/virtual-screen-reader": "^0.32.1",
     "eslint": "^10.8.1",
     "jsdom": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
+    "tailwindcss": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:",
@@ -86,6 +88,7 @@
   },
   "peerDependencies": {
     "react": ">=18",
-    "react-dom": ">=18"
+    "react-dom": ">=18",
+    "tailwindcss": ">=4"
   }
 }

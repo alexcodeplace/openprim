@@ -19,7 +19,7 @@ export const system: Actor = /* @__PURE__ */ Object.freeze({ userId: 'system', c
 /** Whether somebody may do this. */
 export function can(actor: Actor, capability: string): boolean {
   if ((actor as { [SYSTEM]?: unknown })[SYSTEM] === true) return true
-  // A text has `includes` too, and would give a right for a part of its name. So anything but a list gives none.
+  // Only a list or a set: a text has `includes`, too.
   const held: unknown = actor.capabilities
   return Array.isArray(held) ? held.includes(capability) : held instanceof Set && held.has(capability)
 }

@@ -35,16 +35,18 @@ it('keeps the place of a comment when a reply is being saved while it is removed
 it('deletes a reply too that is being saved while everything on its record is deleted', async () => {
   const record = { type: 'post', id: 'deleted' }
   const parent = await post(pg.db, ann, { target: record, body: 'parent' }, text)
+  const told: (string | undefined)[] = []
   let removed: Promise<void> | undefined
   await pg.db.transaction(async (tx) => {
     await post(tx, null, { target: record, parentId: parent.id, guest, body: 'reply' }, text)
-    removed = removeTarget(pg.db, moderator, record)
+    removed = removeTarget(pg.db, moderator, record, { onChange: ({ before }) => { told.push(before?.body); return [] } })
     removed.catch(() => undefined) // checked below
     await somebodyWaits()
   })
   await removed
   const left = await list(pg.db, moderator, { target: record, status: ['pending', 'published', 'spam', 'trashed'] })
   expect(left.items).toEqual([])
+  expect(told.sort()).toEqual(['parent', 'reply'])
 })
 
 it('refuses a client without transactions, and changes nothing', async () => {

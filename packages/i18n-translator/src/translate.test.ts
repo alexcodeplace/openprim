@@ -319,6 +319,15 @@ describe('translateEntity', () => {
   })
 })
 
+it('keeps a code block that is inside a translated text', async () => {
+  const text = 'Install:\n```sh\nnpm install\n```\nDone {ok}.'
+  for (const [entityId, wrap] of [['plain', (json: string) => json], ['prose', (json: string) => 'Here it is: ' + json], ['fenced', (json: string) => 'Here it is:\n```json\n' + json + '\n```']] as const) {
+    const adapter = { provider: 'mock', call: async (req: AIRequest) => ({ content: wrap(JSON.stringify({ body: text })), model: req.model, provider: 'mock', usage: { promptTokens: 1, completionTokens: 1 } }) }
+    await translateEntity(db, { entityType: 'deal', entityId, fields: ['body'], targetLocales: ['fr'], source: makeProvider({ body: 'x' }), fallbackChain: [{ adapter, model: 'm' }] })
+    expect(await readRow('deal', entityId, 'body', 'fr')).toMatchObject({ value: text, status: 'OK' })
+  }
+})
+
 describe('translateEntity field keys that name Object.prototype members', () => {
   // __proto__ is not a storable field key (i18n-content allows /^[a-z][a-z0-9_]*$/); translateTexts covers it.
   it('stores the translation of constructor and prototype fields', async () => {

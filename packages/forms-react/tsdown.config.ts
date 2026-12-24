@@ -11,6 +11,7 @@ export default defineConfig(
       'react-dom',
       '@openprim/forms',
       '@openprim/ui-primitives',
+      '@openprim/util',
     ],
   }),
 )

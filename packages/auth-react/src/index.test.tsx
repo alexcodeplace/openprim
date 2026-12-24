@@ -323,6 +323,23 @@ describe('RequireCapability', () => {
     await waitFor(() => expect(screen.getByText('denied')).toBeTruthy())
     expect(screen.queryByText('allowed')).toBeNull()
   })
+
+  it('takes only a list of capabilities', async () => {
+    const client = createFakeClient(makePrincipal({ capabilities: 'posts:write' as never }))
+    const Who = () => <i>{useCurrentUser().user?.userId}</i>
+    render(
+      <AuthProvider client={client}>
+        <Who />
+        <RequireCapability capability="posts:write" fallback={<span>denied</span>}>
+          <span>allowed</span>
+        </RequireCapability>
+      </AuthProvider>,
+    )
+
+    await screen.findByText('user-1')
+    expect(screen.getByText('denied')).toBeTruthy()
+    expect(screen.queryByText('allowed')).toBeNull()
+  })
 })
 
 describe('AuthSessionExpiredError', () => {

@@ -70,7 +70,7 @@ import { handleCalls, openRead, text, write } from '@openprim/util/calls'
 
 // the server, in Astro, Hono or a Worker
 export const ALL = ({ request }) =>
-  handleCalls(request, { origin: 'https://app.example.com', actor: (answer) => auth.require(request, 'editor', answer) }, {
+  handleCalls(request, { origin: 'https://app.example.com', actor: (answer) => auth.getSession(request, answer) }, {
     notes: openRead({}, () => listNotes(db)),
     saveNote: write({ id: text, body: text }, ({ id, body }, actor) => saveNote(db, actor, id, body)),
   })
@@ -84,7 +84,8 @@ await notes.write('saveNote', { id, body })
 const items = await notes.read<Note[]>('notes')
 ```
 
-- **`read` and `write` need somebody who is signed in.** With `openRead` and `openWrite` the actor can be `null`. Whether this person may do it is
+- **`read` and `write` need somebody who is signed in.** With `openRead` and `openWrite` the actor can be `null`, so give
+  `actor` a function that returns `null` for a visitor. `auth.require` throws instead, which fits when nobody but your editors uses the address. Whether this person may do it is
   still for your function to ask, with `assertCan`.
 - **A `write` from another website is refused,** and never runs by `GET`.
 - **Every value is checked:** `text`, `number`, `flag`, `date`, `oneOf('a', 'b')`, `listOf(text)`, `shape({ … })`, `maybe(…)` for what can be left out and
