@@ -1,5 +1,38 @@
 # @openprim/fields
 
+## 0.5.1
+
+### Patch Changes
+
+- c575a18: On D1, the blocks of a record can take up to 1.95 MB when your `blockPolicy` allows it. It was 1 MB. `saveBlocks` can change and shorten a page of that size. `saveEntry` first keeps what was there as a version, so there the fields and blocks of an entry have to fit into 1.95 MB together.
+  
+  A backup of a field group or a block takes `codeBlocks` into account: `exportFieldsBackup`, `applyFieldGroupChange`, `applyFieldBlockChange` and `restoreFieldsBackup` work with records that have a block from your code.
+- 3d87564: On D1, a change of an entry, a content type, a field group, a block or an options page takes up to 900 statements in one batch, with those of your `onChange` and of your own checks. It was 50, although D1 counts a batch as one query.
+- 3d87564: Imports of fields:
+  
+  - D1 takes much larger files. The values of all these records together could have 1 MB, and the whole file 2 MB. Now each record can have up to 1.95 MB with what it replaces, and a file about 8,000 records and versions. An import that you started before goes on.
+  - An import on D1 can be undone, too, when the names of two fields begin alike, such as `rows` and `rows_two`.
+  - Publishing on PostgreSQL writes the values of a group with one statement, so the site waits for a shorter time.
+- 1850c39: Imports with `onConflict: 'replace'`:
+  
+  - When a read-only field of a record that is here already would change, the import needs `fields.editReadOnly`, as `setValues`, `saveBlocks` and `saveEntry` do. The preview names the record and the field with the kind `unauthorized`, and `startImport` and `startFieldsImport` refuse with the status 403. Publishing and undoing such an import need the right, too. New records and values that stay the same come as before.
+  - A record keeps its fields and blocks when `omissions` of the file says that they could not be exported.
+  - On D1, an import that replaced a field group or a block with a definition of more than 100 KB can be undone.
+- 7bc8aa1: Imports with fields:
+  
+  - `onConflict: 'replace'` leaves an entry with the fields and blocks of the file, also when the file has none for it. For other records, name them in `replaceRecords` of `startFieldsImport`.
+  - `onConflict: 'keep'` no longer stops when a field group or a block is another one here. It stays the current one, and the values of the file come with their own version of it.
+  - When a shared block is missing here, the error names it, as `reusableBlock:<id>`.
+  - `exportFields` with more than 10,000 records is refused with the code `too-large` and says how many there are.
+  - A field group or block that you create or change after an import gets the next free version number.
+- c575a18: `restoreFieldsRevision` and `restoreEntryVersion` name every value of the version that did not come back. `kept` now also has the values whose field is gone or has another type since.
+  
+  A read-only field that is required and was empty already does not stop `setValues` and `saveBlocks` for somebody without the right `fields.editReadOnly`. That happens when a block or row comes back from an older version and the field has no default. For the same reason `validateBlockDocument` and imports take a block or row without it. `setBlockDocument` and a change of a field group ask for it, except where it was empty already.
+- Updated dependencies [338591b]
+- Updated dependencies [69bc953]
+  - @openprim/util@0.6.1
+  - @openprim/db@0.5.1
+
 ## 0.5.0
 
 ### Minor Changes

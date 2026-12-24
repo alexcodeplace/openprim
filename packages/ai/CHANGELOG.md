@@ -1,5 +1,12 @@
 # @openprim/ai
 
+## 0.3.2
+
+### Patch Changes
+
+- f304741: `google('')` throws at once, as `anthropic` and `openaiCompat` do. With a `createClient` of your own, the key can be empty.
+- 69bc953: The README of each of these packages begins with an install line that has everything its first example needs, and the examples of `ai`, `cache` and `realtime` are new.
+
 ## 0.3.1
 
 ### Patch Changes

@@ -1,5 +1,14 @@
 # @openprim/commerce-cart-react
 
+## 0.2.1
+
+### Patch Changes
+
+- d556d55: The README of each of these packages begins with an install line that has everything its first example needs. The first examples of `commerce-catalog`, `commerce-checkout-react` and `commerce-inventory` are new, and the others import all that they use.
+- Updated dependencies [d556d55]
+- Updated dependencies [9680577]
+  - @openprim/commerce-cart@0.3.2
+
 ## 0.2.0
 
 ### Minor Changes

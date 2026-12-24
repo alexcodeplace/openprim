@@ -1,5 +1,14 @@
 # @openprim/marketing
 
+## 0.3.2
+
+### Patch Changes
+
+- 4be26da: The README shows how to put an unsubscribe link into the text of a campaign, and says what happens to a campaign that you have archived at Brevo. The package now names `@openprim/util` as a dependency, which came along with `@openprim/mail` before.
+- Updated dependencies [338591b]
+- Updated dependencies [69bc953]
+  - @openprim/util@0.6.1
+
 ## 0.3.1
 
 ### Patch Changes

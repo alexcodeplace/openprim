@@ -1,5 +1,22 @@
 # @openprim/affiliate-react
 
+## 0.2.1
+
+### Patch Changes
+
+- d556d55: The README of each of these packages begins with an install line that has everything its first example needs. The first examples of `commerce-catalog`, `commerce-checkout-react` and `commerce-inventory` are new, and the others import all that they use.
+- Updated dependencies [c144438]
+- Updated dependencies [338591b]
+- Updated dependencies [d556d55]
+- Updated dependencies [69bc953]
+- Updated dependencies [c144438]
+- Updated dependencies [9680577]
+- Updated dependencies [c144438]
+  - @openprim/commerce-marketplace@0.3.1
+  - @openprim/util@0.6.1
+  - @openprim/affiliate@0.4.2
+  - @openprim/ledger@0.3.1
+
 ## 0.2.0
 
 ### Minor Changes

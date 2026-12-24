@@ -1,5 +1,14 @@
 # @openprim/commerce-cart
 
+## 0.3.2
+
+### Patch Changes
+
+- d556d55: The README of each of these packages begins with an install line that has everything its first example needs. The first examples of `commerce-catalog`, `commerce-checkout-react` and `commerce-inventory` are new, and the others import all that they use.
+- 9680577: Several servers can start at the same moment and all call `pushSchema`, or the other installers such as `pushAccountsSchema`. They create the tables one after the other. Inside a transaction of yours, the other servers wait until it has ended, so give every installer in it that transaction and not your `db`.
+- Updated dependencies [69bc953]
+  - @openprim/db@0.5.1
+
 ## 0.3.1
 
 ### Patch Changes

@@ -1,5 +1,14 @@
 # @openprim/forms
 
+## 0.5.1
+
+### Patch Changes
+
+- cb415d5: Behind a proxy that ends https, `backWithErrors` sends its cookie with `Secure` and goes back to the page of the form. The proxy says so with `X-Forwarded-Proto`, or the browser, for a form on a page of the same host.
+- Updated dependencies [338591b]
+- Updated dependencies [69bc953]
+  - @openprim/util@0.6.1
+
 ## 0.5.0
 
 ### Minor Changes

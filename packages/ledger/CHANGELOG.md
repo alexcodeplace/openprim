@@ -1,5 +1,20 @@
 # @openprim/ledger
 
+## 0.3.1
+
+### Patch Changes
+
+- 69bc953: The README of each of these packages begins with an install line that has everything its first example needs, and the examples of `ai`, `cache` and `realtime` are new.
+- c144438: Refunds in currencies without decimals. **Update both packages together.** `ledger` is an optional peer of `billing` now, so your package manager tells you when yours is too old. It doesn't install it for you.
+  
+  - **ISK and UGX with Stripe.** When Stripe reports a refund again that version 0.5.0 or earlier had booked, it is found, and not booked a second time. Those versions booked a hundred times the amount, as Stripe counts these two. The old entry stays as it is, so correct it with one of your own if you have not done that yet.
+  - **`paypal.refundSale`** refunds a payment of a subscription in every currency that a subscription can have, such as JPY, HUF, TWD and CHF. Before, it knew six of them.
+  
+  In `@openprim/ledger`, `sameAs` of `appendEntry` takes `otherDeltas`: other amounts that the entry may be saved with.
+- 9680577: Several servers can start at the same moment and all call `pushSchema`, or the other installers such as `pushAccountsSchema`. They create the tables one after the other. Inside a transaction of yours, the other servers wait until it has ended, so give every installer in it that transaction and not your `db`.
+- Updated dependencies [69bc953]
+  - @openprim/db@0.5.1
+
 ## 0.3.0
 
 ### Minor Changes

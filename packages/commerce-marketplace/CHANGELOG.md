@@ -1,5 +1,25 @@
 # @openprim/commerce-marketplace
 
+## 0.3.1
+
+### Patch Changes
+
+- c144438: A buyer who left a purchase unpaid can use its promotion code again as soon as that purchase has expired. Before, the code stayed with it until your timer had cancelled it, and a code for the first purchase blocked all others of that kind, too. Keep the timer: it still gives back the buyer's credit.
+- d556d55: The README of each of these packages begins with an install line that has everything its first example needs. The first examples of `commerce-catalog`, `commerce-checkout-react` and `commerce-inventory` are new, and the others import all that they use.
+- 9680577: Several servers can start at the same moment and all call `pushSchema`, or the other installers such as `pushAccountsSchema`. They create the tables one after the other. Inside a transaction of yours, the other servers wait until it has ended, so give every installer in it that transaction and not your `db`.
+- c144438: `MARKETPLACE_DOCUMENT_UNCONFIGURED` says what is missing. Its `field` is `policy`, `issuer`, `buyerParty`, `purchase` or `saleDocument`, and its message has the details for your log. So you see if a seller has no invoice account yet, or if a rule is missing in your own settings. The code and the status stay the same.
+- Updated dependencies [338591b]
+- Updated dependencies [d556d55]
+- Updated dependencies [69bc953]
+- Updated dependencies [9680577]
+- Updated dependencies [c144438]
+  - @openprim/util@0.6.1
+  - @openprim/commerce-catalog@0.2.1
+  - @openprim/commerce-fulfillment@0.5.1
+  - @openprim/commerce-inventory@0.4.1
+  - @openprim/commerce-orders@0.5.1
+  - @openprim/db@0.5.1
+
 ## 0.3.0
 
 ### Minor Changes
