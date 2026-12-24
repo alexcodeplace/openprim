@@ -56,6 +56,12 @@ describe('members', () => {
     expect(await store.listMembers(other.id)).toHaveLength(1)
   })
 
+  it('stay in the team with the role that was said when they hand it over with leave: false', async () => {
+    await page.handOver(await as('olga'), 'adam', { leave: false, roleKey: 'viewer' } as never)
+    expect(await store.getMembership(id, 'olga')).toMatchObject({ roleKey: 'viewer', status: 'active' })
+    expect(await store.getMembership(id, 'adam')).toMatchObject({ roleKey: 'owner' })
+  })
+
   it('are added only with a role that the one who adds them may give, and only once', async () => {
     const adam = await as('adam')
     expect(await page.add(adam, { userId: 'dan', roleKey: 'viewer' })).toEqual({ tenantId: id, userId: 'dan', roleKey: 'viewer', status: 'active' })

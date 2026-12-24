@@ -99,7 +99,8 @@ export function createMembers<P extends { userId: string } = { userId: string },
       return to('added', actor).addMember({ tenantId, userId, roleKey, status: 'active' })
     },
     async setRole(actor, userId, roleKey) {
-      const { tenantId, was } = await mayChange(actor, userId, roleKey)
+      // For `assertMayChange`, undefined means that the role stays. Here it is a role that is missing.
+      const { tenantId, was } = await mayChange(actor, userId, roleKey ?? '')
       return to('role-changed', actor).setMemberRole(tenantId, userId, roleKey, was)
     },
     async remove(actor, userId) {
@@ -133,9 +134,13 @@ export function createMembers<P extends { userId: string } = { userId: string },
     async handOver(actor, userId, then) {
       if (!store.handOver) throw new TypeError('your TenancyStore has no handOver')
       const tenantId = teamOf(actor, manage)
+      if (typeof userId !== 'string') throw new NotAMemberError('not a member', tenantId, userId)
+      // Only `true` means that they leave: `{ leave: false }` is no reason to take somebody out of their team.
+      const { leave, roleKey } = (then ?? {}) as { leave?: unknown; roleKey: string }
+      const after: AfterHandOver = leave === true ? { leave } : { roleKey }
       // That this is an owner, the store checks as it writes.
-      if (!('leave' in then)) await rules.assertMayGive(actor, then.roleKey)
-      await to('handed-over', actor).handOver!(tenantId, actor.userId, userId, then)
+      if (!('leave' in after)) await rules.assertMayGive(actor, roleKey)
+      await to('handed-over', actor).handOver!(tenantId, actor.userId, userId, after)
     },
   }
 }

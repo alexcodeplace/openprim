@@ -1,6 +1,6 @@
 import { assertCan, PermissionDeniedError, type Actor } from '@openprim/util/actor'
 import { NotAMemberError, UnknownRoleError, type Membership, type RbacAdapter, type RoleMap, type TenancyStore } from './index.js'
-import { mayExist, rolesOf } from './roles.js'
+import { isRoleName, mayExist, rolesOf } from './roles.js'
 
 /** Looks up the users of your app, for a page that shows names. Leave out whom you do not find, or give null. */
 export type People<P extends { userId: string } = { userId: string }> = (userIds: readonly string[]) => Promise<readonly (P | null)[]>
@@ -29,6 +29,9 @@ export function createRoleRules({ roles, manage }: RoleRuleOptions) {
   }
 
   async function assertMayGive(actor: Actor, roleKey: string): Promise<void> {
+    teamOf(actor, manage)
+    assertCan(actor, manage)
+    if (!isRoleName(roleKey)) throw new UnknownRoleError(roleKey)
     await assertHolds(actor, roleKey)
     if (!mayExist(roles, roleKey)) throw new UnknownRoleError(roleKey)
   }
@@ -47,7 +50,8 @@ export function createRoleRules({ roles, manage }: RoleRuleOptions) {
     async assertMayChange(store: Pick<TenancyStore, 'getMembership'>, actor: Actor, userId: string, roleKey?: string): Promise<Membership> {
       const tenantId = teamOf(actor, manage)
       assertCan(actor, manage)
-      const member = await store.getMembership(tenantId, userId)
+      // An ID that is missing belongs to nobody, and not every database can look for it.
+      const member = typeof userId === 'string' ? await store.getMembership(tenantId, userId) : null
       if (!member) throw new NotAMemberError('not a member', tenantId, userId)
       if (userId === actor.userId) throw new PermissionDeniedError(manage)
       await assertHolds(actor, member.roleKey)

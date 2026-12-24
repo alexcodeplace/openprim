@@ -8,6 +8,9 @@ export function rolesOf(roles: RoleMap | RbacAdapter): RbacAdapter {
   return { resolveCapabilities: async ({ roleKey }) => Object.hasOwn(map, roleKey) ? [...map[roleKey]!] : [] }
 }
 
-/** False only when the app wrote a list, and this role is not on it. */
+/** Whether this is the name of a role at all. The types say so, and JSON from a browser can say something else. */
+export const isRoleName = (roleKey: unknown): roleKey is string => typeof roleKey === 'string' && roleKey.trim() !== ''
+
+/** False when it is no name, and when the app wrote a list and this role is not on it. */
 export const mayExist = (roles: RoleMap | RbacAdapter, roleKey: string): boolean =>
-  typeof roles.resolveCapabilities === 'function' || Object.hasOwn(roles, roleKey)
+  isRoleName(roleKey) && (typeof roles.resolveCapabilities === 'function' || Object.hasOwn(roles, roleKey))
