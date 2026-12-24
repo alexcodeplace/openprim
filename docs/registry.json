@@ -1139,6 +1139,7 @@
       "directory": "packages/jobs",
       "description": "Background jobs with retries, on Postgres or Cloudflare Queues.",
       "deps": [
+        "@openprim/db",
         "@standard-schema/spec"
       ],
       "peer": [

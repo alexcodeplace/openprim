@@ -2118,6 +2118,9 @@ importers:
 
   packages/jobs:
     dependencies:
+      '@openprim/db':
+        specifier: workspace:^
+        version: link:../db
       '@standard-schema/spec':
         specifier: 'catalog:'
         version: 1.1.0
@@ -2131,9 +2134,6 @@ importers:
       '@electric-sql/pglite':
         specifier: 'catalog:'
         version: 0.5.5
-      '@openprim/db':
-        specifier: workspace:*
-        version: link:../db
       '@tooling/tsdown-config':
         specifier: workspace:*
         version: link:../../tooling/tsdown-config
