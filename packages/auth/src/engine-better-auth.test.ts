@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
+import { limitVisitors } from '@openprim/util/rate-limit'
 import { visitorOf } from './better-auth.test-kit.js'
 import { betterAuthSchema, createBetterAuth, pushSchema, type BetterAuthConfig } from './engine-better-auth.js'
 

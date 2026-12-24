@@ -42,7 +42,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@openprim/auth": "workspace:^"
+    "@openprim/auth": "workspace:^",
+    "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
     "react": ">=18",

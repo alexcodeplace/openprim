@@ -59,6 +59,19 @@ A call that can come twice, from a queue or a double click, takes an `operationI
 
 `listEntries` filters by type, status, author, term, date and parent, and `search: 'some words'` finds entries that have all of the words. For a search page with the best match first, run `pushSearch(db)` once and give `createContentSearchProvider()` to [`@openprim/search`](https://www.npmjs.com/package/@openprim/search).
 
+## The content screens
+
+One route is the whole server side of [`@openprim/content-react`](https://www.npmjs.com/package/@openprim/content-react), in Astro, Hono or a Worker:
+
+```ts
+import { handleContent } from '@openprim/content/http'
+
+export const ALL = ({ request }: { request: Request }) =>
+  handleContent(request, { db, origin: 'https://app.example.com', actor: (answer) => auth.require(request, 'editor', answer), sanitize })
+```
+
+`httpContent('/api/admin/content')` speaks to it from the browser. It asks for the same rights as the calls above, and a change that comes from another website is refused. It takes `templates`, `mayAssign`, `mayUseMedia` and `onChange`, too, and `texts` for your words for errors, by their code.
+
 ## Types that change while the app runs
 
 `registerContentTypes` is enough for the types in your code. When people make types in your admin page, `createContentType` and `createContentStatus` save them. For a change that touches entries, ask first what it would do, then do it:
@@ -86,4 +99,4 @@ await applyContentTypeChange(db, actor, { impactToken: impact.token, operationId
 
 When something is refused, you get a `ContentLifecycleError` with a `code`, and its `publicError` says what to answer: 403, 404, 409 or 400.
 
-Entries from a version before content types were registered show up again after `await moveOldContent(db)`. Run it once, after `pushSchema`.
+Entries from a version before content types were registered show up again after `await moveOldContent(db, { types })`. Run it once, after `pushSchema`, with all types of your code. A type that you leave out becomes public.

@@ -42,6 +42,11 @@
       "types": "./dist/migrate.d.ts",
       "import": "./dist/migrate.js",
       "default": "./dist/migrate.js"
+    },
+    "./http": {
+      "types": "./dist/http.d.ts",
+      "import": "./dist/http.js",
+      "default": "./dist/http.js"
     }
   },
   "files": [

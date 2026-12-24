@@ -1,6 +1,7 @@
+import { useCall } from '@openprim/util/react'
 import { useCallback } from 'react'
 import { useAuthContext } from './AuthProvider.js'
-import { offered, useCall } from './useCall.js'
+import { offered } from './client.js'
 
 export function usePasswordReset() {
   const { client } = useAuthContext('usePasswordReset')

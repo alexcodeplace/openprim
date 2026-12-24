@@ -19,4 +19,6 @@ It counts an IPv6 visitor by the network, the first 64 bits, because one home or
 - `uploads.receive(request, { …, visitorLimit })` asks it before the file is read.
 - `visitorLimit.check(request, 'contact')` does the same in a route of your own. It throws `RateLimitedError`, a 429 in `errorResponse`.
 
-`RateLimitedError` of `@openprim/auth` is now this one. It has the same name and code, and is no `AuthError` any more.
+| Before | After |
+| --- | --- |
+| `RateLimitedError` from `@openprim/auth` is an `AuthError`: `error instanceof AuthError` | It is the one of `@openprim/util/rate-limit`, with the same name and code, and still comes from `@openprim/auth`, too: `error instanceof RateLimitedError` |

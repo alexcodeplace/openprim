@@ -1,0 +1,166 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+const asError = (reason: unknown): Error => (reason instanceof Error ? reason : new Error(String(reason)))
+
+/** The error is in `error` too, so nobody has to catch it who does not wait. Whoever waits still gets it. */
+function handled<T>(work: Promise<T>): Promise<T> {
+  work.catch(() => undefined)
+  return work
+}
+
+export interface Loaded<T> {
+  /** `undefined` until the first answer. It stays while you load again. */
+  data: T | undefined
+  loading: boolean
+  /** Why the last try failed. */
+  error: Error | null
+  reload(): void
+}
+
+export interface LoadOptions<T> {
+  /** What your server has loaded already. Then nothing is asked until `reload` or a change of `deps`. */
+  initialData?: T
+}
+
+/**
+ * Loads something and says how it stands: `const orders = useLoad(() => api.get('/orders'))`. `deps` are the values that `load`
+ * uses: when one of them changes, it loads again, and a late answer for the old ones is dropped. `QueryBoundary` of
+ * `@openprim/ui-primitives` shows the result, with waiting and errors.
+ */
+export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, deps: readonly unknown[] = [], { initialData }: LoadOptions<T> = {}): Loaded<T> {
+  const seeded = initialData !== undefined
+  const [state, setState] = useState<Omit<Loaded<T>, 'reload'>>({ data: initialData, loading: !seeded, error: null })
+  const [round, setRound] = useState(0)
+  const all = [...deps, round]
+
+  const latest = useRef(load)
+  latest.current = load
+  // The values that `data` belongs to. React runs effects twice in development, so a flag for "the first time" would load again.
+  const settled = useRef<readonly unknown[] | null>(seeded ? all : null)
+
+  useEffect(() => {
+    if (settled.current?.every((value, index) => Object.is(value, all[index]))) return
+    const controller = new AbortController()
+    const { signal } = controller
+    setState((before) => ({ ...before, loading: true, error: null }))
+    const settle = (result: Partial<Loaded<T>>) => {
+      if (signal.aborted) return
+      settled.current = all
+      setState((before) => ({ ...before, loading: false, ...result }))
+    }
+    void (async () => latest.current(signal))().then(
+      (data) => settle({ data }),
+      (reason: unknown) => settle({ error: asError(reason) }),
+    )
+    return () => controller.abort()
+  }, all)
+
+  const reload = useCallback(() => setRound((before) => before + 1), [])
+  return { ...state, reload }
+}
+
+/** One page of a list. `nextCursor` says where the next one starts, and is `null` at the end. */
+export interface Page<T> {
+  items: T[]
+  nextCursor: string | null
+}
+
+export interface List<T> {
+  /** All pages so far. Empty until the first answer. */
+  items: T[]
+  loading: boolean
+  /** Why the last try failed: the first page, or the next one. */
+  error: Error | null
+  /** Starts again with the first page. The old items stay until it is there. */
+  reload(): void
+  hasMore: boolean
+  /** Adds the next page. */
+  loadMore(): Promise<void>
+  loadingMore: boolean
+  /** Changes the items here in the browser, for example after a delete. */
+  setItems(update: (items: T[]) => T[]): void
+}
+
+export interface ListRequest {
+  /** Where the page starts. Missing for the first one. */
+  cursor?: string
+  signal: AbortSignal
+}
+
+/**
+ * Loads a list page by page: `const notes = useList(({ cursor, signal }) => api.get('/notes', { query: { cursor }, signal }))`.
+ * `deps` work as in `useLoad`, and start again with the first page.
+ */
+export function useList<T>(load: (request: ListRequest) => Promise<Page<T>>, deps: readonly unknown[] = [], options: LoadOptions<Page<T>> = {}): List<T> {
+  const { data: first, loading, error, reload } = useLoad((signal) => load({ signal }), deps, options)
+  // What came after the first page belongs to it. With another first page it is gone by itself.
+  const [later, setLater] = useState<(Pick<List<T>, 'items' | 'error' | 'loadingMore'> & { first: Page<T>; nextCursor: string | null }) | null>(null)
+  const list = later && later.first === first ? later : first ? { first, ...first, error: null, loadingMore: false } : null
+
+  const latest = useRef({ load, list })
+  latest.current = { load, list }
+
+  const change = useCallback((next: Partial<NonNullable<typeof later>>) => {
+    if (!latest.current.list) return
+    latest.current.list = { ...latest.current.list, ...next }
+    setLater(latest.current.list)
+  }, [])
+
+  const stop = useRef<AbortController | null>(null)
+  useEffect(() => () => stop.current?.abort(), [first])
+
+  const loadMore = useCallback(() => {
+    const before = latest.current.list
+    if (!before?.nextCursor || before.loadingMore) return Promise.resolve()
+    const { signal } = (stop.current = new AbortController())
+    change({ loadingMore: true, error: null })
+    return handled((async () => {
+      try {
+        const page = await latest.current.load({ cursor: before.nextCursor!, signal })
+        if (!signal.aborted) change({ items: [...latest.current.list!.items, ...page.items], nextCursor: page.nextCursor, loadingMore: false })
+      } catch (reason: unknown) {
+        if (signal.aborted) return
+        const failure = asError(reason)
+        change({ error: failure, loadingMore: false })
+        throw failure
+      }
+    })())
+  }, [change])
+
+  const setItems = useCallback((update: (items: T[]) => T[]) => change({ items: update(latest.current.list?.items ?? []) }), [change])
+
+  return {
+    items: list?.items ?? [],
+    loading,
+    error: error ?? list?.error ?? null,
+    reload,
+    hasMore: Boolean(list?.nextCursor),
+    loadMore,
+    loadingMore: list?.loadingMore ?? false,
+    setItems,
+  }
+}
+
+/** One call to the server at a time, whether it is running, and what went wrong with it. */
+export function useCall<Args extends unknown[], Result>(call: (...args: Args) => Promise<Result>) {
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<Error | null>(null)
+  const latest = useRef(call)
+  latest.current = call
+
+  const run = useCallback((...args: Args): Promise<Result> => handled((async () => {
+    setPending(true)
+    setError(null)
+    try {
+      return await latest.current(...args)
+    } catch (reason: unknown) {
+      const failure = asError(reason)
+      setError(failure)
+      throw failure
+    } finally {
+      setPending(false)
+    }
+  })()), [])
+
+  return { run, pending, error }
+}

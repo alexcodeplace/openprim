@@ -14,6 +14,7 @@ export default defineConfig(
       '@openprim/content',
       '@openprim/content/privacy',
       '@openprim/ui-editor',
+      '@openprim/util',
       '@tiptap/react',
       '@tiptap/pm',
       '@tiptap/core',

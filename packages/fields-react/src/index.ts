@@ -1,3 +1,4 @@
+export { httpFields, type EditableValues, type FieldsClient } from './http.js'
 export {
   AsyncOptionSearch,
   type AsyncFieldOption,
