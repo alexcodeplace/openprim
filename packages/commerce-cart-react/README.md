@@ -2,25 +2,44 @@
 
 More on the package page: [openprim.net/packages/commerce-cart-react](https://openprim.net/packages/commerce-cart-react)
 
-## Original-revision owned carts
+A cart for your pages. It shows a change at once and takes it back when your server refuses it.
 
-The optional `/ownership` entrypoint accepts the host's authenticated OwnedCartScope and
-an OwnedCartBrowserClient. It performs no mount I/O and no optimistic quantity or subtotal
-changes. Supply initialData:null only for an actually verified absent cart; omit the seed
-when an explicit first refresh is required. Native backend metadata stays server-only.
+```tsx
+import { CartProvider, reviveCart, useCart, useCartActions, type CartClient } from '@openprim/commerce-cart-react'
 
-A mutation takes an explicit operationId and native CartAction. The binding captures the
-current expectedRevision once. A lost/invalid response preserves that exact request; first
-refresh authoritative state, then call retry. A newer read never changes the original
-pending revision or action. A second command cannot replace an unresolved operation.
+const send = async (method: string, body?: unknown) => {
+  const response = await fetch('/api/cart', { method, body: JSON.stringify(body), headers: { 'content-type': 'application/json' } })
+  if (!response.ok) throw new Error('The cart could not be saved')
+  return reviveCart(await response.json())
+}
+const client: CartClient = {
+  getCart: () => send('GET'),
+  apply: (request) => send('POST', request),
+  merge: (guestCartId) => send('PUT', { guestCartId }),
+}
 
-Map only a verified server OWNED_CART_CONFLICT or the documented definitive quote refusal
-(status409 APP_CONFLICT) into OWNED_CART_BINDING_CONFLICT. Network, timeout, malformed body
-and unknown server failures are ambiguous. Do not label them conflicts to discard an intent.
-A known refusal clears the pending request but still requires refresh before a new command.
+function Cart() {
+  const { cart, itemCount } = useCart()
+  const { setQty, removeLine, pending } = useCartActions()
+  return (
+    <ul aria-busy={pending}>
+      {cart?.lines.map((line) => (
+        <li key={line.variantId}>
+          {line.qty} <button onClick={() => setQty(line.variantId, line.qty + 1)}>One more</button>
+          <button onClick={() => removeLine(line.variantId)}>Remove</button>
+        </li>
+      ))}
+      <li>{itemCount} products</li>
+    </ul>
+  )
+}
 
-Changing scope remounts isolated state. Changing client requires an explicit new read and
-invalidates old results before child layout work, while retaining the same scope's unknown
-pending intent. Stable methods and copied returned/displayed values prevent callers from
-mutating retry state. All wire errors are typed and redacted; this is display consistency,
-not authentication, price authority or a committed purchase snapshot.
+export const Page = () => <CartProvider client={client}><Cart /></CartProvider>
+```
+
+- `addLine({ variantId, qty })` sends no price. Your route finds the price and the seller, as in the
+  [README of commerce-cart](https://openprim.net/packages/commerce-cart).
+- Send amounts as text, because JSON has no bigint: `JSON.stringify(cart, (_key, value) => typeof value === 'bigint' ? String(value) : value)`.
+  `reviveCart` reads them back.
+- A write that fails throws, and `useCartActions().error` has the error too.
+- Pass `initialCart` when your server knows the cart already. Then the page doesn't ask for it.

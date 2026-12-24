@@ -42,6 +42,8 @@ const MIGRATION_STATEMENTS = [
       vendor_id text
     )
   `,
+  sql`CREATE INDEX IF NOT EXISTS cart_user_id_idx ON cart (user_id)`,
+  sql`CREATE INDEX IF NOT EXISTS cart_line_cart_id_idx ON cart_line (cart_id)`,
 ]
 
 export async function pushSchema(db: Querier<CartSchema>): Promise<void> {

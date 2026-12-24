@@ -1,60 +1,46 @@
 import { describe, expect, it } from 'vitest'
 import { applyToCart } from './apply.js'
+import { MixedCurrencyError } from './errors.js'
+import type { CartOwner } from './store.js'
 import { createMemoryCartStore } from './testing.js'
-import type { PriceSnapshot } from './types.js'
 
-const usdPrice = (amount: bigint): PriceSnapshot => ({
-  amount,
-  currency: 'USD',
-  priceMode: 'inclusive',
-})
+const add = (variantId: string, qty = 1, amount = 1000n, currency = 'USD') =>
+  ({ type: 'addLine' as const, variantId, qty, price: { amount, currency, priceMode: 'inclusive' as const } })
 
 describe('applyToCart', () => {
-  it('roundtrips addLine through the store', async () => {
-    const store = createMemoryCartStore()
-    const cartId = 'cart-roundtrip'
-
-    const saved = await applyToCart(store, cartId, {
-      type: 'addLine',
-      variantId: 'variant-a',
-      qty: 2,
-      price: usdPrice(1500n),
-    })
-
-    const loaded = await store.load(cartId)
-    expect(loaded).toEqual(saved)
-    expect(loaded?.lines).toHaveLength(1)
-    expect(loaded?.subtotal).toBe(3000n)
+  it.each<[string, CartOwner]>([['user', { userId: 'ada' }], ['guest', { cartId: 'from-a-cookie' }]])('makes the cart of a %s with the first change, and finds it again', async (_name, owner) => {
+    const carts = createMemoryCartStore()
+    expect(await carts.load(owner)).toBeNull()
+    const cart = await applyToCart(carts, owner, add('mug', 2, 1500n))
+    expect(cart).toMatchObject({ subtotal: 3000n, lines: [{ variantId: 'mug', qty: 2 }] })
+    expect(await carts.load(owner)).toEqual(cart)
+    expect(await applyToCart(carts, owner, { type: 'setQty', variantId: 'mug', qty: 5 })).toMatchObject({ id: cart.id, subtotal: 7500n })
+    expect((await applyToCart(carts, owner, { type: 'removeLine', variantId: 'mug' })).lines).toEqual([])
   })
 
-  it('keeps two changes at the same time, and still works with a store that has no update', async () => {
-    const add = (variantId: string) => ({ type: 'addLine' as const, variantId, qty: 1, price: usdPrice(1000n) })
-    const store = createMemoryCartStore()
-    await Promise.all([applyToCart(store, 'cart', add('variant-a')), applyToCart(store, 'cart', add('variant-b'))])
-    expect((await store.load('cart'))?.lines).toHaveLength(2)
+  it('keeps two changes at the same time', async () => {
+    const carts = createMemoryCartStore()
+    await Promise.all([applyToCart(carts, { userId: 'ada' }, add('mug')), applyToCart(carts, { userId: 'ada' }, add('shirt'))])
+    expect((await carts.load({ userId: 'ada' }))?.lines).toHaveLength(2)
+  })
+})
 
-    const { load, save, merge } = createMemoryCartStore()
-    const older = { load, save, merge }
-    await applyToCart(older, 'cart', add('variant-a'))
-    expect((await applyToCart(older, 'cart', add('variant-b'))).lines).toHaveLength(2)
-    expect((await older.load('cart'))?.lines).toHaveLength(2)
+describe('merge', () => {
+  it('adds the guest\'s products to those of the user, who keeps their prices', async () => {
+    const carts = createMemoryCartStore()
+    await applyToCart(carts, { cartId: 'guest' }, add('mug', 2))
+    await applyToCart(carts, { cartId: 'guest' }, add('shirt'))
+    await applyToCart(carts, { userId: 'ada' }, add('mug', 1, 1200n))
+    const merged = await carts.merge('guest', 'ada')
+    expect(merged).toMatchObject({ subtotal: 4600n, lines: [{ variantId: 'mug', qty: 3, price: { amount: 1200n } }, { variantId: 'shirt', qty: 1 }] })
+    expect([await carts.load({ cartId: 'guest' }), await carts.load({ userId: 'ada' })]).toEqual([null, merged])
   })
 
-  it('creates a missing cart on first apply', async () => {
-    const store = createMemoryCartStore()
-    const cartId = 'cart-new'
-
-    expect(await store.load(cartId)).toBeNull()
-
-    const cart = await applyToCart(store, cartId, {
-      type: 'addLine',
-      variantId: 'variant-a',
-      qty: 1,
-      price: usdPrice(1000n),
-    })
-
-    expect(cart.id).toBe(cartId)
-    expect(cart.lines).toHaveLength(1)
-    expect(await store.load(cartId)).toEqual(cart)
+  it('leaves both carts as they are when their currencies differ', async () => {
+    const carts = createMemoryCartStore()
+    await applyToCart(carts, { cartId: 'guest' }, add('mug', 1, 1000n, 'EUR'))
+    await applyToCart(carts, { userId: 'ada' }, add('mug'))
+    await expect(carts.merge('guest', 'ada')).rejects.toBeInstanceOf(MixedCurrencyError)
+    expect([(await carts.load({ cartId: 'guest' }))?.currency, (await carts.load({ userId: 'ada' }))?.currency]).toEqual(['EUR', 'USD'])
   })
 })

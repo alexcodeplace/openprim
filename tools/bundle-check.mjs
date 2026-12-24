@@ -1309,7 +1309,7 @@ console.log(`WORKERS-SAFE PASS: commerce-cart core ${cartCoreBytes} bytes, zero-
 const cartStoreDbEntry = 'tmp-commerce-cart-store-db-entry.mjs'
 writeFileSync(
   cartStoreDbEntry,
-  "import { createDbCartStore, pushSchema } from '@openprim/commerce-cart/store-db'; globalThis.x = [createDbCartStore, pushSchema];",
+  "import { dbCart, pushSchema } from '@openprim/commerce-cart/store-db'; globalThis.x = [dbCart, pushSchema];",
 )
 
 const cartStoreDbResult = await build({
@@ -1339,8 +1339,8 @@ for (const token of cartStoreDbForbidden) {
     process.exit(1)
   }
 }
-if (!cartStoreDbOut.includes('createDbCartStore')) {
-  console.error('TREE-SHAKE FAIL: commerce-cart/store-db bundle missing createDbCartStore')
+if (!cartStoreDbOut.includes('dbCart')) {
+  console.error('TREE-SHAKE FAIL: commerce-cart/store-db bundle missing dbCart')
   process.exit(1)
 }
 console.log('WORKERS-SAFE PASS: commerce-cart/store-db externalizes drizzle/db, no Node builtins')
@@ -2145,27 +2145,16 @@ for (const token of ['drizzle-orm', 'pgTable', 'PgColumn', 'affiliate_program_co
 }
 console.log(`TREE-SHAKE PASS: affiliate React workspace ${Buffer.byteLength(programBrowserOutput, 'utf8')} bytes, no database/earning/payout engine`)
 
-const ownedCartCoreBundle = await build({
+const cartReducerBundle = await build({
   stdin: { contents: "import { cartReduce } from '@openprim/commerce-cart'; globalThis.cartReducer = cartReduce;",
-    resolveDir: fileURLToPath(new URL('../packages/commerce-cart/', import.meta.url)), sourcefile: 'owned-cart-core-proof.mjs' },
+    resolveDir: fileURLToPath(new URL('../packages/commerce-cart/', import.meta.url)), sourcefile: 'cart-core-proof.mjs' },
   bundle: true, write: false, platform: 'browser', format: 'esm', logLevel: 'silent',
 })
-const ownedCartCoreOutput = ownedCartCoreBundle.outputFiles[0].text
-for (const forbidden of ['owned_cart', 'cart_adoption', 'adoptOwnedCart', 'pg_advisory', 'drizzle-orm', 'createDbCartStore']) {
-  if (ownedCartCoreOutput.includes(forbidden)) throw new Error(`Core cart imported optional ownership runtime: ${forbidden}`)
+const cartReducerOutput = cartReducerBundle.outputFiles[0].text
+for (const forbidden of ['pg_advisory', 'drizzle-orm', 'dbCart']) {
+  if (cartReducerOutput.includes(forbidden)) throw new Error(`The cart core has database code: ${forbidden}`)
 }
-console.log(`TREE-SHAKE PASS: cart core ${Buffer.byteLength(ownedCartCoreOutput, 'utf8')} bytes, no owned-cart database runtime`)
-
-const ownedCartReactBundle = await build({
-  stdin: { contents: "import { OwnedCartProvider, useOwnedCart, reviveOwnedCart } from '@openprim/commerce-cart-react/ownership'; globalThis.ownedCart = { OwnedCartProvider, useOwnedCart, reviveOwnedCart };",
-    resolveDir: fileURLToPath(new URL('../packages/commerce-cart-react/', import.meta.url)), sourcefile: 'owned-cart-react-proof.mjs' },
-  bundle: true, write: false, format: 'esm', platform: 'browser', external: ['react', 'react/jsx-runtime'], logLevel: 'silent',
-})
-const ownedCartReactOutput = ownedCartReactBundle.outputFiles[0].text
-for (const marker of ['owned_cart_operation', 'pg_advisory', 'drizzle-orm', 'createDbCartStore', 'withTransactionIdentity']) {
-  if (ownedCartReactOutput.includes(marker)) throw new Error(`Owned-cart browser imported server runtime: ${marker}`)
-}
-console.log(`TREE-SHAKE PASS: owned-cart React ${Buffer.byteLength(ownedCartReactOutput, 'utf8')} bytes, no database or native ownership runtime`)
+console.log(`TREE-SHAKE PASS: cart core ${Buffer.byteLength(cartReducerOutput, 'utf8')} bytes, no database code`)
 
 const originalJobPoll = await build({
   stdin: { contents: "export { claim, markJobCompleted, requeueAfterFailure } from '@openprim/jobs/db-poll';",

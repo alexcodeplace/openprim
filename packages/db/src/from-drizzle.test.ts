@@ -74,6 +74,7 @@ describe('an open transaction of the app', () => {
 describe('a client of the app', () => {
   it('opens transactions of ours, and stays as it was', async () => {
     const ours: TransactionalDatabase<S> = fromDrizzle(db)
+    expect(fromDrizzle(db)).toBe(ours)
     let kept: PostgresTransaction<S> | undefined
     expect(await ours.transaction(async (tx) => { kept = tx; return save(tx, 'a') })).toEqual(['a'])
     expect(() => getTransactionIdentity(kept!)).toThrowError(expect.objectContaining({ code: 'transaction-capability', reason: 'inactive' }))

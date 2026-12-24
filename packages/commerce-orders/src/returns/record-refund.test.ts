@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { claimForCharge } from '../claim-for-charge.js'
 import { createOrder } from '../create-order.js'
+import { getOrderById } from '../get-order-by-id.js'
 import { markPaid } from '../mark-paid.js'
 import { pushSchema } from '../migrate.js'
 import { order, ordersSchema, refundIntent } from '../schema.js'
@@ -144,6 +145,7 @@ describe('recordRefundFailed', () => {
     await db.update(order).set({ status: before })
     await executeRefund(db, orderId, whole(line), sent, { isAdmin: true })
     expect([await status(), (await lineRefundStates(db, orderId)).get(line)]).toEqual(['refunded', 'full'])
+    expect((await getOrderById(db, orderId, { isAdmin: true }))?.fulfillmentState.steps).toEqual({})
     expect([await fail({ providerRef: 're_1', amount: 1000n }), await fail({ providerRef: 're_1', amount: 1000n })]).toEqual([true, false])
     expect([await status(), (await lineRefundStates(db, orderId)).get(line)]).toEqual([before, 'none'])
   })
