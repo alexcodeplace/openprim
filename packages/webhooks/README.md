@@ -22,6 +22,7 @@ const webhooks = createWebhooks({
   fetch: publicFetch,
   events: ['order.paid', 'order.refunded'],
   userAgent: 'Example-Webhooks',
+  appWebhooks: true, // only for an app without customers or teams, see below
 })
 
 // A person adds an address. Show them the secret now, because nobody can read it later.
@@ -54,7 +55,7 @@ await db.transaction(async (tx) => {
 
 On D1, put them into the same batch: `db.batch([db.prepare(change), ...webhooks.queueWrites([event]).map((write) => db.prepare(write))])`.
 
-Has your app customers or teams? Then give each event the `tenantId` that it belongs to. Only their webhooks get it, and an event without a `tenantId` never goes to a webhook of a customer.
+Has your app customers or teams? Then leave out `appWebhooks`, and give each event the `tenantId` that it belongs to. Only their webhooks get it, and an event without a `tenantId` never goes to a webhook of a customer.
 
 Give the same event the same `id` every time. Queueing it again changes nothing, so you can repeat a job without sending an event twice. An id has letters, digits, `_`, `:` and `-`.
 
@@ -85,6 +86,10 @@ An event can arrive twice, when a server gets it and its answer is lost. The `id
 
 Every call takes the person who asks, and needs the right `webhooks.manage`:
 
+**In an app with customers or teams, the actor needs their `tenantId`,** as `teams.actor(teamId, userId)` of `@openprim/tenancy` gives it. Without one, every call throws
+`WebhookTenantError`, so a forgotten `tenantId` opens nothing. `createWebhooks({ …, appWebhooks: true })` is for webhooks that belong to no customer: there, an actor without
+a `tenantId` manages those of the app itself, and never the ones of customers. An app that needs both makes two, and keeps the one with `appWebhooks` for its own staff.
+
 | Call | What it does |
 | --- | --- |
 | `list(actor)` | All webhooks |
@@ -97,9 +102,9 @@ Every call takes the person who asks, and needs the right `webhooks.manage`:
 | `resend(actor, id, deliveryId)` | Sends a delivery now, and starts with its first try again |
 | `test(actor, id)` | Sends an event `webhook.test` now |
 
-`resend` and `test` return `{ ok, status, answer }`. A server that does not answer is no error: `status` is null, and `answer` is `not-public`, `timeout` or `unreachable`. Everything else has a `publicError` with a code and a status: `WEBHOOK_INVALID` (with `field`), `WEBHOOK_LIMIT`, `WEBHOOK_NOT_FOUND` and `WEBHOOK_BUSY`.
+`resend` and `test` return `{ ok, status, answer }`. A server that does not answer is no error: `status` is null, and `answer` is `not-public`, `timeout` or `unreachable`. Everything else has a `publicError` with a code and a status: `WEBHOOK_INVALID` (with `field`), `WEBHOOK_LIMIT`, `WEBHOOK_NOT_FOUND`, `WEBHOOK_BUSY` and `WEBHOOK_TENANT_MISSING`.
 
-A webhook belongs to the `tenantId` of the actor who adds it, and every call sees only the webhooks of its actor's `tenantId`. Those of somebody else are not found. An actor without a `tenantId` has the webhooks of the app itself, and not the ones of all customers.
+A webhook belongs to the `tenantId` of the actor who adds it, and every call sees only the webhooks of its actor's `tenantId`. Those of somebody else are not found.
 
 ## Safety
 

@@ -30,7 +30,7 @@ describe.each(await bothDatabases())('webhooks on %s', (name, h) => {
     return answer(request)
   }
   const make = (more: Partial<WebhooksOptions<Type>> = {}) =>
-    createWebhooks({ db, secret: SECRET, fetch, events: EVENTS, userAgent: 'Example-Webhooks', now: () => clock, onStopped, ...more })
+    createWebhooks({ db, secret: SECRET, fetch, events: EVENTS, userAgent: 'Example-Webhooks', appWebhooks: true, now: () => clock, onStopped, ...more })
   const hooks = make()
   const later = (ms: number) => { clock = new Date(clock.getTime() + ms) }
   const add = async (path = 'a', events: readonly string[] = ['order.paid']) => (await hooks.add(admin, { name: path, url: `https://hooks.example.com/${path}`, events })).webhook
@@ -556,6 +556,26 @@ describe.each(await bothDatabases())('webhooks on %s', (name, h) => {
       expect(sent).toEqual([])
       expect(await db.select().from(webhooksEndpoints).orderBy(webhooksEndpoints.id)).toEqual(before)
       expect((await db.select().from(webhooksDeliveries)).map(({ state }) => state)).toEqual(['waiting', 'waiting', 'waiting'])
+    })
+
+    it('refuses somebody without a customer, unless the app says that it has webhooks of its own', async () => {
+      const own = await oneForEach()
+      const { webhook: { id }, deliveryId } = own.find(({ actor }) => actor === admin)!
+      const before = await db.select().from(webhooksEndpoints).orderBy(webhooksEndpoints.id)
+      const calls = (from: typeof hooks, actor: Actor) => [
+        () => from.list(actor), () => from.add(actor, input('new')), () => from.change(actor, id, input('new')), () => from.switch(actor, id, false), () => from.renewSecret(actor, id),
+        () => from.remove(actor, id), () => from.deliveries(actor, id), () => from.resend(actor, id, deliveryId), () => from.test(actor, id),
+      ]
+      const strict = make({ appWebhooks: undefined })
+      const forgotten = [admin, { ...admin, tenantId: undefined }, { ...admin, tenantId: null as unknown as undefined }, { ...admin, tenantId: '' }]
+      for (const actor of forgotten) for (const call of calls(strict, actor)) {
+        expect(await failure(call()), String(call)).toMatchObject({ name: 'WebhookTenantError', publicError: { status: 403 } })
+      }
+      // An empty ID is a mistake with both.
+      for (const call of calls(hooks, { ...admin, tenantId: '' })) expect(await failure(call()), String(call)).toMatchObject({ name: 'WebhookTenantError' })
+      expect(sent).toEqual([])
+      expect(await db.select().from(webhooksEndpoints).orderBy(webhooksEndpoints.id)).toEqual(before)
+      expect(await strict.list(acme)).toHaveLength(1)
     })
 
     it('lets each of them do everything with their own', async () => {

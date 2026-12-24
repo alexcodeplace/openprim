@@ -22,6 +22,7 @@ const webhooks = createWebhooks({
 - `secret` has at least 32 characters. The secrets of the webhooks are derived from it, so a copy of the database holds none of them.
 - `fetch` is required, because it decides what can be reached. On Node, pass `publicFetch` of `@openprim/util/public-address/node`. On Workers, the global `fetch` can't reach a private network, and the compatibility flag `global_fetch_strictly_public` is required: without it, a request to a host in the zone of the Worker goes straight to the origin, past the protection of Cloudflare.
 - `events` are the names a webhook can choose.
+- `appWebhooks: true` says that there are webhooks that belong to no customer.
 - `maxWebhooks` (20, for each customer), `timeoutMs` (10,000, at most 60,000, for a request and its answer together), `now` and `onStopped(webhook)` are optional.
 - Options that can't work throw a `TypeError`. So does an event with an unknown type, a wrong id or no valid time, because that is a mistake in the app.
 
@@ -82,7 +83,7 @@ An event is `{ id, type, timestamp, data, tenantId? }`. It goes only to webhooks
 
 ## Management
 
-Every call takes an actor and needs the right `webhooks.manage`. A webhook belongs to `actor.tenantId`, or to the app itself when the actor has none. Every call sees only the webhooks with the same `tenantId`, null included, and one of somebody else is not found.
+Every call takes an actor and needs the right `webhooks.manage`. A webhook belongs to `actor.tenantId`, or to the app itself when the actor has none and `createWebhooks` got `appWebhooks: true`. Without that option, an actor without a `tenantId` is refused with `WebhookTenantError`, and an empty one always is. Every call sees only the webhooks with the same `tenantId`, null included, and one of somebody else is not found.
 
 | Call | Result |
 | --- | --- |
