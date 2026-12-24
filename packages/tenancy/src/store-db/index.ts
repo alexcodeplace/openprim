@@ -76,11 +76,11 @@ export function dbTenants<S extends TenantSchema>(client: TransactionalDatabase<
     },
     addMember: ({ tenantId, userId, roleKey, status }) => inTurn(async (on) => {
       // Finds the team and adds the member in one statement, so that nobody is added to a team that is deleted at this moment.
-      const added = await on.execute(sql`insert into ${members} (tenant_id, user_id, role_key, status)
+      const [added] = await on.execute(sql`insert into ${members} (tenant_id, user_id, role_key, status)
         select id, cast(${userId} as text), cast(${roleKey} as text), cast(${status} as text) from ${tenants}
         where id = ${tenantId} ${sql.raw(isD1Client(client) ? '' : 'for key share')}
         on conflict do nothing returning user_id`)
-      if (added.length > 0) return { tenantId, userId, roleKey, status }
+      if (added) return { tenantId, userId, roleKey, status }
       const tenant = await first(on.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, tenantId)))
       throw tenant ? new AlreadyMemberError('already a member', tenantId, userId) : new TenantNotFoundError('tenant not found', tenantId)
     }),

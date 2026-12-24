@@ -2,16 +2,21 @@
 "@openprim/db": minor
 "@openprim/affiliate": patch
 "@openprim/auth": patch
+"@openprim/billing": patch
 "@openprim/comments": patch
 "@openprim/commerce-fulfillment": patch
 "@openprim/commerce-inventory": patch
 "@openprim/commerce-marketplace": patch
 "@openprim/commerce-orders": patch
 "@openprim/commerce-promotions": patch
+"@openprim/forms": patch
 "@openprim/invoicing": patch
 "@openprim/ledger": patch
 "@openprim/metering": patch
+"@openprim/notifications": patch
+"@openprim/record-store": patch
 "@openprim/tenancy": patch
+"@openprim/uploads": patch
 ---
 
 `db.execute(…)` gives a plain list of rows with every client of this package, in a transaction and outside of one. Before, it was a list in a transaction and with postgres-js, and an object with `rows` everywhere else.
