@@ -296,7 +296,7 @@ describe('independent complete marketplace blueprint', () => {
     const purchaseClient: PurchaseBrowserClient = { prepare: noRequest, commit: noRequest, read: noRequest, cancel: noRequest }
     const currentPurchase = (await getPurchase(db, person(fx.outsider), paidEuropean.id))!
     const response = revivePurchaseResponse(wire({ purchase: currentPurchase, paymentAction: null }))
-    expect(renderToString(createElement(PurchaseProvider, { client: purchaseClient, buyerUserId: fx.outsider, scopeKey: 'native-session', initialResponse: response, children: createElement(PurchaseProbe) }))).toContain('paid')
+    expect(renderToString(createElement(PurchaseProvider, { client: purchaseClient, buyerUserId: fx.outsider, scopeKey: 'native-session', initialData: response, children: createElement(PurchaseProbe) }))).toContain('paid')
     const sellerWorkspace = reviveSellerWorkspace(wire({ profile: await getSellerProfile(db, fx.sellerB.actor),
       balances: await getSellerBalances(db, fx.sellerB.actor), earnings: await listSellerEarnings(db, fx.sellerB.actor, { limit: 100 }),
       payouts: await listSellerPayouts(db, fx.sellerB.actor, { limit: 100 }), destinations: await getSellerDestinations(db, fx.sellerB.actor) }))

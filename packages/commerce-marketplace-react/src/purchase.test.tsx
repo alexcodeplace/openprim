@@ -38,7 +38,7 @@ function client(): PurchaseBrowserClient {
 }
 function wrapper(api: PurchaseBrowserClient, initial?: PurchaseBrowserResponse | null) {
   return ({ children }: { children: ReactNode }) => <StrictMode><PurchaseProvider client={api} buyerUserId={BUYER}
-    scopeKey="actual-session" initialResponse={initial}>{children}</PurchaseProvider></StrictMode>
+    scopeKey="actual-session" initialData={initial}>{children}</PurchaseProvider></StrictMode>
 }
 function deferred<T>() {
   let resolve!: (value: T) => void, reject!: (error: unknown) => void
@@ -47,11 +47,11 @@ function deferred<T>() {
 }
 function Probe() {
   const state = usePurchase()
-  return <section aria-busy={state.busy}>
+  return <section aria-busy={state.pending}>
     <p role="status">{state.purchase?.state ?? 'empty'}</p>
     <button disabled={!state.canCommit} onClick={() => void state.commit()}>Pay original purchase</button>
     <button disabled={!state.canCancel} onClick={() => void state.cancel()}>Cancel original purchase</button>
-    <button disabled={state.busy} onClick={() => void state.refresh()}>Check status</button>
+    <button disabled={state.pending} onClick={() => void state.reload()}>Check status</button>
     {state.error && <p role="alert">{state.error.code}</p>}
   </section>
 }
@@ -132,7 +132,7 @@ describe('headless purchase provider', () => {
   it('requires its provider and renders an exact SSR seed without fetching even under StrictMode', () => {
     expect(() => renderHook(() => usePurchase())).toThrow(PurchaseBindingError)
     const api = client(), seed = response()
-    const html = renderToString(<PurchaseProvider client={api} buyerUserId={BUYER} scopeKey="session" initialResponse={seed}><Probe /></PurchaseProvider>)
+    const html = renderToString(<PurchaseProvider client={api} buyerUserId={BUYER} scopeKey="session" initialData={seed}><Probe /></PurchaseProvider>)
     expect(html).toContain('ready'); expect(html).not.toContain('actual-provider-reference')
     const { result } = renderHook(() => usePurchase(), { wrapper: wrapper(api, seed) })
     expect(result.current.purchase).toEqual(seed.purchase)
@@ -144,7 +144,7 @@ describe('headless purchase provider', () => {
     const api = client(), { result } = renderHook(() => usePurchase(), { wrapper: wrapper(api, null) })
     expect(result.current.purchase).toBeNull()
     expect(api.read).not.toHaveBeenCalled()
-    await act(async () => { await result.current.refresh(PURCHASE) })
+    await act(async () => { await result.current.reload(PURCHASE) })
     expect(api.read).toHaveBeenCalledWith(PURCHASE)
     expect(result.current.purchase?.state).toBe('paid')
     expect(api.prepare).not.toHaveBeenCalled(); expect(api.commit).not.toHaveBeenCalled()
@@ -154,10 +154,10 @@ describe('headless purchase provider', () => {
     const api = client(), pending = deferred<unknown>(), request = input(), before = structuredClone(request)
     api.prepare = vi.fn(() => pending.promise)
     const { result } = renderHook(() => usePurchase(), { wrapper: wrapper(api) })
-    let first!: Promise<PurchaseView | null>
+    let first!: Promise<PurchaseView>
     act(() => { first = result.current.prepare(request) })
     request.lines[0]!.quantity = 9; request.address!.line1 = 'Mutated'
-    await act(async () => { expect(await result.current.prepare(input())).toBeNull() })
+    await act(async () => { await expect(result.current.prepare(input())).rejects.toMatchObject({ code: 'PURCHASE_BINDING_BUSY' }) })
     expect(api.prepare).toHaveBeenCalledTimes(1)
     expect(api.prepare).toHaveBeenCalledWith(before)
     await act(async () => { pending.resolve(wire(response())); await first })
@@ -168,12 +168,12 @@ describe('headless purchase provider', () => {
     const api = client()
     api.prepare = vi.fn().mockRejectedValueOnce(new Error('private transport token')).mockResolvedValueOnce(wire(response()))
     const { result } = renderHook(() => usePurchase(), { wrapper: wrapper(api) })
-    await act(async () => { expect(await result.current.prepare(input())).toBeNull() })
+    await act(async () => { await expect(result.current.prepare(input())).rejects.toMatchObject({ code: 'PURCHASE_BINDING_TRANSPORT' }) })
     expect(result.current.error?.code).toBe('PURCHASE_BINDING_TRANSPORT')
     expect(result.current.error?.message).not.toContain('private transport token')
     await act(async () => { await result.current.prepare(input()) })
     expect(vi.mocked(api.prepare).mock.calls.map(call => call[0].operationId)).toEqual(['original-operation', 'original-operation'])
-    await act(async () => { expect(await result.current.prepare({ ...input(), operationId: 'different' })).toBeNull() })
+    await act(async () => { await expect(result.current.prepare({ ...input(), operationId: 'different' })).rejects.toMatchObject({ code: 'PURCHASE_BINDING_INVALID_STATE' }) })
     expect(api.prepare).toHaveBeenCalledTimes(2)
     expect(result.current.purchase?.id).toBe(PURCHASE)
   })
@@ -181,14 +181,17 @@ describe('headless purchase provider', () => {
   it('turns a commit transport error into required read recovery, not another payment or ready cancellation', async () => {
     const api = client(); api.commit = vi.fn().mockRejectedValue(new Error('private provider payload'))
     const { result } = renderHook(() => usePurchase(), { wrapper: wrapper(api, response()) })
-    await act(async () => { await result.current.commit() })
-    expect(result.current.needsRefresh).toBe(true)
+    await act(async () => { await expect(result.current.commit()).rejects.toThrow("That didn't work. Please check how it stands before you try again.") })
+    expect(result.current.needsReload).toBe(true)
     expect(result.current.canCommit).toBe(false); expect(result.current.canCancel).toBe(false)
-    await act(async () => { await result.current.commit(); await result.current.cancel() })
+    await act(async () => {
+      await expect(result.current.commit()).rejects.toMatchObject({ code: 'PURCHASE_BINDING_INVALID_STATE' })
+      await expect(result.current.cancel()).rejects.toMatchObject({ code: 'PURCHASE_BINDING_INVALID_STATE' })
+    })
     expect(api.commit).toHaveBeenCalledTimes(1); expect(api.cancel).not.toHaveBeenCalled()
-    await act(async () => { await result.current.refresh() })
+    await act(async () => { await result.current.reload() })
     expect(result.current.purchase?.state).toBe('paid')
-    expect(result.current.needsRefresh).toBe(false)
+    expect(result.current.needsReload).toBe(false)
     expect(api.read).toHaveBeenCalledTimes(1); expect(api.commit).toHaveBeenCalledTimes(1)
   })
 
@@ -198,7 +201,7 @@ describe('headless purchase provider', () => {
     const { result } = renderHook(() => usePurchase(), { wrapper: wrapper(api, response()) })
     await act(async () => { await result.current.commit() })
     expect(result.current.paymentAction?.kind).toBe('client_secret')
-    await act(async () => { await result.current.refresh() })
+    await act(async () => { await result.current.reload() })
     expect(result.current.purchase?.state).toBe('unknown'); expect(result.current.paymentAction).toBeNull()
     expect(result.current.canCommit).toBe(false); expect(result.current.canCancel).toBe(false)
     expect(sessionStorage.getItem('ephemeral-token')).toBeNull()
@@ -207,19 +210,19 @@ describe('headless purchase provider', () => {
   it('rejects a changed response source and terminal downgrade without replacing the confirmed purchase', async () => {
     const api = client(); api.read = vi.fn().mockResolvedValue(wire(response()))
     const { result } = renderHook(() => usePurchase(), { wrapper: wrapper(api, response('paid')) })
-    await act(async () => { await result.current.refresh() })
+    await act(async () => { await expect(result.current.reload()).rejects.toMatchObject({ code: 'PURCHASE_BINDING_INVALID_WIRE' }) })
     expect(result.current.purchase?.state).toBe('paid')
     expect(result.current.error?.code).toBe('PURCHASE_BINDING_INVALID_WIRE')
     api.read = vi.fn().mockResolvedValue(wire(response('paid', OTHER)))
-    await act(async () => { await result.current.refresh() })
+    await act(async () => { await expect(result.current.reload()).rejects.toMatchObject({ code: 'PURCHASE_BINDING_INVALID_WIRE' }) })
     expect(result.current.purchase?.buyerUserId).toBe(BUYER)
   })
 
   it('resets immediately on account scope change and ignores the previous account pending response', async () => {
     const api = client(), pending = deferred<unknown>(); api.commit = vi.fn(() => pending.promise)
-    const rendered = render(<PurchaseProvider client={api} buyerUserId={BUYER} scopeKey="old" initialResponse={response()}><Probe /></PurchaseProvider>)
+    const rendered = render(<PurchaseProvider client={api} buyerUserId={BUYER} scopeKey="old" initialData={response()}><Probe /></PurchaseProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'Pay original purchase' }))
-    rendered.rerender(<PurchaseProvider client={api} buyerUserId={OTHER} scopeKey="new" initialResponse={null}><Probe /></PurchaseProvider>)
+    rendered.rerender(<PurchaseProvider client={api} buyerUserId={OTHER} scopeKey="new" initialData={null}><Probe /></PurchaseProvider>)
     expect(screen.getByRole('status').textContent).toBe('empty')
     await act(async () => { pending.resolve(wire(response('paid'))) })
     expect(screen.getByRole('status').textContent).toBe('empty')
@@ -229,10 +232,13 @@ describe('headless purchase provider', () => {
     const old = client(), current = client(), pending = deferred<unknown>(); old.read = vi.fn(() => pending.promise)
     let result!: ReturnType<typeof usePurchase>
     function Capture() { result = usePurchase(); return <Probe /> }
-    const view = render(<PurchaseProvider client={old} buyerUserId={BUYER} scopeKey="same" initialResponse={response()}><Capture /></PurchaseProvider>)
-    act(() => { void result.refresh() })
-    view.rerender(<PurchaseProvider client={current} buyerUserId={BUYER} scopeKey="same" initialResponse={response()}><Capture /></PurchaseProvider>)
+    const view = render(<PurchaseProvider client={old} buyerUserId={BUYER} scopeKey="same" initialData={response()}><Capture /></PurchaseProvider>)
+    let late!: Promise<PurchaseView>
+    act(() => { late = result.reload() })
+    view.rerender(<PurchaseProvider client={current} buyerUserId={BUYER} scopeKey="same" initialData={response()}><Capture /></PurchaseProvider>)
     await act(async () => { pending.resolve(wire(response('cancelled'))) })
+    await expect(late).rejects.toMatchObject({ name: 'AbortError' })
+    expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.getByRole('status').textContent).toBe('ready')
   })
 
@@ -242,11 +248,11 @@ describe('headless purchase provider', () => {
     function Attempt({ changed }: { changed: boolean }) {
       state = usePurchase()
       useLayoutEffect(() => { if (changed) void state.commit() }, [changed])
-      return <p role="status">{state.needsRefresh ? 'refresh-required' : state.purchase?.state}</p>
+      return <p role="status">{state.needsReload ? 'refresh-required' : state.purchase?.state}</p>
     }
-    const root = render(<PurchaseProvider client={old} buyerUserId={BUYER} scopeKey="same" initialResponse={response()}><Attempt changed={false} /></PurchaseProvider>)
-    act(() => { void state.refresh() })
-    root.rerender(<PurchaseProvider client={next} buyerUserId={BUYER} scopeKey="same" initialResponse={response()}><Attempt changed /></PurchaseProvider>)
+    const root = render(<PurchaseProvider client={old} buyerUserId={BUYER} scopeKey="same" initialData={response()}><Attempt changed={false} /></PurchaseProvider>)
+    act(() => { void state.reload() })
+    root.rerender(<PurchaseProvider client={next} buyerUserId={BUYER} scopeKey="same" initialData={response()}><Attempt changed /></PurchaseProvider>)
     expect(next.commit).not.toHaveBeenCalled()
     await act(async () => { pending.resolve(wire(response('paid'))) })
     expect(screen.getByRole('status').textContent).toBe('refresh-required')
@@ -256,12 +262,12 @@ describe('headless purchase provider', () => {
     const api = client(), changed = response('paid'); changed.purchase.lines[0]!.title = 'Different product'
     api.read = vi.fn().mockResolvedValue(wire(changed))
     const { result } = renderHook(() => usePurchase(), { wrapper: wrapper(api, response('paid')) })
-    await act(async () => { await result.current.refresh() })
+    await act(async () => { await expect(result.current.reload()).rejects.toMatchObject({ code: 'PURCHASE_BINDING_INVALID_WIRE' }) })
     expect(result.current.purchase?.lines[0]?.title).toBe('Original product')
     expect(result.current.error?.code).toBe('PURCHASE_BINDING_INVALID_WIRE')
     const refunded = response('paid'); refunded.purchase.order.status = 'refunded'
     const second = renderHook(() => usePurchase(), { wrapper: wrapper(client(), refunded) })
-    await act(async () => { await second.result.current.refresh() })
+    await act(async () => { await expect(second.result.current.reload()).rejects.toMatchObject({ code: 'PURCHASE_BINDING_INVALID_WIRE' }) })
     expect(second.result.current.purchase?.order.status).toBe('refunded')
     expect(second.result.current.error?.code).toBe('PURCHASE_BINDING_INVALID_WIRE')
   })
@@ -274,7 +280,7 @@ describe('headless purchase provider', () => {
     expect(() => revivePurchaseView(wire(wrong))).toThrow(PurchaseBindingError)
     const api = client(); api.read = vi.fn().mockResolvedValue(wire(without))
     const { result } = renderHook(() => usePurchase(), { wrapper: wrapper(api, seed) })
-    await act(async () => { expect(await result.current.refresh()).not.toBeNull() })
+    await act(async () => { await result.current.reload() })
     expect(result.current.error).toBeNull()
   })
 
@@ -289,7 +295,7 @@ describe('headless purchase provider', () => {
     reordered.purchase.lines.reverse(); reordered.purchase.order.lines.reverse(); reordered.purchase.order.splits.reverse()
     const api = client(); api.read = vi.fn().mockResolvedValue(wire(reordered))
     const { result } = renderHook(() => usePurchase(), { wrapper: wrapper(api, seed) })
-    await act(async () => { expect(await result.current.refresh()).not.toBeNull() })
+    await act(async () => { await result.current.reload() })
     expect(result.current.error).toBeNull()
     expect(result.current.purchase?.totalMinor).toBe(2100n)
   })
@@ -302,9 +308,9 @@ describe('headless purchase provider', () => {
     const root = render(<PurchaseProvider client={old} buyerUserId={BUYER} scopeKey="same"><ReadState /></PurchaseProvider>)
     act(() => { void state.prepare(input()) })
     root.rerender(<PurchaseProvider client={next} buyerUserId={BUYER} scopeKey="same"><ReadState /></PurchaseProvider>)
-    await act(async () => { expect(await state.prepare({ ...input(), operationId: 'another' })).toBeNull() })
+    await act(async () => { await expect(state.prepare({ ...input(), operationId: 'another' })).rejects.toMatchObject({ code: 'PURCHASE_BINDING_INVALID_STATE' }) })
     expect(next.prepare).not.toHaveBeenCalled()
-    await act(async () => { expect(await state.prepare(input())).not.toBeNull() })
+    await act(async () => { await state.prepare(input()) })
     expect(next.prepare).toHaveBeenCalledWith(input())
     expect(next.read).not.toHaveBeenCalled()
     await act(async () => { pending.resolve(wire(response('paid'))) })
@@ -313,7 +319,7 @@ describe('headless purchase provider', () => {
 
   it('keeps accessible live buttons disabled while mutation is pending and exposes safe errors', async () => {
     const api = client(), pending = deferred<unknown>(); api.cancel = vi.fn(() => pending.promise)
-    render(<PurchaseProvider client={api} buyerUserId={BUYER} scopeKey="ui" initialResponse={response()}><Probe /></PurchaseProvider>)
+    render(<PurchaseProvider client={api} buyerUserId={BUYER} scopeKey="ui" initialData={response()}><Probe /></PurchaseProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'Cancel original purchase' }))
     expect(screen.getByRole('button', { name: 'Pay original purchase' }).hasAttribute('disabled')).toBe(true)
     expect(screen.getByRole('button', { name: 'Cancel original purchase' }).hasAttribute('disabled')).toBe(true)

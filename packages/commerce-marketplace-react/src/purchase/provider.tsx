@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type { PreparePurchaseInput, PurchaseView } from '@openprim/commerce-marketplace/purchase'
+import { handled, stopped } from '../calls.js'
 import type { PurchaseBindingState, PurchaseBrowserResponse, PurchaseProviderProps } from './types.js'
 import { PurchaseBindingError, safeError, invalid } from './errors.js'
 import { revivePurchaseResponse } from './revive.js'
@@ -7,7 +8,7 @@ import { inputIdentity, prepareInput } from './input.js'
 import * as v from './value.js'
 
 const Context = createContext<PurchaseBindingState | null>(null)
-interface Display { response: PurchaseBrowserResponse | null; busy: boolean; needsRefresh: boolean; error: PurchaseBindingError | null }
+interface Display { response: PurchaseBrowserResponse | null; pending: boolean; needsReload: boolean; error: PurchaseBindingError | null }
 type Operation = 'prepare' | 'commit' | 'read' | 'cancel'
 function terminal(value: PurchaseView | undefined): boolean { return value?.state === 'paid' || value?.state === 'cancelled' }
 function originalIdentity(value: PurchaseView): string {
@@ -45,8 +46,8 @@ function checkedResponse(value: unknown, buyer: string, previous?: PurchaseView,
 function Session(props: PurchaseProviderProps): ReactElement {
   const { client, buyerUserId, children } = props
   if (!client || ['prepare', 'commit', 'read', 'cancel'].some(key => typeof client[key as keyof typeof client] !== 'function')) invalid()
-  const [display, setDisplay] = useState<Display>(() => ({ response: props.initialResponse == null ? null
-    : checkedResponse(props.initialResponse, buyerUserId), busy: false, needsRefresh: false, error: null }))
+  const [display, setDisplay] = useState<Display>(() => ({ response: props.initialData == null ? null
+    : checkedResponse(props.initialData, buyerUserId), pending: false, needsReload: false, error: null }))
   const displayRef = useRef(display); displayRef.current = display
   const mounted = useRef(true), generation = useRef(0), running = useRef(false), intent = useRef<string | null>(null)
   const transport = useRef(client), settledClient = useRef(client)
@@ -56,75 +57,69 @@ function Session(props: PurchaseProviderProps): ReactElement {
     if (settledClient.current === client) return
     settledClient.current = client
     const current = displayRef.current
-    const next = { ...current, busy: false, needsRefresh: current.needsRefresh || current.response !== null,
+    const next = { ...current, pending: false, needsReload: current.needsReload || current.response !== null,
       response: current.response === null ? null : { ...current.response, paymentAction: null }, error: null }
     displayRef.current = next; setDisplay(next)
   }, [client])
-  const failure = useCallback((error: unknown): null => {
-    if (mounted.current) setDisplay(current => ({ ...current, error: safeError(error) }))
-    return null
-  }, [])
-  const execute = useCallback(async (operation: Operation, call: () => Promise<unknown>, expectedId?: string, replace = false): Promise<PurchaseView | null> => {
-    if (!mounted.current || transport.current !== client) return null
-    if (running.current) return failure(new PurchaseBindingError('PURCHASE_BINDING_BUSY'))
+  /** `prepare` checks if the step is possible, and gives back what asks the server. What goes wrong is in `error`, and thrown. */
+  const run = useCallback((operation: Operation, prepare: () => { ask(): Promise<unknown>; expectedId?: string; replace?: boolean }): Promise<PurchaseView> => handled((async () => {
+    if (!mounted.current || transport.current !== client) throw stopped()
+    let step: ReturnType<typeof prepare>
+    try {
+      if (running.current) throw new PurchaseBindingError('PURCHASE_BINDING_BUSY')
+      step = prepare()
+    } catch (reason) {
+      const error = safeError(reason)
+      setDisplay(current => ({ ...current, error }))
+      throw error
+    }
     running.current = true
     const epoch = ++generation.current, previous = displayRef.current.response?.purchase
-    const current = () => mounted.current && generation.current === epoch && transport.current === client
-    const started = { ...displayRef.current, busy: true, error: null }
-    displayRef.current = started; setDisplay(started)
+    const active = () => mounted.current && generation.current === epoch && transport.current === client
+    const show = (next: Display) => { displayRef.current = next; setDisplay(next) }
+    show({ ...displayRef.current, pending: true, error: null })
     try {
-      const raw = await call()
-      if (!current()) return null
-      const result = checkedResponse(raw, buyerUserId, replace ? undefined : previous, expectedId)
-      setDisplay({ response: result, busy: false, needsRefresh: false, error: null })
-      displayRef.current = { response: result, busy: false, needsRefresh: false, error: null }
-      return revivePurchaseResponse(result).purchase
-    } catch (error) {
-      if (!current()) return null
-      const needsRefresh = displayRef.current.needsRefresh || operation === 'commit' || operation === 'cancel' || previous !== undefined
-      const value: Display = { ...displayRef.current, busy: false, needsRefresh, error: safeError(error),
-        response: displayRef.current.response === null ? null : { ...displayRef.current.response, paymentAction: null } }
-      displayRef.current = value; setDisplay(value)
-      return null
-    } finally { if (current()) running.current = false }
-  }, [client, buyerUserId, failure])
-  const prepare = useCallback(async (value: PreparePurchaseInput): Promise<PurchaseView | null> => {
-    if (!mounted.current || transport.current !== client) return null
-    try {
-      if (running.current) return failure(new PurchaseBindingError('PURCHASE_BINDING_BUSY'))
-      const request = prepareInput(value), key = inputIdentity(request), previous = displayRef.current.response?.purchase
-      if (settledClient.current !== client || displayRef.current.needsRefresh || (!terminal(previous) && ((intent.current !== null && intent.current !== key)
-        || (previous !== undefined && intent.current === null)))) return failure(new PurchaseBindingError('PURCHASE_BINDING_INVALID_STATE'))
-      const replace = terminal(previous) && intent.current !== key
-      intent.current = key
-      return execute('prepare', () => client.prepare(request), undefined, replace)
-    } catch (error) { return failure(error) }
-  }, [client, execute, failure])
-  const mutate = useCallback(async (operation: 'commit' | 'cancel'): Promise<PurchaseView | null> => {
-    if (!mounted.current || transport.current !== client) return null
+      const response = checkedResponse(await step.ask(), buyerUserId, step.replace ? undefined : previous, step.expectedId)
+      if (!active()) throw stopped()
+      show({ response, pending: false, needsReload: false, error: null })
+      return revivePurchaseResponse(response).purchase
+    } catch (reason) {
+      if (!active()) throw stopped()
+      const error = safeError(reason), before = displayRef.current
+      show({ pending: false, needsReload: before.needsReload || operation === 'commit' || operation === 'cancel' || previous !== undefined, error,
+        response: before.response === null ? null : { ...before.response, paymentAction: null } })
+      throw error
+    } finally { if (active()) running.current = false }
+  })()), [client, buyerUserId])
+  const prepare = useCallback((value: PreparePurchaseInput) => run('prepare', () => {
+    const request = prepareInput(value), key = inputIdentity(request), previous = displayRef.current.response?.purchase
+    if (settledClient.current !== client || displayRef.current.needsReload || (!terminal(previous) && ((intent.current !== null && intent.current !== key)
+      || (previous !== undefined && intent.current === null)))) throw new PurchaseBindingError('PURCHASE_BINDING_INVALID_STATE')
+    const replace = terminal(previous) && intent.current !== key
+    intent.current = key
+    return { ask: () => client.prepare(request), replace }
+  }), [client, run])
+  const mutate = useCallback((operation: 'commit' | 'cancel') => run(operation, () => {
     const value = displayRef.current, source = value.response?.purchase
-    if (settledClient.current !== client || !source || source.state !== 'ready' || value.needsRefresh) return failure(new PurchaseBindingError('PURCHASE_BINDING_INVALID_STATE'))
-    return execute(operation, () => client[operation](source.id), source.id)
-  }, [client, execute, failure])
+    if (settledClient.current !== client || !source || source.state !== 'ready' || value.needsReload) throw new PurchaseBindingError('PURCHASE_BINDING_INVALID_STATE')
+    return { ask: () => client[operation](source.id), expectedId: source.id }
+  }), [client, run])
   const commit = useCallback(() => mutate('commit'), [mutate])
   const cancel = useCallback(() => mutate('cancel'), [mutate])
-  const refresh = useCallback(async (idValue?: string): Promise<PurchaseView | null> => {
-    if (!mounted.current || transport.current !== client) return null
-    try {
-      const previous = displayRef.current.response?.purchase, id = v.uuid(idValue ?? previous?.id)
-      if (previous && previous.id !== id) return failure(new PurchaseBindingError('PURCHASE_BINDING_INVALID_STATE'))
-      return execute('read', () => client.read(id), id)
-    } catch (error) { return failure(error) }
-  }, [client, execute, failure])
+  const reload = useCallback((idValue?: string) => run('read', () => {
+    const previous = displayRef.current.response?.purchase, id = v.uuid(idValue ?? previous?.id)
+    if (previous && previous.id !== id) throw new PurchaseBindingError('PURCHASE_BINDING_INVALID_STATE')
+    return { ask: () => client.read(id), expectedId: id }
+  }), [client, run])
   const value = useMemo<PurchaseBindingState>(() => {
     const copied = display.response === null ? null : revivePurchaseResponse(display.response)
     const unsettled = settledClient.current !== client
-    const needsRefresh = display.needsRefresh || (unsettled && copied !== null)
-    const available = copied?.purchase.state === 'ready' && !display.busy && !needsRefresh && !unsettled
+    const needsReload = display.needsReload || (unsettled && copied !== null)
+    const available = copied?.purchase.state === 'ready' && !display.pending && !needsReload && !unsettled
     return { purchase: copied?.purchase ?? null, paymentAction: unsettled ? null : copied?.paymentAction ?? null,
-      busy: display.busy, needsRefresh, error: display.error,
-      canCommit: available, canCancel: available, prepare, commit, refresh, cancel }
-  }, [display, client, prepare, commit, refresh, cancel])
+      pending: display.pending, needsReload, error: display.error,
+      canCommit: available, canCancel: available, prepare, commit, reload, cancel }
+  }, [display, client, prepare, commit, reload, cancel])
   return <Context.Provider value={value}>{children}</Context.Provider>
 }
 /** A new authenticated display scope gets a new state instance, never the previous buyer's cached response. */

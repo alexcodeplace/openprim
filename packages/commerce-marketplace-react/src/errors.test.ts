@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  isMarketplaceProviderError,
   isMarketplaceWireError,
   isVendorNotFoundError,
   isVendorProductNotFoundError,
@@ -9,15 +8,6 @@ import {
   isCommissionRateError,
   isVendorAlreadyExistsError,
 } from './errors.js'
-
-describe('isMarketplaceProviderError', () => {
-  it('matches by structural name tag', () => {
-    expect(isMarketplaceProviderError({ name: 'MarketplaceProviderError' })).toBe(true)
-    expect(isMarketplaceProviderError({ name: 'Other' })).toBe(false)
-    expect(isMarketplaceProviderError(null)).toBe(false)
-    expect(isMarketplaceProviderError('string')).toBe(false)
-  })
-})
 
 describe('isMarketplaceWireError', () => {
   it('matches by structural name tag', () => {

@@ -7,6 +7,7 @@ import { vendor } from '../schema.js'
 import { sellerProfile, type MarketplaceSettlementSchema } from './schema.js'
 import { ownedVendor, vendorById, profileView, now } from './rows.js'
 import { integrity, safely, SellerSettlementError } from './errors.js'
+import { cursorAfter } from '../cursor.js'
 import type { SellerApplicationInput, SellerListInput, SellerPage, SellerProfile } from './types.js'
 import * as v from './validate.js'
 
@@ -53,6 +54,6 @@ export async function listSellerApplications<S extends MarketplaceSettlementSche
       .orderBy(desc(sellerProfile.createdAt), desc(sellerProfile.vendorId)).limit(limit + 1)
     const selected = rows.slice(0, limit), last = selected.at(-1), items: SellerProfile[] = []
     for (const row of selected) items.push(await profileView(q, row.vendor))
-    return { items, nextCursor: rows.length > limit && last ? { createdAt: new Date(last.createdAt), id: last.vendor.id } : null }
+    return { items, nextCursor: rows.length > limit && last ? cursorAfter({ createdAt: last.createdAt, id: last.vendor.id }) : null }
   })
 }

@@ -11,7 +11,7 @@ const toWire = value => JSON.parse(JSON.stringify(value, (_key, item) => typeof 
 let reads = 0, preparations = 0, commitments = 0
 function Surface() {
   const state = usePurchase()
-  return createElement('section', { 'aria-busy': state.busy },
+  return createElement('section', { 'aria-busy': state.pending },
     createElement('p', { role: 'status' }, state.purchase?.state ?? 'empty'),
     createElement('button', { disabled: !state.canCommit }, 'Pay original purchase'),
     createElement('button', { disabled: !state.canCancel }, 'Cancel original purchase'),
@@ -40,7 +40,7 @@ try {
   const prepared = revivePurchaseResponse(await server.prepare(request))
   assert.equal(prepared.purchase.totalMinor, 2618n)
   assert.ok(prepared.purchase.createdAt instanceof Date)
-  const before = renderToString(createElement(PurchaseProvider, { client: server, buyerUserId: actor.userId, scopeKey: 'session-a', initialResponse: prepared }, createElement(Surface)))
+  const before = renderToString(createElement(PurchaseProvider, { client: server, buyerUserId: actor.userId, scopeKey: 'session-a', initialData: prepared }, createElement(Surface)))
   assert.ok(before.includes('ready')); assert.ok(before.includes('2618'))
   assert.equal(reads, 0); assert.equal(preparations, 1); assert.equal(commitments, 0)
   assert.deepEqual(revivePurchaseResponse(await server.prepare(request)), prepared)
@@ -50,7 +50,7 @@ try {
   const continuation = revivePurchaseResponse(toWire({ ...committed, paymentAction: { kind: 'redirect', url: local } }))
   assert.equal(continuation.paymentAction.url, '/demo/pay/' + prepared.purchase.id + '?mode=confirm')
   const localMarkup = renderToString(createElement(PurchaseProvider, { client: server, buyerUserId: actor.userId,
-    scopeKey: 'local-payment', initialResponse: continuation }, createElement(Surface)))
+    scopeKey: 'local-payment', initialData: continuation }, createElement(Surface)))
   assert.ok(localMarkup.includes('committed'))
   assert.equal(commitments, 1); assert.equal(reads, 0)
   for (const unsafe of ['//elsewhere.example', '/%2f%2fevil.example', '/a/..//evil.example', '/%5cevil', '/%0aHeader']) {
@@ -69,14 +69,14 @@ try {
   } }))
   const paid = revivePurchaseResponse(await server.read(prepared.purchase.id))
   assert.equal(paid.purchase.state, 'paid'); assert.equal(paid.purchase.shipments.length, 2)
-  const after = renderToString(createElement(PurchaseProvider, { client: server, buyerUserId: actor.userId, scopeKey: 'session-a', initialResponse: paid }, createElement(Surface)))
+  const after = renderToString(createElement(PurchaseProvider, { client: server, buyerUserId: actor.userId, scopeKey: 'session-a', initialData: paid }, createElement(Surface)))
   assert.ok(after.includes('paid'))
   assert.equal((after.match(/disabled=""/g) ?? []).length, 2)
   assert.equal(commitments, 1); assert.equal(reads, 1)
   const foreign = await client(db)
   assert.equal(await getPurchase(db, foreign, prepared.purchase.id), null)
   assert.throws(() => renderToString(createElement(PurchaseProvider, { client: server, buyerUserId: foreign.userId,
-    scopeKey: 'foreign-session', initialResponse: paid }, createElement(Surface))), isPurchaseBindingError)
+    scopeKey: 'foreign-session', initialData: paid }, createElement(Surface))), isPurchaseBindingError)
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM purchase_proof_receipt')).rows[0].n, 1)
   console.log('SMOKE PASS: checkout-react/purchase compiled public exports, actual two-seller PostgreSQL purchase/payment wire, exact bigint and SSR state, no mount effects or browser payment authority')
 } finally { await harness.stop() }

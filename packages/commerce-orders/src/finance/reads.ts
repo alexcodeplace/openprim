@@ -1,5 +1,6 @@
 import { and, asc, eq, gt, inArray, or } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import { cursorAfter } from '../cursor.js'
 import type { OrderActor } from '../types.js'
 import { order } from '../schema.js'
 import { orderFinance, orderFinanceItem, orderFinanceRefund, orderFinanceRefundItem, type OrderFinanceSchema } from './schema.js'
@@ -49,6 +50,6 @@ export async function listUnresolvedOrderRefunds<S extends OrderFinanceSchema>(q
       ))).orderBy(asc(orderFinanceRefund.createdAt), asc(orderFinanceRefund.id)).limit(limit + 1)
     const selected = rows.slice(0, limit), last = selected.at(-1)
     return { items: selected.map(row => ({ refundId: row.id, orderId: row.orderId, state: row.state })),
-      nextCursor: rows.length > limit && last ? { createdAt: new Date(last.createdAt), id: last.id } : null }
+      nextCursor: rows.length > limit && last ? cursorAfter(last) : null }
   })
 }

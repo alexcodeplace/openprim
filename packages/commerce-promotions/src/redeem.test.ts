@@ -52,6 +52,20 @@ describe('a promotion code', () => {
     expect([await counted(), (await db.select().from(promoReservationLine)).length]).toEqual([[1, { ada: 1 }], 2])
   })
 
+  it('is checked as if a checkout had given it back, for the one that takes its place', async () => {
+    await create({ maxUses: 1, perUserCap: 1 })
+    expect(await checkPromo(db, question({ checkoutId: 'order-1' }))).toMatchObject({ ok: true })
+    await redeem('order-1')
+    expect(await checkPromo(db, question())).toEqual({ ok: false, reason: 'quota_exhausted' })
+    expect(await checkPromo(db, question({ checkoutId: 'order-1' }))).toMatchObject({ ok: true, discount: { total: 200n } })
+    expect(await checkPromo(db, question({ checkoutId: 'order-1', userId: 'bob' }))).toMatchObject({ ok: true })
+    expect(await checkPromo(db, question({ checkoutId: 'order-2' }))).toMatchObject({ ok: false })
+    expect(await counted()).toEqual([1, { ada: 1 }])
+    await release('order-1')
+    await redeem('order-3')
+    expect(await checkPromo(db, question({ checkoutId: 'order-1' }))).toMatchObject({ ok: false })
+  })
+
   it('is given back also when it has no limit for each buyer', async () => {
     await create({ maxUses: 1 })
     await redeem('order-1', { userId: null })

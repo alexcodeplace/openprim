@@ -5,7 +5,6 @@ import type { CountResult } from './types.js'
 import { InventoryValidationError } from './errors.js'
 import { lockPosition, postMovement } from './internal/post-movement.js'
 import {
-  firstRow,
   mapMovement,
   numericValue,
   withInventoryTransaction,
@@ -41,7 +40,7 @@ export async function recordCount(
         locationId: input.locationId,
       })
 
-      const existingRes = await tx.execute(sql`
+      const [existingRow] = await tx.execute(sql`
         SELECT *
         FROM stock_movement
         WHERE tenant_id = ${input.tenantId}::uuid
@@ -49,16 +48,15 @@ export async function recordCount(
           AND kind = 'count_variance'
         LIMIT 1
       `)
-      const existingRow = firstRow(existingRes)
 
-      const onHandRes = await tx.execute(sql`
+      const [counted] = await tx.execute(sql`
         SELECT COALESCE(SUM(qty_delta), 0)::numeric AS qty
         FROM stock_movement
         WHERE tenant_id = ${input.tenantId}::uuid
           AND item_id = ${line.itemId}::uuid
           AND location_id = ${input.locationId}::uuid
       `)
-      const onHand = numericValue(firstRow(onHandRes)?.qty)
+      const onHand = numericValue(counted?.qty)
 
       if (existingRow) {
         const movement = mapMovement(existingRow)
@@ -95,7 +93,7 @@ export async function recordCount(
           .limit(1)
 
         if (item[0]?.method === 'fifo') {
-          const lastCostRes = await tx.execute(sql`
+          const [lastCost] = await tx.execute(sql`
             SELECT unit_cost
             FROM stock_movement
             WHERE tenant_id = ${input.tenantId}::uuid
@@ -105,7 +103,7 @@ export async function recordCount(
             ORDER BY occurred_at DESC, created_at DESC
             LIMIT 1
           `)
-          unitCost = numericValue(firstRow(lastCostRes)?.unit_cost)
+          unitCost = numericValue(lastCost?.unit_cost)
         } else {
           const position = await tx
             .select({ avgUnitCost: stockPosition.avgUnitCost })

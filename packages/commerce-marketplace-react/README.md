@@ -1,12 +1,59 @@
-# Marketplace React bindings
+# @openprim/commerce-marketplace-react
+
+React hooks for a seller dashboard: products, orders and earnings.
 
 More on the package page: [openprim.net/packages/commerce-marketplace-react](https://openprim.net/packages/commerce-marketplace-react)
+
+```sh
+npm install @openprim/commerce-marketplace-react @openprim/util react react-dom
+```
+
+```tsx
+import { useApplyAsVendor, useVendorOrders, useVendorProfile, type MarketplaceClient } from '@openprim/commerce-marketplace-react'
+import { httpJson } from '@openprim/util/calls/browser'
+
+const api = httpJson('/api/shop')
+
+/** Your routes. Each reads the person from the session, and finds the shop of that person itself. */
+const market: MarketplaceClient = {
+  getVendorProfile: () => api.get(''), // null before there is a shop
+  getVendorOrders: ({ status, cursor } = {}) => api.get('/orders', { query: { status, cursor } }),
+  applyAsVendor: (input) => api.post('', input),
+  createVendorProduct: (input) => api.post('/products', input),
+  updateVendorProduct: (id, patch) => api.patch(`/products/${encodeURIComponent(id)}`, patch),
+}
+
+export function Shop() {
+  const { data: shop, loading, reload } = useVendorProfile(market)
+  const { apply, pending, error } = useApplyAsVendor(market)
+  if (loading) return <p>Loading</p>
+  if (shop) return <Sales />
+  return (
+    <>
+      <button disabled={pending} onClick={() => apply({ name: 'My shop' }).then(reload)}>Open a shop</button>
+      {error && <p role="alert">{error.message}</p>}
+    </>
+  )
+}
+
+function Sales() {
+  const { items, hasMore, loadMore } = useVendorOrders(market, { status: 'paid' })
+  return (
+    <>
+      <ul>{items.map((order) => <li key={order.id}>{order.lines.map((line) => line.title).join(', ')}</li>)}</ul>
+      {hasMore && <button onClick={() => loadMore()}>Show more</button>}
+    </>
+  )
+}
+```
+
+`useCreateVendorProduct` and `useUpdateVendorProduct` work like `useApplyAsVendor`: the call gives back what your server saved. When it fails, it
+throws, and `error` says why. Send amounts as text, because JSON has no bigint. The hooks turn them back, and the dates, too.
 
 ## Seller settlement workspace
 
 The optional `@openprim/commerce-marketplace-react/settlement` exports a headless
-SellerSettlementProvider, useSellerSettlement and reviveSellerWorkspace. The legacy root
-marketplace/catalog hooks remain unchanged.
+SellerSettlementProvider, useSellerSettlement and reviveSellerWorkspace.
 
 Supply the authenticated display user, stable scope key and a client whose read and named
 mutation methods call your authenticated server routes. Each response is a bounded native
@@ -14,10 +61,10 @@ workspace composed from getSellerProfile, getSellerBalances, listSellerEarnings,
 listSellerPayouts and getSellerDestinations. After apply/shipping/payout/maturity operations,
 the server returns refreshed first-page native data. It never calculates a separate balance.
 
-A validated SSR seed renders without a mount request. Explicit refresh supports native page
+A validated SSR seed renders without a mount request. An explicit `reload` supports native page
 cursors. Account changes remount immediately; retired clients cannot apply their replies.
-Only one request is in flight. Any failed mutation requires an actual read before another
-mutation. Original application and payout operation IDs remain caller-supplied and must be
+Only one request is in flight. A call that fails throws, and `error` says why. After a failed
+mutation, call `reload` before the next one. Original application and payout operation IDs remain caller-supplied and must be
 reused on retry. No optimistic approval, account movement, paid state or automatic provider
 retry exists in the binding.
 
@@ -28,7 +75,7 @@ must match the original authenticated seller; missing or inconsistent wire field
 safe errors, not defaults. No raw transport/credential message is retained for display.
 
 Use shared accessible form controls and live status/error regions. Disable action buttons
-while busy or needsRefresh, and render seller/account restrictions from server data. Server
+while `pending` or `needsReload`, and render seller/account restrictions from server data. Server
 routes still enforce every role, source and amount check. The browser client has no method
 for verified destination records, payout approval, send or paid provider evidence. Those
 belong to actual provider/admin integrations, not user-controlled form flags.
@@ -45,16 +92,15 @@ source identity, dates and explicit transient provider actions. Its buyer/scope 
 browser state; they never replace server authentication. Keep original prepare operation IDs
 stable through retry using the existing idempotency helpers or your persisted SSR cart key.
 
-An SSR initial response renders without a mount fetch. With no seed, call refresh(id) to
+With `initialData` from your server it renders without a mount fetch. Without it, call `reload(id)` to
 read an existing purchase, or prepare with the native request. New account scopes remount
 immediately and retired clients cannot apply late replies. Only one request runs at a time.
 An ambiguous commit/cancel leaves the original display and requires a read before enabling
-another mutation. Refresh never prepares or confirms a charge. A browser SDK completing
+another mutation. `reload` never prepares or confirms a charge. A browser SDK completing
 its action is not payment proof; read the actual server result afterwards.
 
-The provider is headless. Render shared labelled buttons with canCommit/canCancel and busy,
-a live status region and visible safe error text. Handle returned null without treating it
-as success. Payment actions are explicit HTTPS redirects or bounded provider client secrets
+The provider is headless. Render shared labelled buttons with canCommit/canCancel and `pending`,
+a live status region and visible safe error text. A call that fails throws, and `error` says why. Payment actions are explicit HTTPS redirects or bounded provider client secrets
 kept only in memory; no credential is logged or persisted by this binding. There is no
 browser API accepting paid flags, provider evidence, seller prices, admin roles or ledger
 changes. Host server composition remains the financial authority.

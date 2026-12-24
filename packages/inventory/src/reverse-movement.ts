@@ -4,7 +4,7 @@ import { MovementNotFoundError } from './errors.js'
 import type { InventorySchema } from './schema.js'
 import type { Movement, MovementResult } from './types.js'
 import { postMovement } from './internal/post-movement.js'
-import { firstRows, mapMovement, withInventoryTransaction } from './internal/public-helpers.js'
+import { mapMovement, withInventoryTransaction } from './internal/public-helpers.js'
 
 export interface ReverseMovementInput {
   readonly tenantId: string
@@ -29,13 +29,13 @@ export async function reverseMovement(
   input: ReverseMovementInput,
 ): Promise<MovementResult[]> {
   return withInventoryTransaction(db, async (tx) => {
-    const originals = firstRows(await tx.execute(sql`
+    const originals = await tx.execute(sql`
       SELECT *
       FROM stock_movement
       WHERE tenant_id = ${input.tenantId}::uuid
         AND holder_ref = ${input.holderRef}
       ORDER BY occurred_at ASC, created_at ASC
-    `))
+    `)
 
     const matching = originals.map(mapMovement)
 
@@ -51,7 +51,7 @@ export async function reverseMovement(
         AND holder_ref = ${reversedHolderRef}
       ORDER BY occurred_at ASC, created_at ASC
     `)
-    const existingRows = firstRows(existing).map(mapMovement)
+    const existingRows = existing.map(mapMovement)
     if (existingRows.length > 0) {
       return existingRows.map((movement) => ({ movement }))
     }

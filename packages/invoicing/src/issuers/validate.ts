@@ -1,3 +1,4 @@
+import { readCursor } from '../cursor.js'
 import { invalid } from './errors.js'
 import type { ConnectInvoiceIssuerInput, InvoiceIssuerKeyring, InvoiceIssuerScope } from './types.js'
 
@@ -31,6 +32,10 @@ export function provider(value: unknown): string {
 export function date(value: unknown, field: string): Date {
   if (!(value instanceof Date) || !Number.isFinite(value.getTime()) || value.getUTCFullYear() < 1 || value.getUTCFullYear() > 9999) invalid(field)
   return new Date(value.getTime())
+}
+/** Null and nothing are the first page. */
+export function cursor(value: string | null | undefined): { createdAt: Date; id: string } | undefined {
+  return value === undefined || value === null ? undefined : readCursor(value) ?? invalid('cursor')
 }
 export function flag(value: unknown): boolean {
   if (typeof value !== 'boolean') invalid('active')

@@ -6,10 +6,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { applyToCart } from '@openprim/commerce-cart'
 import { getProductBySlug, upsertProduct } from '@openprim/commerce-catalog'
 import { replaceProductVariants } from '@openprim/commerce-catalog/variants'
-import { buildChargeKey, isPaymentFailedError, PaymentFailedError, settleCheckout, startCheckout } from '@openprim/commerce-checkout'
-import { getAvailability, isOversoldError, reserve, setInventory } from '@openprim/commerce-inventory'
+import { buildChargeKey, failCheckout, isPaymentFailedError, PaymentFailedError, quoteCheckout, settleCheckout, startCheckout } from '@openprim/commerce-checkout'
+import { getAvailability, inventoryItem, isOversoldError, setInventory } from '@openprim/commerce-inventory'
 import { getOrderById, order } from '@openprim/commerce-orders'
-import { checkPromo } from '@openprim/commerce-promotions'
+import { createPromotion } from '@openprim/commerce-promotions'
 import { submitReview } from '@openprim/commerce-reviews'
 import { createJobs } from '@openprim/jobs'
 import { ledgerEntries } from '@openprim/ledger'
@@ -58,28 +58,41 @@ describe('blueprint: commerce-storefront — catalog → cart → stock → chec
   }
   const addToCart = (variantId: string) =>
     applyToCart(shop.carts, { userId: buyer.userId }, { type: 'addLine', variantId, qty: 1, price, vendorId: null })
-  const hold = (variantId: string, holderRef: string) =>
-    shop.db.transaction((tx) => reserve(tx, { variantId, qty: 1, holderRef, now: new Date() }))
+  /** 10 % off, once for each buyer. */
+  const addWelcomeCode = () => shop.db.transaction((tx) => createPromotion(tx, { vendorId: null }, {
+    operationId: 'welcome',
+    definition: { code: 'WELCOME', kind: 'percentage', percent: 10, scope: { kind: 'all' }, eligibility: {}, perUserCap: 1, active: true },
+  }))
+  const sold = async () => (await shop.db.select({ sold: inventoryItem.quantitySold }).from(inventoryItem))[0]?.sold
 
-  it('sells a product: the order is paid and booked once, and the buyer gets a mail', async () => {
+  it('sells a product with a promo code and shipping: it is paid and booked once, leaves the stock and the cart, and the buyer gets a mail', async () => {
     const { product, variantId } = await addKeyboard(10)
     expect((await getProductBySlug(shop.db, 'mechanical-keyboard', { audience: 'public' }))?.id).toBe(product.id)
 
+    await addWelcomeCode()
     const cart = await addToCart(variantId)
-    const idempotencyKey = crypto.randomUUID()
-    await hold(variantId, idempotencyKey)
-    expect(await getAvailability(shop.db, variantId)).toBe(9)
+    const input = { cart, buyerRef: { userId: buyer.userId }, currency: 'ILS', buyerCountry: 'IL', promoCode: 'welcome' }
+    // The page of the cart. The buyer has to choose how it is shipped.
+    expect(await quoteCheckout(shop.checkout, input)).toMatchObject({ subtotal: 11_800n, discount: 1_180n, shipping: null, promo: { ok: true } })
+    const chosen = { ...input, delivery: { service: 'post' } }
+    const { shipping, total } = await quoteCheckout(shop.checkout, chosen)
+    expect([shipping, total]).toEqual([2_500n, 13_120n])
 
-    const input = { cart, buyerRef: { userId: buyer.userId }, currency: 'ILS', buyerCountry: 'IL', idempotencyKey }
-    const { orderId } = await startCheckout(shop.checkout, input)
-    expect(payment.charges).toMatchObject([{ amount: 11_800n, currency: 'ILS' }])
+    const idempotencyKey = crypto.randomUUID()
+    await shop.hold(cart, idempotencyKey)
+    expect([await getAvailability(shop.db, variantId), await sold()]).toEqual([9, 0])
+    const { orderId } = await startCheckout(shop.checkout, { ...chosen, total, idempotencyKey })
+    expect(payment.charges).toMatchObject([{ amount: 13_120n, currency: 'ILS' }])
 
     // The webhook of a provider can come twice.
     for (let i = 0; i < 2; i++) {
       expect((await settleCheckout(shop.checkout, orderId, `ref-${buildChargeKey(orderId)}`)).status).toBe('paid')
     }
     expect((await getOrderById(shop.db, buyer, orderId))?.status).toBe('paid')
-    expect(await shop.db.select({ delta: ledgerEntries.delta }).from(ledgerEntries)).toEqual([{ delta: 11_800n }])
+    expect(await shop.db.select({ delta: ledgerEntries.delta }).from(ledgerEntries)).toEqual([{ delta: 13_120n }])
+    expect([await getAvailability(shop.db, variantId), await sold()]).toEqual([9, 1])
+    expect((await shop.carts.load({ userId: buyer.userId }))?.lines).toEqual([])
+    expect(await quoteCheckout(shop.checkout, chosen)).toMatchObject({ discount: 0n, promo: { ok: false, reason: 'per_user_cap_reached' } })
 
     const { mail, captured } = createStorefrontMailer()
     const jobs = createJobs({
@@ -111,26 +124,36 @@ describe('blueprint: commerce-storefront — catalog → cart → stock → chec
     index.add({ id: product.id, title: product.title, description: product.description ?? '' })
     expect((await index.search('Mechanical')).groups[0]?.hits).toHaveLength(1)
 
-    const lines = [{ lineId: variantId, unitPrice: price.amount, qty: 1, vendorId: null, productId: product.id }]
-    expect(await checkPromo(shop.db, { code: 'NONE', userId: buyer.userId, cart: { currency: 'ILS', lines } })).toEqual({ ok: false, reason: 'not_found' })
+    const cart = await addToCart(variantId)
+    expect(await quoteCheckout(shop.checkout, {
+      cart, buyerRef: { userId: buyer.userId }, currency: 'ILS', buyerCountry: 'IL', promoCode: 'NONE', delivery: { service: 'post' },
+    })).toMatchObject({ discount: 0n, total: 14_300n, promo: { ok: false, reason: 'not_found' } })
   })
 
-  it('leaves the order open when the card is refused, and books nothing', async () => {
+  it('leaves the order open when the card is refused, and gives back the goods and the code when the buyer gives up', async () => {
     const { variantId } = await addKeyboard(2)
     const cart = await addToCart(variantId)
     const refuses = { ...shop.checkout, provider: { ...payment.provider, charge: async () => { throw new PaymentFailedError('CARD_DECLINED') } } }
 
-    await expect(startCheckout(refuses, {
-      cart, buyerRef: { userId: buyer.userId }, currency: 'ILS', buyerCountry: 'IL', idempotencyKey: crypto.randomUUID(),
-    })).rejects.toSatisfy(isPaymentFailedError)
+    await addWelcomeCode()
+    const input = { cart, buyerRef: { userId: buyer.userId }, currency: 'ILS', buyerCountry: 'IL', promoCode: 'WELCOME', delivery: { service: 'post' } }
+    const idempotencyKey = crypto.randomUUID()
+    await shop.hold(cart, idempotencyKey)
+    await expect(startCheckout(refuses, { ...input, idempotencyKey })).rejects.toSatisfy(isPaymentFailedError)
 
-    expect((await shop.db.select().from(order)).map((row) => row.status)).toEqual(['charging'])
+    const [open] = await shop.db.select().from(order)
+    expect(open?.status).toBe('charging')
     expect(await shop.db.select().from(ledgerEntries)).toEqual([])
-    expect(await getAvailability(shop.db, variantId)).toBe(2)
+    expect(await getAvailability(shop.db, variantId)).toBe(1)
+
+    expect(await failCheckout(shop.checkout, open!.id, 'the buyer gave up')).toBe(true)
+    expect([await getAvailability(shop.db, variantId), await sold()]).toEqual([2, 0])
+    expect((await quoteCheckout(shop.checkout, input)).promo).toEqual({ ok: true })
+    expect((await shop.carts.load({ userId: buyer.userId }))?.lines).toHaveLength(1)
   })
 
   it('does not sell what is not there', async () => {
     const { variantId } = await addKeyboard(0)
-    await expect(hold(variantId, crypto.randomUUID())).rejects.toSatisfy(isOversoldError)
+    await expect(shop.hold(await addToCart(variantId), crypto.randomUUID())).rejects.toSatisfy(isOversoldError)
   })
 })

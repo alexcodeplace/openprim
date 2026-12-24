@@ -2,6 +2,7 @@ import { and, desc, eq, lt, or } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import type { Actor } from '@openprim/util/actor'
 import type { Caller } from '../caller.js'
+import { cursorAfter } from '../cursor.js'
 import { marketplaceInvoiceDocument, type MarketplaceDocumentsSchema } from './schema.js'
 import type { MarketplaceInvoiceScope, MarketplaceDocument, MarketplaceDocumentListInput, MarketplaceDocumentPage } from './types.js'
 import { mappingView } from './rows.js'
@@ -25,7 +26,7 @@ export async function listMarketplaceDocuments<S extends MarketplaceDocumentsSch
   const scope = v.scope(scopeValue), actor = v.actor(actorValue)
   v.object(input, 'input')
   const limit = v.limit(input.limit), purchaseId = input.purchaseId === undefined ? undefined : v.uuid(input.purchaseId, 'purchaseId')
-  const cursor = input.cursor === undefined ? undefined : { id: v.uuid(input.cursor.id, 'cursor.id'), createdAt: v.date(input.cursor.createdAt, 'cursor.createdAt') }
+  const cursor = v.cursor(input.cursor)
   return safely(async () => {
     const rows = await q.select().from(marketplaceInvoiceDocument).where(and(visible(scope, actor),
       purchaseId === undefined ? undefined : eq(marketplaceInvoiceDocument.purchaseId, purchaseId), cursor === undefined ? undefined
@@ -33,6 +34,6 @@ export async function listMarketplaceDocuments<S extends MarketplaceDocumentsSch
       .orderBy(desc(marketplaceInvoiceDocument.createdAt), desc(marketplaceInvoiceDocument.id)).limit(limit + 1)
     const selected = rows.slice(0, limit), last = selected.at(-1), items: MarketplaceDocument[] = []
     for (const row of selected) items.push(await mappingView(q, row))
-    return { items, nextCursor: rows.length > limit && last ? { id: last.id, createdAt: new Date(last.createdAt) } : null }
+    return { items, nextCursor: rows.length > limit && last ? cursorAfter(last) : null }
   })
 }

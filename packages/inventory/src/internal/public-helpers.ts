@@ -5,14 +5,6 @@ import type { Movement } from '../types.js'
 
 type SqlRow = Record<string, unknown>
 
-export function firstRows(result: unknown): SqlRow[] {
-  return (Array.isArray(result) ? result : (result as { rows?: SqlRow[] }).rows) ?? []
-}
-
-export function firstRow(result: unknown): SqlRow | undefined {
-  return firstRows(result)[0]
-}
-
 export function numericValue(value: unknown): number {
   return Number(value ?? 0)
 }
