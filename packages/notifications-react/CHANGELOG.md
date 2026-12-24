@@ -1,5 +1,16 @@
 # @openprim/notifications-react
 
+## 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [6e65578]
+- Updated dependencies [a6134be]
+- Updated dependencies [a6134be]
+  - @openprim/notifications@0.6.0
+  - @openprim/util@0.7.0
+  - @openprim/ui-primitives@0.4.1
+
 ## 0.3.0
 
 ### Minor Changes

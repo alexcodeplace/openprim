@@ -1,5 +1,21 @@
 # @openprim/content-react
 
+## 0.4.0
+
+### Minor Changes
+
+- c4871ad: Cookie consent has moved: import from `@openprim/consent` instead of `@openprim/content/privacy` (`generatePrivacyPolicy` from `@openprim/consent/policy`), and from `@openprim/consent-react` instead of `@openprim/content-react/consent`.
+
+### Patch Changes
+
+- Updated dependencies [c4871ad]
+- Updated dependencies [db1d09c]
+- Updated dependencies [6e65578]
+- Updated dependencies [a6134be]
+- Updated dependencies [db1d09c]
+  - @openprim/content@0.6.0
+  - @openprim/util@0.7.0
+
 ## 0.3.0
 
 ### Minor Changes
