@@ -86,4 +86,4 @@ await applyContentTypeChange(db, actor, { impactToken: impact.token, operationId
 
 When something is refused, you get a `ContentLifecycleError` with a `code`, and its `publicError` says what to answer: 403, 404, 409 or 400.
 
-Entries from a version before content types were registered show up again after `await moveOldContent(db)`. Run it once, after `pushSchema`.
+Entries from a version before content types were registered show up again after `await moveOldContent(db, { types })`. Run it once, after `pushSchema`, with all types of your code. A type that you leave out becomes public.

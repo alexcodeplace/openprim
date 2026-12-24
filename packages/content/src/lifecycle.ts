@@ -12,18 +12,20 @@ import {
   type D1DefinitionPin,
 } from './hierarchy.js'
 import { canonicalContentMigrationHash } from './canonical-hash.js'
-import type {
-  ContentEntry,
-  ContentMediaRef,
-  ContentRevision,
-  ContentTemplateRegistry,
-  ContentUpdatePatch,
-  ContentVisibility,
-  ContentWriteInput,
-  Sanitize,
-  TermRef,
+import {
+  UUID_RE,
+  type ContentEntry,
+  type ContentMediaRef,
+  type ContentRevision,
+  type ContentTemplateRegistry,
+  type ContentUpdatePatch,
+  type ContentVisibility,
+  type ContentWriteInput,
+  type Sanitize,
+  type TermRef,
 } from './model.js'
 import { ContentDefinitionError, resolveContentType, resolveContentTypes, type ResolvedContentType } from './registry.js'
+import { finishedImport } from './rows.js'
 import { assertActiveContentTransaction, type ContentSchemaValue, type ContentTransaction } from './schema.js'
 import { resolveContentStatus, resolveContentStatuses, type ResolvedContentStatus } from './status.js'
 
@@ -268,8 +270,9 @@ async function termsForEntry(tx: ContentLifecycleReader, entryId: string): Promi
     WHERE et.entry_id = ${entryId} ORDER BY t.depth, t.name, t.id`)
   return rows.map((row) => Object.freeze({ id: row.id, taxonomy: row.taxonomy, slug: row.slug, name: row.name, parentId: row.parentId, depth: Number(row.depth) }))
 }
+/** An entry of an import that is not published yet is not there for anybody. */
 export async function readEntry(tx: ContentLifecycleReader, id: string): Promise<ContentEntry | undefined> {
-  const rows = await tx.execute<EntryRow>(sql`SELECT ${ENTRY_SELECT} FROM content_entries WHERE id = ${id}`)
+  const rows = await tx.execute<EntryRow>(sql`SELECT ${ENTRY_SELECT} FROM content_entries WHERE id = ${id} AND ${finishedImport('content_entries')}`)
   if (!rows[0]) return undefined
   return entryBase(rows[0], await termsForEntry(tx, id))
 }
@@ -362,7 +365,8 @@ function assertAvailableTerms(type: ResolvedContentType, termIds: readonly strin
 }
 async function validateTerms(tx: ContentLifecycleReader, type: ResolvedContentType, termIds: readonly string[]): Promise<void> {
   if (termIds.length === 0) return
-  const rows = await tx.execute<{ id: string; taxonomy: string }>(sql`SELECT id, taxonomy FROM content_terms WHERE id IN (${sql.join(termIds.map((id) => sql`${id}`), sql`, `)})`)
+  const rows = termIds.some((id) => !UUID_RE.test(id)) ? [] : await tx.execute<{ id: string; taxonomy: string }>(sql`SELECT id, taxonomy FROM content_terms
+    WHERE id IN (${sql.join(termIds.map((id) => sql`${id}`), sql`, `)}) AND ${finishedImport('content_terms')}`)
   assertAvailableTerms(type, termIds, rows)
 }
 async function replaceTerms(tx: ContentTransaction, entryId: string, termIds: readonly string[]): Promise<void> {
@@ -1205,6 +1209,7 @@ export async function applyPermanentContentDelete(
   const childEntries = new Map<string, ContentEntry>()
   for (const item of plan.reparent) childEntries.set(item.childId, await requireEntry(tx, item.childId))
 
+  const now = new Date()
   for (const item of plan.selected) {
     const before = selectedEntries.get(item.id)!
     const type = await resolveContentType(tx, before.type)
@@ -1215,13 +1220,12 @@ export async function applyPermanentContentDelete(
   for (const item of plan.reparent) {
     const before = childEntries.get(item.childId)!
     const type = await resolveContentType(tx, before.type)
-    const proposed: ContentEntry = Object.freeze({ ...before, parentId: item.toParentId })
+    const proposed: ContentEntry = Object.freeze({ ...before, parentId: item.toParentId, updatedAt: now, lastEditedBy: actor.userId })
     const ctx = mutationContext(operationId, actor, type, before, proposed)
     await runValidateHooks(deps.hooks, ctx)
     await runBeforeCommit(deps.hooks, ctx)
   }
 
-  const now = new Date()
   for (const item of plan.reparent) {
     const rows = await tx.execute<{ id: string }>(sql`UPDATE content_entries SET parent_id = ${item.toParentId}, updated_at = ${now.toISOString()}, last_edited_by = ${actor.userId}
       WHERE id = ${item.childId} AND parent_id = ${item.fromParentId} AND updated_at = ${item.expectedUpdatedAt.toISOString()} RETURNING id`)
@@ -1281,7 +1285,7 @@ function d1ContentEntrySnapshots(ids: readonly string[], separateBody = false): 
       WHERE et.entry_id = content_entries.id ORDER BY t.depth, t.name, t.id
     )))
   ) AS evidence ${separateBody ? sql`, body` : sql.empty()}
-  FROM content_entries WHERE id IN (SELECT value FROM json_each(${boundedD1ContentJson(ids)}))`
+  FROM content_entries WHERE id IN (SELECT value FROM json_each(${boundedD1ContentJson(ids)})) AND ${finishedImport('content_entries')}`
 }
 
 export interface ContentD1CommandInput {
@@ -1348,7 +1352,7 @@ function d1ContentWriteValidation(db: D1ContentPreparationClient): {
         if (ids.length === 0) return
         const query = sql`SELECT json_object('id', id, 'taxonomy', taxonomy, 'slug', slug, 'name', name,
           'parentId', parent_id, 'depth', depth) AS evidence FROM content_terms
-          WHERE id IN (SELECT value FROM json_each(${boundedD1ContentJson(ids)})) ORDER BY depth, name, id`
+          WHERE id IN (SELECT value FROM json_each(${boundedD1ContentJson(ids)})) AND ${finishedImport('content_terms')} ORDER BY depth, name, id`
         const rows = await db.execute<{ evidence: string }>(query)
         const terms = rows.map((row) => Object.freeze(JSON.parse(row.evidence) as TermRef))
         assertAvailableTerms(type, ids, terms)
@@ -1413,7 +1417,7 @@ export async function prepareCreateContentEntryD1(
   boundedD1ContentJson(pins)
   const checks = [
     d1ContentDefinitionGuard(pins),
-    sql`(SELECT COUNT(*) FROM content_status_definitions) = ${statuses.length}`,
+    sql`(SELECT COUNT(*) FROM content_status_definitions WHERE ${finishedImport('content_status_definitions')}) = ${statuses.length}`,
     ...write.checks,
   ]
   if (normalized.parentId) {
@@ -1875,7 +1879,7 @@ export async function prepareApplyPermanentContentDeleteD1(
     } catch {
       throw new ContentLifecycleError('access-denied', 'content is unavailable')
     }
-    const proposed = toParentId === undefined ? null : { ...before, parentId: toParentId }
+    const proposed = toParentId === undefined ? null : { ...before, parentId: toParentId, updatedAt: now, lastEditedBy: actor.userId }
     const ctx = mutationContext(operationId, actor, type, before, proposed)
     await runValidateHooks(deps.hooks, ctx)
     await runBeforeCommit(deps.hooks, ctx)
@@ -1993,6 +1997,7 @@ export async function restoreContentRevision(
   deps: ContentWriteDependencies,
 ): Promise<ContentEntry> {
   const { revision, entry, type } = await readAuthorizedContentRevision(tx, entryId, revisionId, actor)
+  if (!type.supports.includes('revisions')) throw new ContentLifecycleError('capability-unavailable', 'revisions are disabled for this content type')
   return updateContentEntry(tx, entryId, { patch: revisionRestorePatch(revision, type, entry), expectedUpdatedAt: input.expectedUpdatedAt,
     operationId: input.operationId }, actor, deps)
 }
@@ -2075,14 +2080,15 @@ export async function planContentAutosave(
   const { type, status } = await resolveExactTypeStatus(reader, entry)
   authorizeContentAction({ actor, type, status, operation: 'edit', entry })
   if (type.rest === false || !type.rest.autosaves) throw new ContentLifecycleError('capability-unavailable', 'autosaves are disabled for this content type')
-  const normalized = await normalizeWrite(reader, type, input.snapshot, deps, actor, 'update', entryId)
+  const d1 = 'prepare' in reader ? d1ContentWriteValidation(reader as unknown as D1ContentPreparationClient) : undefined
+  const normalized = await normalizeWrite(reader, type, input.snapshot, deps, actor, 'update', entryId, d1?.validation)
   if (normalized.author !== undefined && normalized.author !== entry.author) {
     if (!deps.authors) throw new ContentLifecycleError('capability-unavailable', 'author authority adapter is required', 'author')
     await deps.authors.assertTransfer(actor, entry.author, normalized.author)
   }
   const { parentRevisionId = null } = input
   if (parentRevisionId !== null) {
-    const revisions = await reader.execute<{ id: string }>(sql`SELECT id FROM content_revisions WHERE id = ${parentRevisionId} AND entry_id = ${entryId}`)
+    const revisions = UUID_RE.test(parentRevisionId) ? await reader.execute<{ id: string }>(sql`SELECT id FROM content_revisions WHERE id = ${parentRevisionId} AND entry_id = ${entryId}`) : []
     if (!revisions[0]) throw new ContentLifecycleError('validation', 'parent revision is unavailable', 'parentRevisionId')
   }
   const operationId = nonEmptyString(input.operationId, 'operationId', 256)
@@ -2096,7 +2102,7 @@ export async function planContentAutosave(
   const autosave: ContentAutosave = Object.freeze({ id: crypto.randomUUID(), entryId, parentRevisionId, snapshot: Object.freeze(normalized), createdAt: now, createdBy: actor.userId })
   const payload: LifecycleReceipt = { requestHash: hash, principalScope: principalScope(actor), result: schemaValue({ ...autosave, createdAt: now.toISOString() }) }
   return {
-    checks: [sql`EXISTS (SELECT 1 FROM content_entries WHERE id = ${entryId})`, sql`NOT EXISTS (SELECT 1 FROM content_lifecycle_journal WHERE operation_id = ${operationId})`],
+    checks: [...d1?.checks ?? [], sql`EXISTS (SELECT 1 FROM content_entries WHERE id = ${entryId})`, sql`NOT EXISTS (SELECT 1 FROM content_lifecycle_journal WHERE operation_id = ${operationId})`],
     writes: [sql`INSERT INTO content_lifecycle_journal (id, operation_id, kind, entry_id, state, payload, created_at, updated_at)
       VALUES (${autosave.id}, ${operationId}, 'content:autosave', ${entryId}, 'committed', ${JSON.stringify(payload)}, ${now.toISOString()}, ${now.toISOString()})`],
     result: autosave,
