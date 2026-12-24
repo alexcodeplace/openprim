@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { isPermissionDeniedError, type Actor } from '@openprim/util/actor'
+import { isPermissionDeniedError, system, type Actor } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
 import { isFieldValidationError, isFieldValuesChangedError } from './errors.js'
 import { registerFieldGroups } from './groups.js'
@@ -141,6 +141,50 @@ describe.each(await bothDatabases())('values of a record on %s', (_name, { db, t
     const revisions = rowsOf<{ revision: number }>(await db.execute(sql`SELECT revision FROM field_definition_versions WHERE group_key = 'attrs' ORDER BY revision`))
     expect(revisions.map(({ revision }) => Number(revision))).toEqual([1, 2, 3])
     await expect(registerFieldGroups(db, [product, product])).rejects.toThrow('two field groups')
+  })
+
+  it('saves the other fields when one that nobody filled in has changed', async () => {
+    const ref = { type: 'note', id: 'n1' }
+    const note = (label: string): FieldGroup => ({
+      key: 'note', title: 'Note', active: true, location: [[{ parameter: 'entityType', operator: 'eq', value: 'note' }]],
+      fields: [
+        { key: 'title', name: 'title', label: 'Title', type: 'text', settings: {} },
+        { key: 'mail', name: 'mail', label, type: 'email', settings: {} },
+        { key: 'author', name: 'author', label, type: 'group', settings: { fields: [{ key: 'name', name: 'name', label: 'Name', type: 'text', required: true, settings: {} }] } },
+        { key: 'links', name: 'links', label, type: 'repeater', settings: { min: 1, fields: [
+          { key: 'url', name: 'url', label: 'URL', type: 'url', settings: { schemes: ['https'] } }, { key: 'text', name: 'text', label: 'Text', type: 'text', settings: {} },
+        ] } },
+      ],
+    })
+    await registerFieldGroups(db, [note('Before')])
+    expect((await setValues(db, editor, ref, { note: { title: 'One' } })).values).toEqual({ note: { title: 'One' } })
+    await registerFieldGroups(db, [note('After')])
+    const { values } = await setValues(db, editor, ref, { note: { title: 'Two', links: [{ rowId: 'a', values: { url: 'https://example.com/' } }] } })
+    expect(values).toEqual({ note: { title: 'Two', links: [{ rowId: 'a', values: { url: 'https://example.com/' } }] } })
+    expect((await setValues(db, editor, ref, (await getValues(db, ref)).values)).values).toEqual(values)
+  })
+
+  it('keeps every digit of a number, and a version that still fits', async () => {
+    const ref = { type: 'product', id: 'digits' }
+    const saved = await setValues(db, editor, ref, { attrs: { price: 0.1 + 0.2 } })
+    expect(await getValues(db, ref)).toEqual(saved)
+    expect((await getValues(db, ref)).values.attrs).toEqual({ price: 0.1 + 0.2 })
+  })
+
+  it('changes a read-only field only for your own code', async () => {
+    const ref = { type: 'order', id: 'o1' }
+    const price = { key: 'price', name: 'price', label: 'Price', type: 'number', readOnly: true, settings: {} } as const
+    await registerFieldGroups(db, [{
+      key: 'sale', title: 'Sale', active: true, location: [[{ parameter: 'entityType', operator: 'eq', value: 'order' }]],
+      fields: [price, { key: 'lines', name: 'lines', label: 'Lines', type: 'repeater', settings: { fields: [price, { key: 'note', name: 'note', label: 'Note', type: 'text', settings: {} }] } }],
+    }])
+    const sale = { price: 5, lines: [{ rowId: 'a', values: { price: 5, note: 'x' } }] }
+    await expect(setValues(db, editor, ref, { sale: { price: 1 } })).rejects.toMatchObject({ field: 'sale.price' })
+    await setValues(db, system, ref, { sale })
+    await expect(setValues(db, editor, ref, { sale: { price: null } })).rejects.toMatchObject({ field: 'sale.price' })
+    await expect(setValues(db, editor, ref, { sale: { lines: [{ rowId: 'a', values: { price: 1 } }] } })).rejects.toMatchObject({ field: 'sale.lines.0.price' })
+    const next = { ...sale, lines: [{ rowId: 'a', values: { price: 5, note: 'y' } }] }
+    expect((await setValues(db, editor, ref, { sale: next })).values).toEqual({ sale: next })
   })
 
   it('hides what an unfinished import brought in, and does not mix with it', async () => {

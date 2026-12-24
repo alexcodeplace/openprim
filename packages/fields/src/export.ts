@@ -1,4 +1,5 @@
 import { sql, type SQLWrapper } from 'drizzle-orm'
+import { assertOldFieldsMoved } from './migrations/old-tables.js'
 import type { EntityRef } from './model.js'
 import { parseTransferRevisionSourceVersion } from './transfer-revision.js'
 import {
@@ -460,6 +461,7 @@ async function readFields(
   d1: boolean,
 ): Promise<FieldsExportManifest> {
   requireAuthorizedFieldsContext(context)
+  await assertOldFieldsMoved(db, db, d1)
   const registry = context.fieldTypeRegistry ?? createFieldTypeRegistry()
   const omissions: ExportOmission[] = []
   const requested = selection.groups === undefined ? null : [...new Set(selection.groups.map(normalizedGroupKey))].sort()

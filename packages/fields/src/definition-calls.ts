@@ -1,5 +1,5 @@
 import { isD1Client } from '@openprim/db/locking'
-import { isD1BatchError, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/sqlite/d1'
+import type { D1BatchItem, type D1Client, D1PreparedContribution } from '@openprim/db/sqlite/d1'
 import type { Actor } from '@openprim/util/actor'
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import * as blocks from './blocks.js'
@@ -14,13 +14,13 @@ import {
   type FieldsDestructiveEvent, type FieldsGroupMigrationEvent, type ResolvedFieldGroup,
 } from './definition-lifecycle.js'
 import { exportOptionsPageBackup } from './export.js'
-import { D1_ATTEMPTS, inTransaction, type FieldsDb } from './one-write.js'
+import { changedMeanwhile, D1_ATTEMPTS, inTransaction, inTurn, stoppedByCheck, type FieldsDb } from './one-write.js'
 import * as pages from './options.js'
 import type {
   CodeOptionsPage, OptionsPageDeactivateStrategy, OptionsPageDefinition, OptionsPageImpact, OptionsPagePatch, ResolvedOptionsPage,
 } from './options.js'
 import type { FieldGroup, FieldsSchema, FieldsTransaction } from './schema.js'
-import type { FieldsAuthorization, FieldsContext } from './types.js'
+import { contextOf, type FieldsCallOptions } from './types.js'
 
 export type FieldsDefinitionEvent = FieldsGroupMigrationEvent | FieldsDestructiveEvent | FieldsBackupRestoreEvent
 
@@ -36,9 +36,7 @@ export interface FieldsDefinitionChange {
   readonly detail?: FieldsDefinitionEvent
 }
 
-export interface FieldsDefinitionOptions extends Omit<FieldsContext, 'actor' | 'authorization'> {
-  /** Throws when this person may not do it. */
-  readonly authorization: FieldsAuthorization
+export interface FieldsDefinitionOptions extends FieldsCallOptions {
   /** The groups, blocks and pages that your code defines, when they are not in the database. */
   readonly codeGroups?: readonly CodeFieldGroup[]
   readonly codeBlocks?: readonly CodeFieldBlock[]
@@ -62,20 +60,36 @@ interface Told { event?: FieldsDefinitionEvent }
 
 const read = <T>(db: FieldsDb, d1: (db: Client) => Promise<T>, pg: (tx: FieldsTransaction) => Promise<T>): Promise<T> =>
   isD1Client(db) ? d1(db) : inTransaction(db, pg)
-const contextOf = (actor: Actor, options: FieldsDefinitionOptions): FieldsContext => ({ ...options, actor })
 
-/** On PostgreSQL a transaction, or a part of yours. On D1 one batch, and when something changed in between, it starts again. */
+/** The definition that a preview was for. The call that makes the change checks the rest of the token. */
+function keyInToken(token: string): unknown {
+  try {
+    const bytes = new Uint8Array(token.split('.')[0]!.match(/../g)!.map((pair) => Number.parseInt(pair, 16)))
+    const preview = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>
+    return preview.groupKey ?? preview.blockKey ?? preview.pageKey
+  } catch {
+    throw new FieldsLifecycleError('validation', 'the preview is not a valid one', 'impactToken')
+  }
+}
+function assertPreviewOf(key: string, token: string): void {
+  if (keyInToken(token) !== key) throw new FieldsLifecycleError('validation', 'the preview is of another definition', 'key')
+}
+
+/**
+ * On PostgreSQL a transaction, or a part of yours, and changes of definitions take turns. On D1 one batch, and when something
+ * changed in between, it starts again. So `authorization` is asked before every try.
+ */
 async function change<T extends FieldsDefinitionChange['after']>(
   db: FieldsDb, actor: Actor, what: Pick<FieldsDefinitionChange, 'action' | 'key' | 'operationId'>, { onChange }: FieldsDefinitionChangeOptions,
   d1: (db: Client, told: Told) => Promise<D1PreparedContribution<T>>, pg: (tx: FieldsTransaction, told: Told) => Promise<T>,
 ): Promise<T> {
-  const queriesFor = (after: T, { event }: Told, repeated: boolean): readonly SQLWrapper[] => {
-    const key = after && 'key' in after ? after.key : event && 'definitionKey' in event ? event.definitionKey : what.key
-    if (key !== what.key && !what.action.endsWith('.created')) throw new FieldsLifecycleError('validation', 'the preview is of another definition', 'key')
+  const queriesFor = (after: FieldsDefinitionChange['after'], { event }: Told, repeated: boolean): readonly SQLWrapper[] => {
+    const key = after && 'key' in after ? after.key : what.key
     return repeated ? [] : onChange?.({ ...what, key, userId: actor.userId, at: new Date(), after, ...(event ? { detail: event } : {}) }) ?? []
   }
   if (!isD1Client(db)) {
     return inTransaction(db, async (tx) => {
+      await inTurn(tx, 'definitions')
       const told: Told = {}, repeated = await readFieldsReceipt(tx, what.operationId) !== null
       const after = await pg(tx, told)
       for (const query of queriesFor(after, told, repeated)) await tx.execute(query)
@@ -83,14 +97,16 @@ async function change<T extends FieldsDefinitionChange['after']>(
     })
   }
   for (let attempt = 1; ; attempt++) {
-    const told: Told = {}, repeated = await readFieldsReceipt(db, what.operationId) !== null
-    const { items, result } = await d1(db, told)
+    const told: Told = {}, { items, result } = await d1(db, told)
+    // Asked after `d1` has looked, so that both see the same. When it comes in between, the batch stops.
+    const repeated = await readFieldsReceipt(db, what.operationId) !== null
     const queries = queriesFor(result, told, repeated)
     try {
       await db.batch([...items, ...queries.map((query) => db.prepare(query))])
       return result
     } catch (error) {
-      if (!isD1BatchError(error) || !error.detail.includes('malformed JSON') || attempt === D1_ATTEMPTS) throw error
+      if (!stoppedByCheck(error)) throw error
+      if (attempt === D1_ATTEMPTS) throw changedMeanwhile(error)
     }
   }
 }
@@ -134,10 +150,11 @@ export function previewFieldGroupChange(
 }
 
 /** Makes the change of a preview, unless something is different by now. */
-export function applyFieldGroupChange(
+export async function applyFieldGroupChange(
   db: FieldsDb, actor: Actor, input: { key: string; impactToken: string; strategy: FieldGroupChangeStrategy; operationId: string }, options: FieldsDefinitionChangeOptions,
 ): Promise<ResolvedFieldGroup | null> {
   const { key, impactToken, strategy, operationId } = input, { codeGroups, backups } = options, context = contextOf(actor, options)
+  assertPreviewOf(key, impactToken)
   return change(db, actor, { action: 'group.changed', key, operationId }, options,
     (d1, told) => groups.prepareApplyFieldGroupChangeD1(d1, impactToken, strategy, operationId, context,
       { codeGroups, prepareAuthority: nothing, migrationEffects: notedOnD1(told), purgeEffects: deletionOnD1(d1, told, backups) }),
@@ -165,10 +182,11 @@ export function previewFieldBlockChange(
 }
 
 /** Makes the change of a preview, unless something is different by now. `null` when the block is deleted. */
-export function applyFieldBlockChange(
+export async function applyFieldBlockChange(
   db: FieldsDb, actor: Actor, input: { key: string; impactToken: string; strategy: FieldBlockChangeStrategy; operationId: string }, options: FieldsDefinitionChangeOptions,
 ): Promise<ResolvedFieldBlock | null> {
   const { key, ...command } = input, { codeBlocks, backups } = options, context = contextOf(actor, options)
+  assertPreviewOf(key, input.impactToken)
   return change(db, actor, { action: 'block.changed', key, operationId: input.operationId }, options,
     (d1, told) => blocks.prepareApplyFieldBlockChangeD1(d1, context, command, { codeBlocks, prepareAuthority: nothing, purgeEffects: deletionOnD1(d1, told, backups) }),
     (tx, told) => blocks.applyFieldBlockChange(tx, context, command, { codeBlocks, destructive: deletionOnPostgres(told, backups) }))
@@ -201,10 +219,11 @@ export function previewOptionsPageDeactivation(
     (tx) => pages.previewOptionsPageDeactivation(tx, key, expectedVersion, context))
 }
 
-export function applyOptionsPageDeactivation(
+export async function applyOptionsPageDeactivation(
   db: FieldsDb, actor: Actor, input: { key: string; impactToken: string; strategy: OptionsPageDeactivateStrategy; operationId: string }, options: FieldsDefinitionChangeOptions,
 ): Promise<ResolvedOptionsPage> {
   const { key, impactToken, strategy, operationId } = input, { codePages, backups } = options, context = contextOf(actor, options)
+  assertPreviewOf(key, impactToken)
   return change(db, actor, { action: 'optionsPage.changed', key, operationId }, options,
     (d1, told) => pages.prepareApplyOptionsPageDeactivationD1(d1, key, impactToken, strategy, context,
       { codePages, operationId, prepareAuthority: nothing, destructive: deletionOnD1(d1, told, backups) }),
@@ -219,6 +238,18 @@ export function exportFieldsBackup(db: FieldsDb, actor: Actor, { kind, key }: Fi
   return read(db, (d1) => groups.exportFieldGroupBackupD1(d1, key, context), (tx) => groups.exportFieldGroupBackup(tx, key, context))
 }
 
+/** Refuses a backup of another definition than the one that is named. */
+const backupsOf = ({ kind, key }: FieldsBackupTarget, backups: FieldsBackupStore): FieldsBackupStore => ({
+  verify: (...args) => backups.verify(...args),
+  async read(reader, manifest) {
+    const snapshot = await backups.read(reader, manifest)
+    const { groupDefinitions, blockDefinitions, optionsDefinitions } = (snapshot?.payload ?? {}) as Partial<FieldsBackupPayload>
+    const definitions = { group: groupDefinitions, block: blockDefinitions, optionsPage: optionsDefinitions }[kind]
+    if (!(definitions as readonly { key: string }[] | undefined)?.some((definition) => definition.key === key)) throw new FieldsLifecycleError('backup-invalid', 'the backup is of another definition', 'key')
+    return snapshot
+  },
+})
+
 /** What a restore would bring back, and the `destinationCorpusHash` that `restoreFieldsBackup` needs. */
 export function previewFieldsBackupRestore(
   db: FieldsDb, actor: Actor, input: FieldsBackupTarget & { manifest: FieldsBackupManifest }, options: FieldsDefinitionOptions & { backups: FieldsBackupStore },
@@ -227,7 +258,7 @@ export function previewFieldsBackupRestore(
   return read(db, (d1) => {
     const preview = kind === 'group' ? groups.previewFieldGroupBackupRestoreD1 : kind === 'block' ? blocks.previewFieldBlockBackupRestoreD1 : groups.previewOptionsPageBackupRestoreD1
     return preview(d1, key, manifest.id, context, { ...options, readBackup: (reader: Pick<D1Client, 'execute'>) => options.backups.read(reader, manifest) })
-  }, (tx) => groups.previewBackupRestoreOnPostgres(tx, manifest, context, options.backups))
+  }, (tx) => groups.previewBackupRestoreOnPostgres(tx, manifest, context, backupsOf(input, options.backups)))
 }
 
 export function restoreFieldsBackup(
@@ -239,5 +270,5 @@ export function restoreFieldsBackup(
     const restore = kind === 'group' ? groups.prepareRestoreFieldGroupBackupD1 : kind === 'block' ? blocks.prepareRestoreFieldBlockBackupD1 : groups.prepareRestoreOptionsPageBackupD1
     return restore(d1, key, manifest.id, destinationCorpusHash, context, { codeGroups, codeBlocks, codePages, operationId, prepareAuthority: nothing, ...notedOnD1(told),
       readBackup: (reader: Pick<D1Client, 'execute'>) => backups.read(reader, manifest) })
-  }, (tx, told) => groups.restoreFieldsBackup(tx, manifest, destinationCorpusHash, operationId, context, notedOnPostgres(told), backups))
+  }, (tx, told) => groups.restoreFieldsBackup(tx, manifest, destinationCorpusHash, operationId, context, notedOnPostgres(told), backupsOf(input, backups)))
 }

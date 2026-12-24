@@ -1,16 +1,22 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import { Miniflare } from 'miniflare'
 import { sql } from 'drizzle-orm'
-import { getTransactionIdentity, type TransactionIdentity } from '@openprim/db'
 import { createD1Client, isD1BatchError, type D1Client } from '@openprim/db/sqlite/d1'
+import { bothDatabases } from './d1-harness.js'
+import { isFieldValuesChangedError } from './errors.js'
+import { registerFieldGroups } from './groups.js'
+import { pushSchema } from './migrate.js'
 import { makePgHarness } from './pg-harness.js'
-import { canonicalFieldGroupHash, type FieldGroup } from './schema.js'
+import type { FieldsChange } from './record-change.js'
+import { canonicalFieldGroupHash, type FieldGroup, type FieldsSchema } from './schema.js'
 import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
 import {
+  DEFAULT_BLOCK_POLICY,
   EMPTY_BLOCK_DOCUMENT_VERSION,
   applyFieldBlockChange,
   createFieldBlock,
+  deleteBlockDocument,
   getBlockDocument,
   prepareSetBlockDocumentD1,
   defineFieldBlock,
@@ -20,6 +26,7 @@ import {
   validateBlockDocument,
   type BlockDocument,
   type FieldBlockDefinition,
+  type InlineBlockNode,
   type ReusableBlockResolver,
 } from './blocks.js'
 import type { FieldsAuthorization, FieldsContext } from './types.js'
@@ -37,6 +44,7 @@ const group: FieldGroup = Object.freeze({
 const hero: FieldBlockDefinition = Object.freeze({ key: 'hero', title: 'Hero', fieldGroupKeys: Object.freeze(['block_fields']) })
 const card: FieldBlockDefinition = Object.freeze({ key: 'card', title: 'Card', fieldGroupKeys: Object.freeze(['block_fields']) })
 const ref = Object.freeze({ entityType: 'content', entityId: 'entry-1' })
+const entry = { type: 'content', id: 'entry-1' }
 const noReusable: ReusableBlockResolver = Object.freeze({ resolve: async () => null })
 
 let teardown: (() => Promise<void>) | undefined
@@ -46,6 +54,10 @@ function context(): FieldsContext {
   const actor: Actor = Object.freeze({ userId: 'editor-1', capabilities: ['fields.manage'] })
   const authorization: FieldsAuthorization = Object.freeze({ assert: () => undefined, assertDefinitionMigration: () => ({ policyVersion: 'policy-1' }) })
   return Object.freeze({ actor, authorization })
+}
+const person = () => {
+  const { actor, authorization } = context()
+  return { actor: actor!, options: { authorization: authorization as FieldsAuthorization } }
 }
 async function fixture(definition = group) {
   const harness = await makePgHarness(); teardown = harness.teardown
@@ -65,11 +77,41 @@ function heroDocument(type = 'hero'): BlockDocument {
     fieldGroups: Object.freeze([Object.freeze({ groupKey: 'block_fields', definitionRevision: 1, values: Object.freeze({ heading: 'Hello' }) })]),
   })]) })
 }
-async function foreignIdentity(db: Awaited<ReturnType<typeof makePgHarness>>['db']): Promise<TransactionIdentity> {
-  let identity!: TransactionIdentity
-  await db.transaction(async (tx) => { identity = getTransactionIdentity(tx) })
-  return identity
-}
+describe.each(await bothDatabases())('the blocks of a record on %s', (_name, { db, teardown: stop }) => {
+  afterAll(() => stop())
+
+  it('saves and removes blocks in blocks, once, and stops the second of two people', async () => {
+    const { actor, options } = person(), seen: string[] = []
+    const heard = { ...options, onChange: ({ action, id }: FieldsChange) => { seen.push(`${action} ${id}`); return [] } }
+    await pushSchema(db)
+    await registerFieldGroups(db, [group])
+    const registry = await resolveFieldBlocks(db, { codeBlocks: [defineFieldBlock({ ...hero, supports: { innerBlocks: true } }), defineFieldBlock(card)] })
+    const [outside] = heroDocument().roots, [inside] = heroDocument('card').roots
+    const document: BlockDocument = { version: 1, roots: [{ ...outside as InlineBlockNode, children: [{ ...inside as InlineBlockNode, id: 'node-2' }] }] }
+    const validated = await validateBlockDocument(document, registry, noReusable, context(), DEFAULT_BLOCK_POLICY)
+    const command = { ref: entry, document: validated, registry, expectedVersion: EMPTY_BLOCK_DOCUMENT_VERSION, operationId: 'set-1', parentRevisionId: 'revision-1' }
+    await expect(setBlockDocument(db, actor, command, { ...options, onChange: () => [sql`INSERT INTO no_such_table VALUES (1)`] })).rejects.toThrow()
+    expect(await getBlockDocument(db, actor, { ref: entry }, options)).toBeNull()
+
+    const saved = await setBlockDocument(db, actor, command, heard)
+    expect(await setBlockDocument(db, actor, command, heard)).toEqual(saved)
+    expect(await getBlockDocument(db, actor, { ref: entry }, options)).toEqual(saved)
+    expect(saved.document).toEqual(document)
+    await expect(setBlockDocument(db, actor, { ...command, operationId: 'set-2' }, heard)).rejects.toMatchObject({ code: 'stale-version' })
+    await expect(getBlockDocument(db, actor, { ref: entry }, { authorization: { ...options.authorization, assert: () => { throw new Error('no') } } })).rejects.toMatchObject({ code: 'access-denied' })
+
+    await db.execute(sql`UPDATE field_block_documents SET host_session_id = 'import-1'`)
+    expect(await getBlockDocument(db, actor, { ref: entry }, options)).toBeNull()
+    await expect(setBlockDocument(db, actor, { ...command, expectedVersion: saved.version, operationId: 'set-3' }, heard)).rejects.toSatisfy(isFieldValuesChangedError)
+    await db.execute(sql`UPDATE field_block_documents SET host_session_id = NULL`)
+
+    const removal = { ref: entry, expectedVersion: saved.version, operationId: 'remove-1', parentRevisionId: 'revision-1' }
+    await deleteBlockDocument(db, actor, removal, heard)
+    await deleteBlockDocument(db, actor, removal, heard)
+    expect(await getBlockDocument(db, actor, { ref: entry }, options)).toBeNull()
+    expect(seen).toEqual(['blocks.saved entry-1', 'blocks.removed entry-1'])
+  })
+})
 
 describe('native field blocks', () => {
   it('creates immutable definitions and validates exact pinned group/block revisions', async () => {
@@ -88,17 +130,17 @@ describe('native field blocks', () => {
     })).rejects.toMatchObject({ code: 'integrity' })
   })
 
-  it('requires the parent transaction identity and replays one committed document write', async () => {
+  it('replays one committed document write', async () => {
     const { db } = await fixture()
     await db.transaction((tx) => createFieldBlock(tx, hero, context(), { operationId: 'block:create' }))
     const registry = await resolveFieldBlocks(db)
     const validated = await validateBlockDocument(heroDocument(), registry, noReusable, context(), { maxBytes: 100_000, maxNodes: 100, maxDepth: 8, maxChildren: 20, maxAttributeBytes: 10_000 })
-    const foreign = await foreignIdentity(db)
-    await expect(db.transaction((tx) => setBlockDocument(tx, ref, validated, { expectedVersion: EMPTY_BLOCK_DOCUMENT_VERSION, operationId: 'block:wrong-tx', expectedTransactionIdentity: foreign, parentRevisionId: 'content-revision-1' }, registry, context()))).rejects.toMatchObject({ code: 'transaction-capability' })
-    const first = await db.transaction((tx) => setBlockDocument(tx, ref, validated, { expectedVersion: EMPTY_BLOCK_DOCUMENT_VERSION, operationId: 'block:set', expectedTransactionIdentity: getTransactionIdentity(tx), parentRevisionId: 'content-revision-1' }, registry, context()))
-    const replay = await db.transaction((tx) => setBlockDocument(tx, ref, validated, { expectedVersion: EMPTY_BLOCK_DOCUMENT_VERSION, operationId: 'block:set', expectedTransactionIdentity: getTransactionIdentity(tx), parentRevisionId: 'content-revision-1' }, registry, context()))
+    const { actor, options } = person()
+    const command = { ref: entry, document: validated, registry, expectedVersion: EMPTY_BLOCK_DOCUMENT_VERSION, operationId: 'block:set', parentRevisionId: 'content-revision-1' }
+    const first = await setBlockDocument(db, actor, command, options)
+    const replay = await db.transaction((tx) => setBlockDocument(tx, actor, command, options))
     expect(replay).toEqual(first)
-    expect((await getBlockDocument(db, ref, context()))?.document).toEqual(heroDocument())
+    expect((await getBlockDocument(db, actor, { ref: entry }, options))?.document).toEqual(heroDocument())
   })
 
   it('validates nested Block media against trusted metadata for the exact reference', async () => {
@@ -184,16 +226,17 @@ describe('native field blocks', () => {
         THEN 1 ELSE json_extract('parent-unavailable', '$') END AS ok`)],
     }
     const prepared = await prepareSetBlockDocumentD1(db, ref, validated, mutation, registry, context())
-    expect(await getBlockDocument(db, ref, context())).toBeNull()
+    const { actor, options } = person(), stored = () => getBlockDocument(db as unknown as D1Client<FieldsSchema>, actor, { ref: entry }, options)
+    expect(await stored()).toBeNull()
     await expect(db.batch(prepared.items)).rejects.toSatisfy(isD1BatchError)
     const parent = db.prepare(sql`INSERT INTO parent_revisions (id) VALUES (${parentRevisionId})`)
     const failing = db.prepare(sql`SELECT json_extract('final-failure', '$') AS ok`)
     await expect(db.batch([parent, ...prepared.items, failing])).rejects.toSatisfy(isD1BatchError)
     expect(await db.execute(sql`SELECT id FROM parent_revisions`)).toEqual([])
     expect(await db.execute(sql`SELECT operation_id FROM fields_operation_receipts`)).toEqual([])
-    expect(await getBlockDocument(db, ref, context())).toBeNull()
+    expect(await stored()).toBeNull()
     await db.batch([parent, ...prepared.items])
-    expect(await getBlockDocument(db, ref, context())).toEqual(prepared.result)
+    expect(await stored()).toEqual(prepared.result)
 
     const replay = await prepareSetBlockDocumentD1(db, ref, validated, mutation, registry, context())
     expect(replay.result).toStrictEqual(prepared.result)
@@ -228,7 +271,8 @@ describe('native field blocks', () => {
     await db.transaction((tx) => createFieldBlock(tx, card, context(), { operationId: 'block:create-card' }))
     const registry = await resolveFieldBlocks(db)
     const validated = await validateBlockDocument(heroDocument(), registry, noReusable, context(), { maxBytes: 100_000, maxNodes: 100, maxDepth: 8, maxChildren: 20, maxAttributeBytes: 10_000 })
-    await db.transaction((tx) => setBlockDocument(tx, ref, validated, { expectedVersion: EMPTY_BLOCK_DOCUMENT_VERSION, operationId: 'block:set', expectedTransactionIdentity: getTransactionIdentity(tx), parentRevisionId: 'content-revision-1' }, registry, context()))
+    const { actor, options } = person()
+    await setBlockDocument(db, actor, { ref: entry, document: validated, registry, expectedVersion: EMPTY_BLOCK_DOCUMENT_VERSION, operationId: 'block:set', parentRevisionId: 'content-revision-1' }, options)
     const snapshot = heroDocument()
     await db.execute(sql`INSERT INTO field_revisions (id,entity_type,entity_id,parent_revision_id,kind,definition_versions,values,block_document,created_at,created_by,source_version) VALUES (${crypto.randomUUID()},${ref.entityType},${ref.entityId},'content-revision-1','revision',${JSON.stringify({ 'block:hero': 1, 'group:block_fields': 1 })},${JSON.stringify({})},${JSON.stringify(snapshot)},${new Date().toISOString()},'editor-1','v1')`)
 
@@ -236,7 +280,7 @@ describe('native field blocks', () => {
     expect(impact.incompatibilities).toEqual([])
     await db.transaction((tx) => applyFieldBlockChange(tx, context(), { impactToken: impact.token, operationId: 'block:map', strategy: { kind: 'mapDefinition', replacementKey: 'card' } }, {}))
 
-    expect((await getBlockDocument(db, ref, context()))?.document.roots[0]).toMatchObject({ kind: 'inline', type: 'card' })
+    expect((await getBlockDocument(db, actor, { ref: entry }, options))?.document.roots[0]).toMatchObject({ kind: 'inline', type: 'card' })
     const revisions = await db.transaction((tx) => tx.execute<{ blockDocument: unknown }>(sql`SELECT block_document AS "blockDocument" FROM field_revisions WHERE entity_type=${ref.entityType} AND entity_id=${ref.entityId}`))
     const historical = typeof revisions[0]!.blockDocument === 'string' ? JSON.parse(revisions[0]!.blockDocument) : revisions[0]!.blockDocument
     expect(historical).toEqual(snapshot)

@@ -3,6 +3,7 @@ import { isD1Client, supportsPostgresTransactions } from '@openprim/db/locking'
 import { isD1BatchError, type PortableQuerier } from '@openprim/db/sqlite/d1'
 import { fromDrizzle, type Querier } from '@openprim/db'
 import type { PgDatabase } from 'drizzle-orm/pg-core'
+import { FieldsLifecycleError } from './definition-lifecycle.js'
 import type { FieldsSchema, FieldsTransaction } from './schema.js'
 
 /** A PostgreSQL client or transaction, or a D1 client. */
@@ -25,6 +26,22 @@ export async function inTransaction<T>(db: FieldsDb, run: (tx: FieldsTransaction
   return fromDrizzle(db as unknown as PgDatabase<any, FieldsSchema>).transaction((tx) => run(tx as unknown as FieldsTransaction))
 }
 
+/**
+ * On PostgreSQL, whoever asks for the same lock waits here until the other transaction has ended. Changes of values also wait for
+ * changes of definitions, which move or delete values, and the other way round.
+ */
+export async function inTurn(tx: Reader, lock: 'definitions' | `values:${string}`): Promise<void> {
+  const key = (name: string) => sql`hashtextextended(${`@openprim/fields:${name}`}, 0)`
+  if (lock !== 'definitions') await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(${key('definitions')})`)
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(${key(lock)})`)
+}
+
+/** Whether a D1 batch stopped because something is not any more what the plan has read. */
+export const stoppedByCheck = (error: unknown): boolean => isD1BatchError(error) && error.detail.includes('malformed JSON')
+
+export const changedMeanwhile = (cause: unknown): FieldsLifecycleError =>
+  Object.assign(new FieldsLifecycleError('stale-version', 'something else changed at the same time, or a query of onChange refused'), { cause })
+
 /** A D1 statement that stops the whole batch, unless the condition holds. */
 export const mustHold = (condition: SQL): SQL => sql`SELECT CASE WHEN ${condition} THEN 1 ELSE json_extract('not-json', '$') END AS ok`
 
@@ -33,7 +50,7 @@ export const mustHold = (condition: SQL): SQL => sql`SELECT CASE WHEN ${conditio
  * the same `lock` take turns. D1 has neither: the writes go as one batch that first checks what the plan has read, and when
  * that changed, the plan is made again. So a plan only reads.
  */
-export async function writeOnce<T>(db: FieldsDb, lock: string, plan: (reader: Reader) => Promise<PlannedWrite<T>>): Promise<T> {
+export async function writeOnce<T>(db: FieldsDb, lock: Parameters<typeof inTurn>[1], plan: (reader: Reader) => Promise<PlannedWrite<T>>): Promise<T> {
   if (isD1Client(db)) {
     for (let attempt = 1; ; attempt++) {
       const { checks, writes, result } = await plan(db)
@@ -42,13 +59,13 @@ export async function writeOnce<T>(db: FieldsDb, lock: string, plan: (reader: Re
         await db.batch([db.prepare(mustHold(sql.join([sql`true`, ...checks.map((check) => sql`(${check})`)], sql` AND `))), ...writes.map((write) => db.prepare(write))])
         return result
       } catch (error) {
-        const changed = isD1BatchError(error) && error.detail.includes('malformed JSON')
-        if (!changed || attempt === D1_ATTEMPTS) throw error
+        if (!stoppedByCheck(error)) throw error
+        if (attempt === D1_ATTEMPTS) throw changedMeanwhile(error)
       }
     }
   }
   return inTransaction(db, async (tx) => {
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`@openprim/fields:${lock}`}, 0))`)
+    await inTurn(tx, lock)
     const { writes, result } = await plan(tx)
     for (const write of writes) await tx.execute(write)
     return result

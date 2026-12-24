@@ -1,12 +1,14 @@
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { isD1Client } from '@openprim/db/locking'
-import { assertCan, type Actor } from '@openprim/util/actor'
+import { assertCan, can, type Actor } from '@openprim/util/actor'
 import { assertReceiptReplay, fieldsReceiptWrite, fieldsRequestHash, readFieldsReceipt } from './definition-lifecycle.js'
-import { fieldsImportSessionIsVisible } from './definitions.js'
+import { assertNoImport, fieldsImportSessionIsVisible } from './definitions.js'
 import { FieldValidationError, FieldValuesChangedError } from './errors.js'
 import { createLocationResolverRegistry, type LocationContext } from './location.js'
-import type { EntityRef } from './model.js'
+import { assertOldFieldsMoved } from './migrations/old-tables.js'
+import { toEntity, type EntityRef, type RecordRef } from './model.js'
 import { rowsOf, writeOnce, type FieldsDb, type Reader } from './one-write.js'
+import { isUnused, type ChangeOptions } from './record-change.js'
 import { insertNode, insertRestoredNodes, snapshotAfter, snapshotEntity, snapshotStillHolds, type EntitySnapshot } from './revisions.js'
 import { parseFieldGroupDefinition, type AnyFieldDefinition, type FieldGroup, type FieldValueNodeRow, type FlexibleLayout } from './schema.js'
 import { createFieldTypeRegistry, type AuthorizedFieldsContext, type FieldTypeRegistry } from './types.js'
@@ -17,13 +19,9 @@ import {
   type FieldMediaMetadataResolver,
   type FieldValueContext,
   type FieldValueMap,
+  type FlexibleRow,
+  type RepeaterRow,
 } from './values.js'
-
-/** Any record of yours: a product, a page, a customer. */
-export interface RecordRef {
-  readonly type: string
-  readonly id: string
-}
 
 /** Values by the key of their group, and in it by the key of the field. */
 export type GroupedValues = Readonly<Record<string, FieldValueMap>>
@@ -32,19 +30,6 @@ export interface StoredValues {
   values: GroupedValues
   /** Pass it to `setValues`, and it does not overwrite what somebody else saved in the meantime. */
   version: string
-}
-
-export interface FieldsChange {
-  readonly action: 'values.saved' | 'values.removed'
-  readonly type: string
-  readonly id: string
-  readonly userId: string
-  readonly at: Date
-}
-
-export interface ChangeOptions {
-  /** Returns queries of yours, for example for an audit log. They are saved together with the change, or not at all. */
-  onChange?(change: FieldsChange): readonly SQLWrapper[]
 }
 
 export interface SetValuesOptions extends ChangeOptions {
@@ -65,23 +50,51 @@ export interface SetValuesOptions extends ChangeOptions {
   cloneResolver?: CloneDefinitionResolver
 }
 
-const toEntity = ({ type, id }: RecordRef): EntityRef => ({ entityType: type, entityId: id })
-
 /**
- * The values of a record. It does not ask who wants to read them, so check first whether they may see the record. Of a password
- * you get whether there is one.
+ * The values of a record. A field without a value is not there. It does not ask who wants to read them, so check first whether they
+ * may see the record. Of a password you get whether there is one.
  */
 export async function getValues(db: FieldsDb, ref: RecordRef, options: Pick<SetValuesOptions, 'cloneResolver'> = {}): Promise<StoredValues> {
+  await assertOldFieldsMoved(db, db, isD1Client(db))
   return stored(await snapshotEntity(db, toEntity(ref), options, { publishedOnly: true }))
 }
 
-const stored = ({ decoded, version }: EntitySnapshot): StoredValues => ({
-  values: Object.fromEntries(Object.entries(decoded).map(([key, group]) => [key, group.values])), version,
+export const stored = ({ decoded, version }: Pick<EntitySnapshot, 'decoded' | 'version'>): StoredValues => ({
+  values: Object.fromEntries(Object.entries(decoded).map(([key, group]) => [key, withoutEmpty(group.fields, group.values)] as const)
+    .filter(([, values]) => Object.keys(values).length > 0)),
+  version,
 })
+
+/** Every field has a node, also when nobody filled it in. Those read as `null`, or as a group or list with nothing in it. */
+function withoutEmpty(fields: readonly AnyFieldDefinition[], values: FieldValueMap): FieldValueMap {
+  const filled = (field: AnyFieldDefinition, value: unknown): unknown => {
+    switch (field.type) {
+      case 'group': return withoutEmpty(fieldsIn(field.settings), value as FieldValueMap)
+      case 'clone': return Object.fromEntries(Object.entries(value as FieldValueMap).filter(([, each]) => each !== null))
+      case 'repeater': return (value as readonly RepeaterRow[]).map((row) => ({ ...row, values: withoutEmpty(fieldsIn(field.settings), row.values) }))
+      case 'flexible': return (value as readonly FlexibleRow[]).map((row) => ({ ...row, values: withoutEmpty(layoutOf(field, row)?.fields ?? [], row.values) }))
+      default: return value
+    }
+  }
+  const result: Record<string, unknown> = {}
+  for (const field of fields) {
+    if (values[field.key] === undefined || values[field.key] === null) continue
+    const value = filled(field, values[field.key])
+    if (HOLDS_FIELDS.has(field.type) && Object.keys(value as object).length === 0) continue
+    result[field.key] = value
+  }
+  return result
+}
+
+const HOLDS_FIELDS: ReadonlySet<string> = new Set(['group', 'clone', 'repeater', 'flexible'])
+const fieldsIn = (settings: unknown) => (settings as { fields: readonly AnyFieldDefinition[] }).fields
+const layoutOf = (field: AnyFieldDefinition, { layoutKey }: { layoutKey?: string }) =>
+  (field.settings as { layouts: readonly FlexibleLayout[] }).layouts.find(({ key }) => key === layoutKey)
 
 /**
  * Saves values of a record. Needs the right `fields.edit`, and you check whether this person may change this record. A field that
- * you leave out keeps its value, and `null` removes it.
+ * you leave out keeps its value, and `null` removes it. A read-only field changes only with the right `fields.editReadOnly`, which
+ * your own code has as `system`.
  */
 export async function setValues(db: FieldsDb, actor: Actor, ref: RecordRef, values: GroupedValues, options: SetValuesOptions = {}): Promise<StoredValues> {
   assertCan(actor, 'fields.edit')
@@ -96,6 +109,8 @@ export async function setValues(db: FieldsDb, actor: Actor, ref: RecordRef, valu
   const receipt = { kind: 'fields:set-values', context: { actor } as AuthorizedFieldsContext, requestHash }
 
   return writeOnce(db, `values:${ref.type}:${ref.id}`, async (reader) => {
+    await assertOldFieldsMoved(reader, db, isD1Client(db))
+    await assertNoImport(reader, entity)
     const before = await snapshotEntity(reader, entity, context)
     if (options.operationId !== undefined) {
       const done = await readFieldsReceipt(reader, options.operationId)
@@ -105,63 +120,72 @@ export async function setValues(db: FieldsDb, actor: Actor, ref: RecordRef, valu
       }
     }
     if (options.version !== undefined && options.version !== before.version) throw new FieldValuesChangedError(ref)
-    await assertNoImport(reader, entity)
-
     if (Object.keys(values).length === 0) return { checks: [], writes: [], result: stored(before) }
 
-    const groups = await currentGroups(reader, Object.keys(values))
-    const writes: SQLWrapper[] = [], written: FieldValueNodeRow[] = []
-    for (const [key, input] of Object.entries(values)) {
-      const group = groups.get(key)
-      if (!group) throw new FieldValidationError(key, 'there is no field group with this key')
-      await assertGroupFits(group.definition, { ...options.where, entityType: ref.type, entityId: ref.id })
-      const next = await mergeValues(group.definition, before.decoded[key], input, options.fieldTypes ?? createFieldTypeRegistry(), context)
-      const ids = new Map<string, string>()
-      const nodes = encodeFieldValueNodes(group.definition, next, {
-        ...entity, definitionRevision: group.revision, ...(options.cloneResolver ? { cloneResolver: options.cloneResolver } : {}),
-        nodeIdForPath: (path) => ids.get(path) ?? (ids.set(path, crypto.randomUUID()), ids.get(path)!),
-      })
-      written.push(...nodes)
-      writes.push(sql`DELETE FROM field_value_nodes WHERE entity_type = ${ref.type} AND entity_id = ${ref.id} AND group_key = ${key}`)
-      if (nodes.length > 0) writes.push(...(isD1Client(db) ? [insertRestoredNodes(nodes)] : nodes.map(insertNode)))
+    const { checks, writes, after } = await planValues(db, reader, actor, entity, values, before, { ...options, context })
+    const result = stored(after)
+    if (options.operationId !== undefined) {
+      checks.push(isUnused(options.operationId))
+      writes.push(fieldsReceiptWrite({ ...receipt, operationId: options.operationId, result: { version: result.version } }))
     }
-    const result = stored(await snapshotAfter(reader, before, Object.keys(values), written, context))
-    if (options.operationId !== undefined) writes.push(fieldsReceiptWrite({ ...receipt, operationId: options.operationId, result: { version: result.version } }))
     writes.push(...options.onChange?.({ action: 'values.saved', type: ref.type, id: ref.id, userId: actor.userId, at: new Date() }) ?? [])
-    return {
-      checks: [snapshotStillHolds(entity, before), ...[...groups].map(([key, { revision }]) =>
-        sql`EXISTS (SELECT 1 FROM field_group_definitions WHERE key = ${key} AND current_revision = ${revision} AND active = true)`)],
-      writes,
-      result,
-    }
+    return { checks, writes, result }
   })
+}
+
+/** The same for the values of a record and of an options page. */
+export async function planValues(
+  db: FieldsDb, reader: Reader, actor: Actor, entity: EntityRef, values: GroupedValues, before: EntitySnapshot,
+  options: Pick<SetValuesOptions, 'where' | 'fieldTypes'> & { context: FieldValueContext },
+): Promise<{ checks: SQL[]; writes: SQLWrapper[]; after: EntitySnapshot }> {
+  const { context } = options, { cloneResolver } = context, d1 = isD1Client(db)
+  const groups = await currentGroups(reader, Object.keys(values))
+  const writes: SQLWrapper[] = [], written: FieldValueNodeRow[] = []
+  for (const [key, input] of Object.entries(values)) {
+    const group = groups.get(key)
+    if (!group) throw new FieldValidationError(key, 'there is no field group with this key')
+    await assertGroupFits(group.definition, { ...options.where, ...entity })
+    const next = await mergeValues(group.definition, before.decoded[key], input, options.fieldTypes ?? createFieldTypeRegistry(), context, can(actor, 'fields.editReadOnly'))
+    const ids = new Map<string, string>()
+    const nodes = encodeFieldValueNodes(group.definition, next, {
+      ...entity, definitionRevision: group.revision, ...(cloneResolver ? { cloneResolver } : {}),
+      nodeIdForPath: (path) => ids.get(path) ?? (ids.set(path, crypto.randomUUID()), ids.get(path)!),
+    })
+    written.push(...nodes)
+    writes.push(sql`DELETE FROM field_value_nodes WHERE entity_type = ${entity.entityType} AND entity_id = ${entity.entityId} AND group_key = ${key}`)
+    if (nodes.length > 0) writes.push(...(d1 ? [insertRestoredNodes(nodes)] : nodes.map(insertNode)))
+  }
+  return {
+    // On PostgreSQL the locks do this, and D1's limit for one value does not count.
+    checks: !d1 ? [] : [snapshotStillHolds(entity, before), ...[...groups].map(([key, { revision }]) =>
+      sql`EXISTS (SELECT 1 FROM field_group_definitions WHERE key = ${key} AND current_revision = ${revision} AND active = true)`)],
+    writes,
+    after: await snapshotAfter(reader, before, Object.keys(values), written, context),
+  }
 }
 
 /** Deletes the values, the block document and the history of a record, for example because the record itself is deleted. */
 export async function removeValues(db: FieldsDb, actor: Actor, ref: RecordRef, options: ChangeOptions = {}): Promise<void> {
   assertCan(actor, 'fields.edit')
   const ofRecord = sql`entity_type = ${ref.type} AND entity_id = ${ref.id}`
-  await writeOnce(db, `values:${ref.type}:${ref.id}`, async () => ({
-    checks: [],
-    writes: [
-      sql`DELETE FROM field_value_nodes WHERE ${ofRecord}`,
-      sql`DELETE FROM field_block_documents WHERE ${ofRecord}`,
-      sql`DELETE FROM field_revisions WHERE ${ofRecord}`,
-      ...options.onChange?.({ action: 'values.removed', type: ref.type, id: ref.id, userId: actor.userId, at: new Date() }) ?? [],
-    ],
-    result: undefined,
-  }))
+  await writeOnce(db, `values:${ref.type}:${ref.id}`, async (reader) => {
+    // Otherwise the older values of a record that is gone would come back.
+    await assertOldFieldsMoved(reader, db, isD1Client(db))
+    return {
+      checks: [],
+      writes: [
+        sql`DELETE FROM field_value_nodes WHERE ${ofRecord}`,
+        sql`DELETE FROM field_block_documents WHERE ${ofRecord}`,
+        sql`DELETE FROM field_revisions WHERE ${ofRecord}`,
+        ...options.onChange?.({ action: 'values.removed', type: ref.type, id: ref.id, userId: actor.userId, at: new Date() }) ?? [],
+      ],
+      result: undefined,
+    }
+  })
 }
 
 async function assertMayLink(mayLink: NonNullable<SetValuesOptions['mayLink']>, target: { entityType: string; id: string }): Promise<void> {
   if (!await mayLink({ type: target.entityType, id: target.id })) throw new FieldValidationError('value', 'points to a record that is not available')
-}
-
-/** An import that is not published yet can hold values of a record. They must not mix with others. */
-async function assertNoImport(reader: Reader, entity: EntityRef): Promise<void> {
-  const rows = rowsOf(await reader.execute(sql`SELECT 1 AS found FROM field_value_nodes WHERE entity_type = ${entity.entityType}
-    AND entity_id = ${entity.entityId} AND NOT ${fieldsImportSessionIsVisible(sql`field_value_nodes.host_session_id`)} LIMIT 1`))
-  if (rows.length > 0) throw new FieldValuesChangedError({ type: entity.entityType, id: entity.entityId })
 }
 
 interface CurrentGroup { readonly definition: FieldGroup; readonly revision: number }
@@ -202,7 +226,9 @@ async function mergeValues(
   input: FieldValueMap,
   fieldTypes: FieldTypeRegistry,
   context: FieldValueContext,
+  mayEditReadOnly: boolean,
 ): Promise<FieldValueMap> {
+  const stays = before ? withoutEmpty(before.fields, before.values) : {}
   const at = (field: string) => `${group.key}.${field}`
   for (const key of Object.keys(input)) if (!group.fields.some((field) => field.key === key)) throw new FieldValidationError(at(key), 'there is no such field')
   const check = async (field: AnyFieldDefinition, value: unknown) => {
@@ -215,7 +241,7 @@ async function mergeValues(
   }
   const next: Record<string, unknown> = {}
   for (const field of group.fields) {
-    const given = input[field.key], kept = before?.values[field.key]
+    const given = input[field.key], kept = stays[field.key]
     if (given === undefined) {
       if (kept === undefined) continue
       const same = before?.fields.find(({ key }) => key === field.key)
@@ -229,7 +255,31 @@ async function mergeValues(
   for (const { key, required, type } of group.fields) {
     if (required && type !== 'password' && (next[key] === undefined || next[key] === null || next[key] === '')) throw new FieldValidationError(at(key), 'is required')
   }
+  const changed = mayEditReadOnly ? null : await changedReadOnly(group.fields, stays, withoutEmpty(group.fields, next), group.key)
+  if (changed) throw new FieldValidationError(changed, 'is read-only')
   return next
+}
+
+/** The first read-only field that has another value than before. In a new row, that is one that has a value at all. */
+async function changedReadOnly(fields: readonly AnyFieldDefinition[], before: FieldValueMap, after: FieldValueMap, path: string): Promise<string | null> {
+  for (const field of fields) {
+    const was = before[field.key], is = after[field.key], at = `${path}.${field.key}`
+    if (field.readOnly) {
+      if (await fieldsRequestHash(was ?? null) !== await fieldsRequestHash(is ?? null)) return at
+      continue
+    }
+    if (field.type === 'group') {
+      const changed = await changedReadOnly(fieldsIn(field.settings), (was ?? {}) as FieldValueMap, (is ?? {}) as FieldValueMap, at)
+      if (changed) return changed
+    }
+    if (field.type !== 'repeater' && field.type !== 'flexible') continue
+    for (const [index, row] of ((is ?? []) as readonly (RepeaterRow & { layoutKey?: string })[]).entries()) {
+      const old = ((was ?? []) as readonly (RepeaterRow & { layoutKey?: string })[]).find(({ rowId, layoutKey }) => rowId === row.rowId && layoutKey === row.layoutKey)
+      const changed = await changedReadOnly(field.type === 'repeater' ? fieldsIn(field.settings) : layoutOf(field, row)?.fields ?? [], old?.values ?? {}, row.values, `${at}.${index}`)
+      if (changed) return changed
+    }
+  }
+  return null
 }
 
 function hasPassword(field: AnyFieldDefinition, context: FieldValueContext): boolean {
