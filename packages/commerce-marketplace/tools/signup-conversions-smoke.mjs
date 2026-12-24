@@ -23,9 +23,9 @@ const commission = { resolve: ({ amountPaidMinor }) => amountPaidMinor / 10n }
 const conversionDeps = { source: reader, commission }
 const target = (row, userId) => ({ conversionId: row.id, checkoutId: row.checkoutId, buyerUserId: userId })
 const freeze = (database, userId, checkoutId) => database.transaction(tx => freezeSignupReferralConversion(tx, conversionDeps,
-  { userId }, { checkoutId, buyerUserId: userId, programKey: 'friends' }))
+  { userId, capabilities: [] }, { checkoutId, buyerUserId: userId, programKey: 'friends' }))
 const reconcile = (database, row, userId) => database.transaction(tx => reconcileProgramConversion(tx, { source: reader, fraudHost }, target(row, userId)))
-const issue = (database, userId) => database.transaction(tx => issueReferralWelcome(tx, grantDeps, { userId }, { userId, policy: policy() }))
+const issue = (database, userId) => database.transaction(tx => issueReferralWelcome(tx, grantDeps, { userId, capabilities: [] }, { userId, policy: policy() }))
 const review = (database, admin, grant, operationId) => database.transaction(tx => reviewReferralWelcome(tx, grantDeps, admin,
   { grantId: grant.id, operationId, action: 'retry', reason: 'Original source restored' }))
 let interleavings = 0
@@ -68,7 +68,7 @@ async function contend(userId, operations) {
   }
 }
 try {
-  const referrer = await addUser(db), seller = await addUser(db), admin = { userId: await addUser(db), isAdmin: true }
+  const referrer = await addUser(db), seller = await addUser(db), admin = { userId: await addUser(db), capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }
   {
     const registration = await register(db, referrer)
     const grant = await issue(db, registration.userId)
@@ -153,12 +153,12 @@ try {
       await db.execute(sql`DROP FUNCTION fail_bridge_line()`)
     }
     assert.equal((await freeze(db, registration.userId, 'bound-failed-write')).nominalMinor, 199n)
-    await assert.rejects(db.transaction(tx => freezeSignupReferralConversion(tx, conversionDeps, { userId: referrer },
+    await assert.rejects(db.transaction(tx => freezeSignupReferralConversion(tx, conversionDeps, { userId: referrer, capabilities: [] },
       { checkoutId: 'bound-failed-write', buyerUserId: registration.userId, programKey: 'friends' })), error => error.code === 'WELCOME_NOT_FOUND')
   }
   {
     const registration = await register(db, referrer)
-    await db.transaction(tx => issueReferralWelcome(tx, grantDeps, { userId: registration.userId },
+    await db.transaction(tx => issueReferralWelcome(tx, grantDeps, { userId: registration.userId, capabilities: [] },
       { userId: registration.userId, policy: policy({ validForSeconds: 1 }) }))
     await delay(1100)
     await addPurchase(db, 'bound-expired-gift', registration.userId, seller, 'friends')

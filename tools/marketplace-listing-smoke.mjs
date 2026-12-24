@@ -4,14 +4,15 @@ import { pushSchema as catalogSchema, getProductById } from '@openprim/commerce-
 import { pushSchema as inventorySchema, reserve } from '@openprim/commerce-inventory'
 import { applyAsVendor, approveVendor, pushSchema as marketplaceSchema } from '@openprim/commerce-marketplace'
 import { createVendorListing, getVendorListing, updateVendorListing, marketplaceListingDbSchema } from '@openprim/commerce-marketplace/listings'
+import { system } from '@openprim/util/actor'
 
 const db = createPgliteClient({ schema: marketplaceListingDbSchema })
 try {
   await catalogSchema(db); await inventorySchema(db); await marketplaceSchema(db)
-  const owner = { userId: crypto.randomUUID() }, other = { userId: crypto.randomUUID() }
+  const owner = { userId: crypto.randomUUID(), capabilities: [] }, other = { userId: crypto.randomUUID(), capabilities: [] }
   for (const actor of [owner, other]) {
     const seller = await db.transaction(tx => applyAsVendor(tx, { ownerUserId: actor.userId, name: 'Smoke seller' }))
-    await db.transaction(tx => approveVendor(tx, seller.id, { isAdmin: true }))
+    await db.transaction(tx => approveVendor(tx, system, seller.id))
   }
   const product = await db.transaction(tx => createVendorListing(tx, owner, {
     product: { kind: 'physical', title: 'Independent listing', slug: 'independent-listing', status: 'active' },

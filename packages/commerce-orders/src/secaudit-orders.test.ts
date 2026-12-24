@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
+import { system } from '@openprim/util/actor'
 import { claimForCharge } from './claim-for-charge.js'
 import { createOrder } from './create-order.js'
 import {
@@ -31,7 +32,7 @@ const VENDOR_A = 'vendor-a'
 const VENDOR_B = 'vendor-b'
 const CHARGE_REF = 'ch_secaudit'
 const OTHER_CHARGE = 'ch_secaudit_other'
-const ADMIN = { isAdmin: true as const }
+const ADMIN = system
 
 async function freshDb() {
   const db = createPgliteClient({ schema: ordersSchema })
@@ -167,7 +168,7 @@ describe('Gate 4 — secaudit-orders-* conformance', () => {
       }
     }
 
-    await executeRefund(db, created.id, [refundLine(lineId, 50n)], port, ADMIN)
+    await executeRefund(db, ADMIN, created.id, [refundLine(lineId, 50n)], port)
 
     expect(portCalledInsideTx).toBe(false)
     const intents = await db.select().from(refundIntent).where(eq(refundIntent.orderId, created.id))
@@ -213,7 +214,7 @@ describe('Gate 4 — secaudit-orders-* conformance', () => {
       }
     }
 
-    await executeRefund(db, created.id, [refundLine(lineId, 40n)], port, ADMIN)
+    await executeRefund(db, ADMIN, created.id, [refundLine(lineId, 40n)], port)
 
     const [intent] = await db
       .select()
@@ -231,9 +232,9 @@ describe('Gate 4 — secaudit-orders-* conformance', () => {
     const keys: string[] = []
 
     await expect(
-      executeRefund(db, created.id, [refundLine(lineId, 60n)], async () => {
+      executeRefund(db, ADMIN, created.id, [refundLine(lineId, 60n)], async () => {
         throw new Error('ambiguous network')
-      }, ADMIN),
+      }),
     ).rejects.toThrow('ambiguous network')
 
     const [pending] = await db
@@ -272,10 +273,10 @@ describe('Gate 4 — secaudit-orders-* conformance', () => {
     const created = await paidOrder(db)
     const lineId = created.lines[0]!.id
 
-    await executeRefund(db, created.id, [refundLine(lineId, 60n)], refundedPort(), ADMIN)
+    await executeRefund(db, ADMIN, created.id, [refundLine(lineId, 60n)], refundedPort())
 
     await expect(
-      executeRefund(db, created.id, [refundLine(lineId, 60n)], refundedPort(), ADMIN),
+      executeRefund(db, ADMIN, created.id, [refundLine(lineId, 60n)], refundedPort()),
     ).rejects.toSatisfy((e) => isRefundExceedsPaidError(e) && e.httpStatus === 422)
   })
 
@@ -313,16 +314,15 @@ describe('Gate 4 — secaudit-orders-* conformance', () => {
     const created = await paidOrder(db, multiVendorOrder())
     const foreignLine = created.lines.find((l) => l.vendorId === VENDOR_B)!.id
 
-    const readAsVendorA = await getOrderById(db, created.id, { vendorId: VENDOR_A })
+    const readAsVendorA = await getOrderById(db, { userId: 'seller-1', capabilities: [], vendorId: VENDOR_A }, created.id)
     expect(readAsVendorA).not.toBeNull()
 
     await expect(
       executeRefund(
-        db,
+        db, { userId: 'seller-1', capabilities: [], vendorId: VENDOR_A },
         created.id,
         [refundLine(foreignLine, 50n)],
         refundedPort(),
-        { vendorId: VENDOR_A },
       ),
     ).rejects.toSatisfy(isOrderNotFoundError)
 
@@ -340,71 +340,66 @@ describe('Gate 4 — secaudit-orders-* conformance', () => {
     const platformLine = platformPaid.lines[0]!.id
     await expect(
       executeRefund(
-        dbPlatform,
+        dbPlatform, { userId: 'seller-1', capabilities: [], vendorId: VENDOR_A },
         platformPaid.id,
         [refundLine(platformLine, 10n)],
         refundedPort(),
-        { vendorId: VENDOR_A },
       ),
     ).rejects.toSatisfy(isOrderNotFoundError)
     expect(await countIntents(dbPlatform, platformPaid.id)).toBe(0)
 
     await expect(
       executeRefund(
-        db,
+        db, { userId: BUYER_ID, capabilities: [] },
         created.id,
         [refundLine(ownLine, 10n)],
         refundedPort(),
-        { userId: BUYER_ID },
       ),
     ).rejects.toSatisfy(isOrderNotFoundError)
     expect(await countIntents(db, created.id)).toBe(0)
 
     await expect(
       executeRefund(
-        db,
+        db, { userId: 'seller-1', capabilities: [], vendorId: VENDOR_A },
         created.id,
         [refundLine(foreignLine, 10n)],
         refundedPort(),
-        { vendorId: VENDOR_A },
       ),
     ).rejects.toSatisfy(isOrderNotFoundError)
     expect(await countIntents(db, created.id)).toBe(0)
 
     await executeRefund(
-      db,
+      db, { userId: 'seller-1', capabilities: [], vendorId: VENDOR_A },
       created.id,
       [refundLine(ownLine, 10n)],
       refundedPort(),
-      { vendorId: VENDOR_A },
     )
     expect(await countIntents(db, created.id)).toBe(1)
 
     const dbAdmin = await freshDb()
     const createdAdmin = await paidOrder(dbAdmin)
     const adminLine = createdAdmin.lines[0]!.id
-    await executeRefund(dbAdmin, createdAdmin.id, [refundLine(adminLine, 10n)], refundedPort(), ADMIN)
+    await executeRefund(dbAdmin, ADMIN, createdAdmin.id, [refundLine(adminLine, 10n)], refundedPort())
     expect(await countIntents(dbAdmin, createdAdmin.id)).toBe(1)
 
     const dbEmpty = await freshDb()
     const createdEmpty = await paidOrder(dbEmpty)
     await expect(
-      executeRefund(dbEmpty, createdEmpty.id, [], refundedPort(), ADMIN),
+      executeRefund(dbEmpty, ADMIN, createdEmpty.id, [], refundedPort()),
     ).rejects.toSatisfy((e) => isOrderValidationError(e) && e.field === 'lines')
     expect(await countIntents(dbEmpty, createdEmpty.id)).toBe(0)
 
     const dbPhantom = await freshDb()
     const createdPhantom = await paidOrder(dbPhantom, multiVendorOrder())
     await expect(
-      executeRefund(dbPhantom, createdPhantom.id, [refundLine(phantom, 10n)], refundedPort(), ADMIN),
+      executeRefund(dbPhantom, ADMIN, createdPhantom.id, [refundLine(phantom, 10n)], refundedPort()),
     ).rejects.toSatisfy(isOrderNotFoundError)
     await expect(
       executeRefund(
-        dbPhantom,
+        dbPhantom, { userId: 'seller-1', capabilities: [], vendorId: VENDOR_A },
         createdPhantom.id,
         [refundLine(phantom, 10n)],
         refundedPort(),
-        { vendorId: VENDOR_A },
       ),
     ).rejects.toSatisfy(isOrderNotFoundError)
     expect(await countIntents(dbPhantom, createdPhantom.id)).toBe(0)
@@ -414,13 +409,12 @@ describe('Gate 4 — secaudit-orders-* conformance', () => {
     const db = await freshDb()
     const created = await db.transaction((tx) => createOrder(tx, orderTotal100()))
 
-    const notOwned = await getOrderById(db, created.id, { userId: BUYER_B })
+    const notOwned = await getOrderById(db, { userId: BUYER_B, capabilities: [] }, created.id)
     expect(notOwned).toBeNull()
 
     const missing = await getOrderById(
-      db,
+      db, { userId: BUYER_B, capabilities: [] },
       'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-      { userId: BUYER_B },
     )
     expect(missing).toBeNull()
   })
@@ -432,11 +426,11 @@ describe('Gate 4 — secaudit-orders-* conformance', () => {
     )
     await db.transaction((tx) => createOrder(tx, orderTotal100({ buyerRef: { userId: BUYER_B } })))
 
-    const vendorPage = await listOrders(db, { vendorId: VENDOR_A })
+    const vendorPage = await listOrders(db, { userId: 'seller-1', capabilities: [], vendorId: VENDOR_A })
     expect(vendorPage.items).toHaveLength(1)
     expect(vendorPage.items[0]?.id).toBe(vendorOrder.id)
 
-    const buyerPage = await listOrders(db, { userId: BUYER_ID })
+    const buyerPage = await listOrders(db, { userId: BUYER_ID, capabilities: [] })
     // Positive cardinality first so the scope assertions below cannot pass
     // vacuously on an empty page: BUYER_ID owns exactly the vendorOrder; the
     // BUYER_B order must NOT leak into BUYER_ID's scope.

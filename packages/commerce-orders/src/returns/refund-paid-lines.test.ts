@@ -1,13 +1,14 @@
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
+import { system } from '@openprim/util/actor'
 import { claimForCharge } from '../claim-for-charge.js'
 import { createOrder } from '../create-order.js'
 import { isRefundExceedsPaidError } from '../errors.js'
 import { markPaid } from '../mark-paid.js'
 import { pushSchema } from '../migrate.js'
 import { order, orderLine, ordersSchema } from '../schema.js'
-import type { Actor } from '../types.js'
+import type { OrderActor } from '../types.js'
 import { executeRefund } from './execute-refund.js'
 import { lineRefundStates, refundedUnits } from './refunded-lines.js'
 import type { RefundPort } from './types.js'
@@ -37,8 +38,8 @@ async function paidOrder(input: Line[], shipping = 0n, shippingTaxMinor = 0n) {
   await db.transaction((tx) => claimForCharge(tx, created.id))
   await db.transaction((tx) => markPaid(tx, created.id, 'pi_1'))
   const ids = lines.map((line) => created.lines.find((saved) => saved.variantId === line.variantId)!.id)
-  const refund = (index: number, amount: bigint, qty = 1, actor: Actor = { isAdmin: true }) =>
-    executeRefund(db, created.id, [{ orderLineId: ids[index]!, qty, amount }], port, actor)
+  const refund = (index: number, amount: bigint, qty = 1, actor: OrderActor = system) =>
+    executeRefund(db, actor, created.id, [{ orderLineId: ids[index]!, qty, amount }], port)
   const status = async () => (await db.select().from(order).where(eq(order.id, created.id)))[0]?.status
   const states = async () => {
     const all = await lineRefundStates(db, created.id)

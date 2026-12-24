@@ -82,7 +82,7 @@ export async function databaseNow<S extends ManualFulfillmentDbSchema>(tx: Postg
   if (!Number.isFinite(now.getTime())) throw new ManualShipmentError('SHIPMENT_INTEGRITY')
   return now
 }
-/** Actor comes from authenticated host identity; seller routes use marketplace's owner-derived wrapper. */
+/** For the buyer, for `orders.manage`, and for `vendorId`, which you have checked. The calls of `/fulfillment` find a seller by the signed-in user. */
 export async function getManualShipment<S extends ManualFulfillmentDbSchema>(q: Querier<S>, actor: ShipmentRequester, shipmentId: string): Promise<ManualShipment> {
   return manualResult(async () => manualView(await loadManual(q, snapshotActor(actor), shipmentId, false)))
 }

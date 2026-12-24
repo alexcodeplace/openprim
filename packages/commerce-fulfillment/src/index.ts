@@ -61,7 +61,6 @@ export {
   type LineFulfillmentOutcome,
   type FulfillmentResult,
   type FulfillmentNotification,
-  type Actor,
   type BuyerRef,
   type Order,
   type OrderLine,

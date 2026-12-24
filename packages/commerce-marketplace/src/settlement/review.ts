@@ -1,6 +1,6 @@
 import { and, asc, eq } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
-import type { Actor } from '@openprim/commerce-orders'
+import type { Actor } from '@openprim/util/actor'
 import { ledgerAccounts, setAccountStatus } from '@openprim/ledger/accounts'
 import { approveVendor, suspendVendor } from '../vendor.js'
 import { sellerReview, sellerAccountLink, type MarketplaceSettlementSchema } from './schema.js'
@@ -30,7 +30,7 @@ async function freezeAccounts<S extends MarketplaceSettlementSchema>(tx: Postgre
 }
 export async function reviewSeller<S extends MarketplaceSettlementSchema>(tx: PostgresTransaction<S>, actorInput: Actor, value: ReviewSellerInput): Promise<SellerReview> {
   getTransactionIdentity(tx)
-  const actor = v.admin(actorInput), input = v.review(value), requestHash = await v.hash({ actorUserId: actor.userId, input })
+  const actor = v.staff(actorInput), input = v.review(value), requestHash = await v.hash({ actorUserId: actor.userId, input })
   return safely(() => tx.transaction(async scoped => {
     const seller = await vendorById(scoped, input.vendorId, true)
     if (!seller) throw new SellerSettlementError('SELLER_NOT_FOUND')

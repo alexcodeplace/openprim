@@ -1,13 +1,14 @@
 import { and, desc, eq, lt, or } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
-import type { Actor } from '@openprim/commerce-orders'
+import type { Actor } from '@openprim/util/actor'
+import type { Caller } from '../caller.js'
 import { marketplaceInvoiceDocument, type MarketplaceDocumentsSchema } from './schema.js'
 import type { MarketplaceInvoiceScope, MarketplaceDocument, MarketplaceDocumentListInput, MarketplaceDocumentPage } from './types.js'
 import { mappingView } from './rows.js'
 import { safely } from './errors.js'
 import * as v from './validate.js'
 
-function visible(scope: MarketplaceInvoiceScope, actor: { userId: string; isAdmin: boolean }) {
+function visible(scope: MarketplaceInvoiceScope, actor: Caller) {
   return and(eq(marketplaceInvoiceDocument.marketplaceKey, scope.marketplaceKey), actor.isAdmin ? undefined
     : or(eq(marketplaceInvoiceDocument.buyerUserId, actor.userId), eq(marketplaceInvoiceDocument.sellerOwnerUserId, actor.userId)))
 }

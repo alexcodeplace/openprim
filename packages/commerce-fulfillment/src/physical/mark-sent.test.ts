@@ -1,9 +1,10 @@
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { claimForCharge, createOrder, markPaid, order, recordStep, type Actor, type OrdersSchema, type ProductKind } from '@openprim/commerce-orders'
+import { claimForCharge, createOrder, markPaid, order, recordStep, type OrderActor, type OrdersSchema, type ProductKind } from '@openprim/commerce-orders'
 import { executeRefund, type RefundPort } from '@openprim/commerce-orders/returns'
 import type { TransactionalDatabase } from '@openprim/db'
 import type pg from 'pg'
+import { system } from '@openprim/util/actor'
 import { fulfillOrder } from '../fulfill.js'
 import { startPg } from '../pg-harness.js'
 import { shipment, type FulfillmentDbSchema } from '../schema.js'
@@ -13,7 +14,8 @@ import { markSent, type MarkSentInput } from './mark-sent.js'
 import { createShipment } from './shipment.js'
 import { trackShipment } from './track.js'
 
-const ADMIN: Actor = { isAdmin: true }
+const ADMIN: OrderActor = system
+const seller = (vendorId: string): OrderActor => ({ userId: 'seller-1', capabilities: [], vendorId })
 const port: RefundPort = async (req) => ({
   kind: 'refunded', refundKey: req.refundKey, chargeKey: req.chargeKey, providerRef: 're_1', amount: req.amount, currency: 'EUR',
 })
@@ -49,7 +51,7 @@ async function setup(lines: Line[] = [{}, {}], options: { pay?: boolean; deliver
   const parcel = async (index: number) => (await db.select().from(shipment).where(eq(shipment.orderId, created.id)))
     .find((item) => item.lineIds.includes(ids[index]!))
   const refund = (index: number, amount = 1000n, through = port) =>
-    executeRefund(db as unknown as TransactionalDatabase<OrdersSchema>, created.id, [{ orderLineId: ids[index]!, qty: 1, amount }], through, ADMIN)
+    executeRefund(db as unknown as TransactionalDatabase<OrdersSchema>, ADMIN, created.id, [{ orderLineId: ids[index]!, qty: 1, amount }], through)
   /** The query from the README: the lines that have not left. */
   const notLeft = async () => (await pool.query<{ line_id: string }>(`
     SELECT line.id AS line_id FROM order_line line
@@ -169,14 +171,14 @@ describe('markSent (real Postgres)', () => {
   it('lets a vendor send their own lines only', async () => {
     const [vendorId, other] = [crypto.randomUUID(), crypto.randomUUID()]
     const { ids, send, status, parcel } = await setup([{ vendorId }, { vendorId: other }])
-    await expect(send({ lineIds: [ids[1]!] }, { vendorId })).rejects.toMatchObject(code('SHIPMENT_NOT_FOUND'))
-    for (const actor of [{ vendorId: crypto.randomUUID() }, { vendorId: '' }, { userId: crypto.randomUUID() }, {}]) {
+    await expect(send({ lineIds: [ids[1]!] }, seller(vendorId))).rejects.toMatchObject(code('SHIPMENT_NOT_FOUND'))
+    for (const actor of [seller(crypto.randomUUID()), seller(''), { userId: crypto.randomUUID(), capabilities: ['orders.read'] }]) {
       await expect(send({}, actor)).rejects.toMatchObject(code('SHIPMENT_NOT_FOUND'))
     }
-    expect(await send({}, { vendorId })).toMatchObject({ sent: [{ lineIds: [ids[0]] }], shipments: [{ lineIds: [ids[0]] }], everythingSent: false })
+    expect(await send({}, seller(vendorId))).toMatchObject({ sent: [{ lineIds: [ids[0]] }], shipments: [{ lineIds: [ids[0]] }], everythingSent: false })
     expect(await parcel(1)).toMatchObject({ status: 'pending' })
     expect(await status()).toBe('paid')
-    await send({}, { vendorId: other })
+    await send({}, seller(other))
     expect(await status()).toBe('fulfilled')
   })
 

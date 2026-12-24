@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm'
 import type { Querier, PostgresTransaction } from '@openprim/db'
-import type { ProgramActor } from '../programs/types.js'
+import type { Actor } from '@openprim/util/actor'
 import { welcomeGrant, welcomeReview } from './tables.js'
 import { ReferralWelcomeError, safely } from './errors.js'
 import type { WelcomeDbSchema } from './schema.js'
@@ -35,7 +35,7 @@ export async function lockGrant<S extends WelcomeDbSchema>(tx: PostgresTransacti
   return row
 }
 /** Coupons are visible only to their customer or an explicitly authenticated administrator. */
-export async function getReferralWelcome<S extends WelcomeDbSchema>(q: Querier<S>, actorInput: ProgramActor, targetInput: WelcomeTarget): Promise<ReferralWelcome | null> {
+export async function getReferralWelcome<S extends WelcomeDbSchema>(q: Querier<S>, actorInput: Actor, targetInput: WelcomeTarget): Promise<ReferralWelcome | null> {
   const actor = validate.actor(actorInput), target = validate.target(targetInput)
   if (!actor.isAdmin && actor.userId !== target.userId) return null
   return safely(async () => {

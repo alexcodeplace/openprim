@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { eq, sql } from 'drizzle-orm'
 import { isTransactionCapabilityError, type PostgresTransaction } from '@openprim/db'
 import { createPgliteClient } from '@openprim/db/pglite'
-import { createOrder, claimForCharge, markPaid, pushSchema as pushOrdersSchema, recordStep, order, orderStep, refundIntent, type Actor, type BuyerRef, type NewOrder } from '@openprim/commerce-orders'
+import { createOrder, claimForCharge, markPaid, pushSchema as pushOrdersSchema, recordStep, order, orderStep, refundIntent, type OrderActor, type BuyerRef, type NewOrder } from '@openprim/commerce-orders'
 import { createManualShipment, advanceManualShipment, getManualShipment, issuePickupProof, pushManualSchema, manualFulfillmentDbSchema, manualShipment, manualShipmentEvent, ManualShipmentError, isManualShipmentError, type CreateManualShipmentInput, type ManualShipmentCommand, type ShipmentRequester } from './manual.js'
 import { buyShippingLabel, carrierWebhookEvent, createShipment, fulfillmentLineStepId, handleCarrierWebhook, pushSchema, shipment, trackShipment } from '@openprim/commerce-fulfillment'
 import { createMemoryCarrierAdapter, createMemoryFulfillmentPorts } from '@openprim/commerce-fulfillment/testing'
@@ -10,9 +10,9 @@ import { createMemoryCarrierAdapter, createMemoryFulfillmentPorts } from '@openp
 const buyerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const vendorId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const otherVendor = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
-const admin: Actor = { isAdmin: true, userId: 'operator' }
-const buyer: Actor = { userId: buyerId }
-const seller: Actor = { userId: 'seller-user', vendorId }
+const admin: OrderActor = { userId: 'operator', capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }
+const buyer: OrderActor = { userId: buyerId, capabilities: [] }
+const seller: OrderActor = { userId: 'seller-user', capabilities: [], vendorId }
 const address = { name: 'Fixture Recipient', line1: '1 Test Street', city: 'Test City', postalCode: '00000', country: 'US' }
 let db: ReturnType<typeof createPgliteClient<typeof manualFulfillmentDbSchema>>
 beforeEach(async () => {
@@ -92,7 +92,7 @@ describe('manual fulfillment over actual paid orders', () => {
     const { value } = await create('pickup')
     for (const actor of [buyer, seller, admin]) expect((await getManualShipment(db, actor, value.shipment.id)).shipment.id).toBe(value.shipment.id)
     for (const id of [value.shipment.id, crypto.randomUUID(), 'bad-id']) {
-      await rejected(getManualShipment(db, { userId: 'outsider', vendorId: otherVendor }, id), 'SHIPMENT_NOT_FOUND')
+      await rejected(getManualShipment(db, { userId: 'outsider', capabilities: [], vendorId: otherVendor }, id), 'SHIPMENT_NOT_FOUND')
     }
     const viewed = await getManualShipment(db, buyer, value.shipment.id)
     expect(viewed).not.toHaveProperty('pickupProofHash'); expect(viewed).not.toHaveProperty('originalRequest')

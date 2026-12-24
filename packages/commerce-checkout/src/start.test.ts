@@ -29,6 +29,7 @@ import {
   fakeFulfillmentPorts,
 } from './testing/index.js'
 import type { FulfillmentDbSchema } from '@openprim/commerce-fulfillment'
+import { system } from '@openprim/util/actor'
 
 describe('startCheckout (real Postgres)', () => {
   let db: TransactionalDatabase<CheckoutDbSchema>
@@ -276,7 +277,7 @@ describe('startCheckout (real Postgres)', () => {
     const input = baseCheckoutInput()
 
     const first = await startCheckout(deps, input)
-    const owned = await ordersModule.getOrderById(db, first.orderId, { isAdmin: true })
+    const owned = await ordersModule.getOrderById(db, system, first.orderId)
     expect(owned).not.toBeNull()
 
     vi.spyOn(ordersModule, 'createOrder').mockResolvedValueOnce(owned!)

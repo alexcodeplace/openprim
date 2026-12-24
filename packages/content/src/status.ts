@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { canonicalContentMigrationHash } from './migrations/content-model.js'
+import { canonicalContentMigrationHash } from './canonical-hash.js'
 import {
   ContentDefinitionError,
   executeContentDefinitionCreation,

@@ -1767,12 +1767,9 @@ console.log('SMOKE PASS: a health page asks the database and the cache, and keep
 import { createDbSettingsStore, settingsTableSql, settingsSchema, SettingsValidationError } from '@openprim/content/settings'
 import { parseConsent } from '@openprim/content/privacy'
 import { exportContent, importContent, ContentMigrateError } from '@openprim/content/migrate'
-import { contentRevisionsMigrationSql } from '@openprim/content/revisions'
-import { contentTaxonomyMigrationSql } from '@openprim/content/taxonomy'
-import { contentModelForwardMigrationSql, contentSchema } from '@openprim/content'
+import { contentSchema, pushSchema as pushContentSchema } from '@openprim/content'
 
-// ContentAuthzError identity via structural name guard (cross-package convention — never instanceof across dist boundaries)
-const isAuthzError = (e) => e instanceof Error && e.name === 'ContentAuthzError'
+const isAuthzError = (e) => e instanceof Error && e.name === 'ContentAuthorizationError'
 
 // settings — typed KV round-trip + prototype-pollution key floor (security)
 const contentSettingsDb = createPgliteClient({ schema: settingsSchema })
@@ -1792,34 +1789,16 @@ assert.equal(smokeConsent.categories.analytics, true) // non-necessary categorie
 
 // migrate — admin-gated full dump + restore round-trip over packaged dist → db/dist → pglite
 const contentMigrateDb = createPgliteClient({ schema: contentSchema })
-await contentMigrateDb.$client.exec(`
-  CREATE TABLE content_entries (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    slug text NOT NULL, type text NOT NULL, title text NOT NULL,
-    body text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'draft',
-    visibility text NOT NULL DEFAULT 'public', published_at timestamptz(3),
-    author text NOT NULL,
-    category jsonb NOT NULL DEFAULT '[]'::jsonb, tag jsonb NOT NULL DEFAULT '[]'::jsonb,
-    created_at timestamptz(3) NOT NULL DEFAULT NOW(), updated_at timestamptz(3) NOT NULL DEFAULT NOW()
-  );
-  CREATE UNIQUE INDEX content_entries_type_slug_uq ON content_entries (type, slug);
-`)
-for (const statement of contentModelForwardMigrationSql('postgres')) {
-  await contentMigrateDb.$client.exec(statement)
-}
-// U2 revisions + U4 hierarchical taxonomy: exportContent calls termsForEntry (JOINs
-// content_entry_terms→content_terms); the taxonomy migration ALTERs content_revisions, so revisions runs first.
-await contentMigrateDb.$client.exec(contentRevisionsMigrationSql())
-await contentMigrateDb.$client.exec(contentTaxonomyMigrationSql())
-const contentAdmin = { id: 'admin-1', canEditAny: true, canPublish: true }
+await pushContentSchema(contentMigrateDb)
+const contentAdmin = { userId: 'admin-1', capabilities: ['content.export', 'content.import'] }
 const contentSanitize = (raw) => raw.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
 
-// non-admin export is rejected fail-closed (info-disclosure floor) — zero rows read
+// an export needs its right
 let exportRejected = false
-try { await exportContent(contentMigrateDb, { actor: { id: 'u', canEditAny: false } }) } catch (e) { exportRejected = isAuthzError(e) }
+try { await exportContent(contentMigrateDb, { userId: 'u' }) } catch (e) { exportRejected = isAuthzError(e) }
 assert.equal(exportRejected, true)
 
-// admin import → export round-trip; import requires BOTH canEditAny && canPublish
+// import → export round-trip
 const smokeArchive = {
   version: 1,
   exportedAt: '2026-06-19T00:00:00.000Z',
@@ -1830,17 +1809,17 @@ const smokeArchive = {
     terms: [], createdAt: new Date(), updatedAt: new Date(),
   }],
 }
-const smokeImport = await importContent(contentMigrateDb, smokeArchive, { actor: contentAdmin, mode: 'merge', sanitize: contentSanitize })
+const smokeImport = await importContent(contentMigrateDb, contentAdmin, smokeArchive, { mode: 'merge', sanitize: contentSanitize })
 assert.equal(smokeImport.imported, 1)
-const smokeExport = await exportContent(contentMigrateDb, { actor: contentAdmin })
+const smokeExport = await exportContent(contentMigrateDb, contentAdmin)
 assert.equal(smokeExport.entries.length, 1)
 assert.equal(smokeExport.entries[0].author, 'orig-author') // full-fidelity restore
 assert.ok(!smokeExport.entries[0].body.includes('<script>')) // sanitized on restore (XSS floor)
 
-// canEditAny WITHOUT canPublish cannot force-publish via restore (escalation floor)
+// an import needs its own right
 let importEscalationRejected = false
 try {
-  await importContent(contentMigrateDb, smokeArchive, { actor: { id: 'u', canEditAny: true, canPublish: false }, mode: 'merge', sanitize: contentSanitize })
+  await importContent(contentMigrateDb, { userId: 'u', capabilities: ['content.export'] }, smokeArchive, { mode: 'merge', sanitize: contentSanitize })
 } catch (e) { importEscalationRejected = isAuthzError(e) }
 assert.equal(importEscalationRejected, true)
 
@@ -1849,7 +1828,7 @@ let replaceGuardOk = false
 try {
   await importContent(
     { select: () => contentMigrateDb.select(), insert: () => contentMigrateDb.insert(), delete: () => contentMigrateDb.delete(), execute: (q) => contentMigrateDb.execute(q) },
-    smokeArchive, { actor: contentAdmin, mode: 'replace', sanitize: contentSanitize },
+    contentAdmin, smokeArchive, { mode: 'replace', sanitize: contentSanitize },
   )
 } catch (e) { replaceGuardOk = e instanceof ContentMigrateError }
 assert.equal(replaceGuardOk, true)
@@ -2147,7 +2126,7 @@ const smokeCreated = await ordersDb.transaction((tx) => createOrder(tx, smokeOrd
 await ordersDb.transaction((tx) => claimForCharge(tx, smokeCreated.id))
 await ordersDb.transaction((tx) => markPaid(tx, smokeCreated.id, ORDERS_CHARGE))
 
-const smokePaid = await getOrderById(ordersDb, smokeCreated.id, { userId: ORDERS_BUYER })
+const smokePaid = await getOrderById(ordersDb, { userId: ORDERS_BUYER, capabilities: [] }, smokeCreated.id)
 assert.equal(smokePaid?.status, 'paid')
 
 const smokeStepFirst = await ordersDb.transaction((tx) =>
@@ -2170,23 +2149,23 @@ const smokeRefundPort = async (req) => ({
 
 await executeOrderRefund(
   ordersDb,
+  system,
   smokeCreated.id,
   [{ orderLineId: smokeLineId, qty: 1, amount: 60n }],
   smokeRefundPort,
-  { isAdmin: true },
 )
 
-const smokePartial = await getOrderById(ordersDb, smokeCreated.id, { isAdmin: true })
+const smokePartial = await getOrderById(ordersDb, system, smokeCreated.id)
 assert.equal(smokePartial?.status, 'partially_refunded')
 
 let smokeOverRefund = false
 try {
   await executeOrderRefund(
     ordersDb,
+    system,
     smokeCreated.id,
     [{ orderLineId: smokeLineId, qty: 1, amount: 60n }],
     smokeRefundPort,
-    { isAdmin: true },
   )
 } catch (e) {
   smokeOverRefund = isRefundExceedsPaidError(e)
@@ -2621,7 +2600,7 @@ const MP_USER_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const MP_BUYER = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 const MP_VARIANT_A = '11111111-1111-4111-8111-111111111111'
 const MP_VARIANT_B = '22222222-2222-4222-8222-222222222222'
-const MP_ADMIN = { isAdmin: true }
+const MP_ADMIN = system
 
 const mpDb = createPgliteClient({ schema: marketplaceDbSchema })
 await pushMarketplaceSchema(mpDb)
@@ -2634,11 +2613,11 @@ const mpVendorA = await mpDb.transaction((tx) =>
 const mpVendorB = await mpDb.transaction((tx) =>
   applyAsVendor(tx, { ownerUserId: MP_USER_B, name: 'Smoke Shop B' }),
 )
-await mpDb.transaction((tx) => approveVendor(tx, mpVendorA.id, MP_ADMIN))
-await mpDb.transaction((tx) => approveVendor(tx, mpVendorB.id, MP_ADMIN))
+await mpDb.transaction((tx) => approveVendor(tx, MP_ADMIN, mpVendorA.id))
+await mpDb.transaction((tx) => approveVendor(tx, MP_ADMIN, mpVendorB.id))
 
 const mpProductA = await mpDb.transaction((tx) =>
-  createVendorProduct(tx, { userId: MP_USER_A }, {
+  createVendorProduct(tx, { userId: MP_USER_A, capabilities: [] }, {
     kind: 'physical',
     slug: 'smoke-mp-a',
     title: 'Smoke Product A',
@@ -2646,7 +2625,7 @@ const mpProductA = await mpDb.transaction((tx) =>
   }),
 )
 const mpProductB = await mpDb.transaction((tx) =>
-  createVendorProduct(tx, { userId: MP_USER_B }, {
+  createVendorProduct(tx, { userId: MP_USER_B, capabilities: [] }, {
     kind: 'physical',
     slug: 'smoke-mp-b',
     title: 'Smoke Product B',
@@ -2659,7 +2638,7 @@ assert.equal(mpProductB.vendorId, mpVendorB.id)
 let mpIdorBlocked = false
 try {
   await mpDb.transaction((tx) =>
-    updateVendorProduct(tx, { userId: MP_USER_B }, mpProductA.id, { title: 'Stolen' }),
+    updateVendorProduct(tx, { userId: MP_USER_B, capabilities: [] }, mpProductA.id, { title: 'Stolen' }),
   )
 } catch (e) {
   mpIdorBlocked = isVendorProductNotFoundError(e)
@@ -2715,14 +2694,14 @@ await mpDb.transaction((tx) =>
   }),
 )
 
-const mpOrdersA = await getVendorOrders(mpDb, { userId: MP_USER_A, vendorId: mpVendorB.id })
+const mpOrdersA = await getVendorOrders(mpDb, { userId: MP_USER_A, capabilities: [], vendorId: mpVendorB.id })
 assert.equal(mpOrdersA.items.length, 1)
 assert.equal(mpOrdersA.items[0]?.lines[0]?.vendorId, mpVendorA.id)
 assert.ok(
   mpOrdersA.items.every((o) => o.lines.every((line) => line.vendorId === mpVendorA.id)),
 )
 
-await mpDb.transaction((tx) => setVendorCommissionRate(tx, mpVendorA.id, MP_ADMIN, 1500))
+await mpDb.transaction((tx) => setVendorCommissionRate(tx, MP_ADMIN, mpVendorA.id, 1500))
 
 const mpSubtotal = 3000n
 const mpTax = 300n
@@ -2768,7 +2747,7 @@ assertOrderIntegrity({
   splits: mpSplits,
 })
 
-await mpDb.transaction((tx) => suspendVendor(tx, mpVendorB.id, MP_ADMIN))
+await mpDb.transaction((tx) => suspendVendor(tx, MP_ADMIN, mpVendorB.id))
 
 let mpSuspendedBlocked = false
 try {
@@ -2845,6 +2824,7 @@ console.log('SMOKE PASS: i18n-content i18nContentMigrationSql (string, non-empty
 // @openprim/i18n-translator — core barrel + ./worker sweep subpath smoke
 import { hashSource } from '@openprim/i18n-translator'
 import { createTranslationWorker } from '@openprim/i18n-translator/worker'
+import { system } from '@openprim/util/actor'
 
 const hash = await hashSource('hello')
 assert.ok(typeof hash === 'string' && hash.length > 0)

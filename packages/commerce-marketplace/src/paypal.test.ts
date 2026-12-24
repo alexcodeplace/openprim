@@ -4,6 +4,7 @@ import type { PaypalCaptureResult } from '@openprim/billing/paypal'
 import { stockReservation } from '@openprim/commerce-inventory'
 import { claimOrderRefundDispatch, getOrderFinance, requestOrderRefund } from '@openprim/commerce-orders/finance'
 import { ledgerEntries } from '@openprim/ledger'
+import { system } from '@openprim/util/actor'
 import { recordPaypalPurchase } from './paypal.js'
 import { claimPurchaseCharge, preparePurchase, purchaseSession, recordPurchaseOutcome, recordPurchaseRefundOutcome } from './purchase.js'
 import { attribution, BUYER, deps, makePurchaseFixture, type PurchaseFixtureDb, request, resetPurchaseFixture } from './purchase-fixture.test-support.js'
@@ -20,7 +21,7 @@ describe('a purchase paid with PayPal', () => {
 
   const config = deps()
   config.markets[0]!.provider = 'paypal'
-  const actor = { userId: BUYER }
+  const actor = { userId: BUYER, capabilities: [] }
 
   /** A purchase whose buyer is at PayPal, and what `captureOrder` can answer for it. */
   async function open() {
@@ -43,8 +44,8 @@ describe('a purchase paid with PayPal', () => {
     const paid = await record(settled)
     expect(paid).toMatchObject({ state: 'paid', providerRef: 'CAPTURE1' })
 
-    const { items } = (await getOrderFinance(db, { isAdmin: true }, paid.orderId))!
-    const { id: refundId } = await db.transaction((tx) => requestOrderRefund(tx, { isAdmin: true }, {
+    const { items } = (await getOrderFinance(db, system, paid.orderId))!
+    const { id: refundId } = await db.transaction((tx) => requestOrderRefund(tx, system, {
       orderId: paid.orderId, operationId: 'one-item', items: [{ itemId: items[0]!.id, amountMinor: items[0]!.totalMinor }],
     }))
     const refund = (await db.transaction((tx) => claimOrderRefundDispatch(tx, refundId)))!
@@ -92,8 +93,8 @@ describe('a purchase paid with PayPal', () => {
     expect(console.error).toHaveBeenCalledTimes(1)
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining(`Look at purchase ${id}: it's booked in full, but PayPal had sent back 190 of ${charge.amount} USD`))
 
-    const { items } = (await getOrderFinance(db, { isAdmin: true }, orderId))!
-    const { id: refundId } = await db.transaction((tx) => requestOrderRefund(tx, { isAdmin: true }, { orderId, operationId: 'REF1', items: [{ itemId: items[0]!.id, amountMinor: 190n }] }))
+    const { items } = (await getOrderFinance(db, system, orderId))!
+    const { id: refundId } = await db.transaction((tx) => requestOrderRefund(tx, system, { orderId, operationId: 'REF1', items: [{ itemId: items[0]!.id, amountMinor: 190n }] }))
     await db.transaction((tx) => claimOrderRefundDispatch(tx, refundId))
     await db.transaction((tx) => recordPurchaseRefundOutcome(tx, config, id, refundId, { kind: 'refunded', provider: 'paypal', providerRef: 'REF1', amountMinor: 190n, currency: 'USD' }))
     expect((await db.select().from(ledgerEntries)).map((entry) => entry.delta)).toEqual([BigInt(charge.amount), -190n])

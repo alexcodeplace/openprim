@@ -1,6 +1,6 @@
 import { and, asc, eq, gt, inArray, or } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
-import type { Actor } from '../types.js'
+import type { OrderActor } from '../types.js'
 import { order } from '../schema.js'
 import { orderFinance, orderFinanceItem, orderFinanceRefund, orderFinanceRefundItem, type OrderFinanceSchema } from './schema.js'
 import { ACTIVE_REFUNDS, financeView, integrity, refundView } from './rows.js'
@@ -9,7 +9,7 @@ import type { ListUnresolvedOrderRefundsInput, OrderFinance, OrderFinanceRefund,
 import * as validate from './validate.js'
 
 /** Full tender and beneficiary allocations are administrative; buyer/vendor views use their narrower owners. */
-export async function getOrderFinance<S extends OrderFinanceSchema>(q: Querier<S>, actorInput: Actor, orderIdValue: string): Promise<OrderFinance | null> {
+export async function getOrderFinance<S extends OrderFinanceSchema>(q: Querier<S>, actorInput: OrderActor, orderIdValue: string): Promise<OrderFinance | null> {
   const actor = validate.actor(actorInput), orderId = validate.uuid(orderIdValue, 'orderId')
   if (!actor.isAdmin) return null
   return safely(async () => {
@@ -21,7 +21,7 @@ export async function getOrderFinance<S extends OrderFinanceSchema>(q: Querier<S
   })
 }
 /** Refund views expose outcome amounts, never account credentials or dispatch keys. */
-export async function getOrderRefund<S extends OrderFinanceSchema>(q: Querier<S>, actorInput: Actor, refundIdValue: string): Promise<OrderFinanceRefund | null> {
+export async function getOrderRefund<S extends OrderFinanceSchema>(q: Querier<S>, actorInput: OrderActor, refundIdValue: string): Promise<OrderFinanceRefund | null> {
   const actor = validate.actor(actorInput), refundId = validate.uuid(refundIdValue, 'refundId')
   return safely(async () => {
     const [row] = await q.select({ refund: orderFinanceRefund, buyerUserId: order.buyerUserId }).from(orderFinanceRefund)

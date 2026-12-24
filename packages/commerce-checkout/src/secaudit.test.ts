@@ -548,9 +548,7 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
     const input = baseCheckoutInput(crypto.randomUUID())
 
     const started = await startCheckout(deps, input)
-    const otherStatus = await getCheckoutStatus(deps, started.orderId, {
-      userId: OTHER_USER_ID,
-    }).catch((e) => e)
+    const otherStatus = await getCheckoutStatus(deps, { userId: OTHER_USER_ID }, started.orderId).catch((e) => e)
     expect(isOrderNotFoundError(otherStatus)).toBe(true)
 
     const ownerResume = await startCheckout(deps, input)
@@ -624,10 +622,10 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
     )
 
     const missingId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
-    const nonOwner = await getCheckoutStatus(deps, created.id, { userId: OTHER_USER_ID }).catch(
+    const nonOwner = await getCheckoutStatus(deps, { userId: OTHER_USER_ID }, created.id).catch(
       (e) => e,
     )
-    const missing = await getCheckoutStatus(deps, missingId, { userId: BUYER_ID }).catch((e) => e)
+    const missing = await getCheckoutStatus(deps, { userId: BUYER_ID }, missingId).catch((e) => e)
 
     expect(isOrderNotFoundError(nonOwner)).toBe(true)
     expect(isOrderNotFoundError(missing)).toBe(true)

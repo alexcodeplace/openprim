@@ -1,71 +1,55 @@
 export {
-  list,
-  getBySlug,
-  getById,
-  put,
+  createEntry,
+  updateEntry,
   publish,
   schedule,
-  promoteScheduled,
-  scheduledPromotionStatement,
   unpublish,
   trash,
   restore,
+  setStatus,
   remove,
-  setVisibility,
-  assertSanitize,
-  contentEntriesBaseMigrationSql,
-  contentVisibilityMigrationSql,
-  ContentConflictError,
-  ContentNotFoundError,
-  type EntityRef,
-  type ListQuery,
-  type StoreOpts,
-} from './store.js'
-export {
-  createContentSearchProvider,
-  createContentPostgresSearchAdapter,
-  contentSearchMigrationSql,
-  type ContentSearchCtx,
-} from './search.js'
-export {
-  normalizeContentInput,
-  ContentValidationError,
-  ContentSanitizationError,
-  type ContentEntry,
-  type ContentInput,
-  type ContentStatus,
-  type ContentVisibility,
-  type ContentMediaRef,
-  type ContentTemplateKey,
-  type ContentCommentStatus,
-  type ContentPingStatus,
-  type ContentEntryCompletion,
-  type FinalContentEntry,
-  type ContentTemplateDescriptor,
-  type ContentTemplateRegistry,
-  type ContentWriteInput,
-  type ContentUpdatePatch,
-  type ContentPasswordAdapter,
-  type ProtectedContentRead,
-  type ContentSchemaSnapshot,
-  type ContentRevision,
-  type NormalizedContentInput,
-  type Sanitize,
+  publishDue,
+  getEntry,
+  listEntries,
+  setEntryPassword,
+  openEntry,
+  listRevisions,
+  getRevision,
+  restoreRevision,
+  type ContentChange,
+  type ChangeOptions,
+  type EntryChangeOptions,
+  type EntryContentOptions,
+  type EntryPasswordOptions,
+  type EntryQuery,
+  type EntryList,
+} from './entries.js'
+export type { Actor, ContentRight } from './actor.js'
+export { registerContentTypes } from './register.js'
+export { contentMigrationSql, pushSchema } from './tables.js'
+export { moveOldContent, type MovedContent } from './move-old-content.js'
+export { contentSearchSql, createContentSearchProvider, pushSearch, type ContentSearchCtx, type ContentSearchOptions } from './search.js'
+export { slugFrom } from './slug.js'
+export type {
+  ContentEntry,
+  ContentEntryCompletion,
+  ContentStatus,
+  ContentVisibility,
+  ContentMediaRef,
+  ContentTemplateKey,
+  ContentTemplateDescriptor,
+  ContentTemplateRegistry,
+  ContentCommentStatus,
+  ContentPingStatus,
+  ContentWriteInput,
+  ContentUpdatePatch,
+  ContentPasswordAdapter,
+  ProtectedContentRead,
+  ContentSchemaSnapshot,
+  ContentRevision,
+  Sanitize,
+  TermRef,
 } from './model.js'
-export {
-  authorizeContentAction,
-  resolveRequiredContentCapabilities,
-  ContentAuthorizationError,
-  assertCanModify,
-  assertCanPublish,
-  assertCanManageTaxonomy,
-  ContentAuthzError,
-  type ContentPrincipal,
-  type ContentAuthorizationOperation,
-  type ContentAuthorizationInput,
-  type Actor,
-  type ContentAction,
-} from './authz.js'
 export {
   contentEntries,
   contentTypeDefinitions,
@@ -79,41 +63,13 @@ export {
   contentSchema,
   type ContentSchema,
   type ContentSchemaValue,
-  type ContentDefinitionOrigin,
   type ContentDefinitionKind,
+  type ContentDefinitionOrigin,
   type ContentMigrationAdapter,
-  type ContentMigrationPhase,
-  type ContentEntryCompletionRow,
-  type NormalizedContentRegistryRecord,
-  type ContentDefinitionVersion,
-  type FlatContentEntry,
   type ContentTransaction,
 } from './schema.js'
-export {
-  readFlatContentEntries,
-  assertContentTransactionIdentity,
-  ContentStoreContractError,
-  isContentStoreContractError,
-  type ContentAdapterKind,
-  type ContentFlatCorpusReader,
-  type ContentStoreErrorCode,
-} from './store.js'
-export { contentRevisionsMigrationSql } from './revisions.js'
-export { contentTaxonomyMigrationSql } from './taxonomy.js'
 
-export {
-  CONTENT_MODEL_MIGRATION_ID,
-  canonicalContentMigrationHash,
-  snapshotFlatContentCorpus,
-  planContentModelMigration,
-  contentModelForwardMigrationSql,
-  contentModelReverseMigrationSql,
-  type ContentMaterializedDefinition,
-  type ContentMigrationCorpusCheckpoint,
-  type ContentMigrationEntryProjection,
-  type ContentModelMigrationPlan,
-} from './migrations/content-model.js'
-
+// Content types and statuses
 export {
   ContentDefinitionError,
   isContentDefinitionError,
@@ -135,12 +91,12 @@ export {
   type ContentDefinitionExecutor,
   type ContentDefinitionErrorCode,
 } from './registry.js'
+export type { ContentTypeInput } from './define-type.js'
 export {
   normalizeContentStatusDefinition,
   defineContentStatus,
   defaultContentStatuses,
   resolveContentStatuses,
-  resolveContentStatus,
   createContentStatus,
   type ContentStatusDateLabel,
   type ContentStatusTransitionInput,
@@ -150,6 +106,15 @@ export {
   type ContentStatusPatch,
   type ContentStatusChangeStrategy,
 } from './status.js'
+export {
+  authorizeContentAction,
+  resolveRequiredContentCapabilities,
+  ContentAuthorizationError,
+  type ContentPrincipal,
+  type ContentAuthorizationOperation,
+  type ContentAuthorizationInput,
+} from './authz.js'
+export { canonicalContentMigrationHash } from './canonical-hash.js'
 export {
   prepareCreateContentTypeD1,
   prepareCreateContentStatusD1,
@@ -214,36 +179,16 @@ export {
   type ContentCodeReconciliationPlan,
 } from './definition-lifecycle.js'
 
+// For a D1 batch of yours that also writes something else
+export { preparePermanentContentDeleteD1, type ContentPermanentDeleteItem, type ContentPermanentDeletePlan } from './hierarchy.js'
 export {
-  validateContentParent,
-  preparePermanentContentDelete,
-  preparePermanentContentDeleteD1,
-  ContentHierarchyError,
-  type ContentPermanentDeleteItem,
-  type ContentPermanentDeletePlan,
-} from './hierarchy.js'
-export {
-  createContentEntry,
   prepareCreateContentEntryD1,
   prepareContentRevisionD1,
   prepareContentCommandD1,
   prepareRestoreContentRevisionD1,
-  updateContentEntry,
-  setContentDate,
-  transitionContent,
-  trashContent,
-  restoreContent,
-  changeContentPassword,
-  verifyContentPassword,
-  readProtectedContent,
-  applyPermanentContentDelete,
   prepareApplyPermanentContentDeleteD1,
-  listContentRevisions,
-  getContentRevision,
-  restoreContentRevision,
   createContentAutosave,
   getContentAutosave,
-  restoreContentAutosave,
   ContentLifecycleError,
   type ContentLifecycleErrorCode,
   type ContentCreateEntryInput,
@@ -262,73 +207,45 @@ export {
   type ContentWriteDependencies,
   type ContentTransitionRule,
   type ContentEntryTransitionInput,
-  type ContentTransitionDependencies,
-  type ContentPermanentDeleteDependencies,
   type ContentD1PermanentDeleteDependencies,
   type ContentPermanentDeleteResult,
   type ContentAutosave,
-  type ContentPasswordDependencies,
 } from './lifecycle.js'
 
 export {
   buildContentQueryPredicate,
-  decodeContentListQuery,
-  listPage,
-  prepareContentListD1,
-  countByStatus,
-  count,
   ContentQueryError,
+  type ContentDb,
   type ContentListOrder,
   type ContentListQuery,
-  type ContentPage,
   type ContentQueryContext,
-  type ContentCountByStatusQuery,
-  type ContentSearchAdapter,
   type ContentQueryErrorCode,
-  type ContentD1ListSnapshot,
-  type PreparedContentListD1,
 } from './query.js'
 export {
   compileContentRoutes,
   resolveContentRoute,
   resolveContentTemplate,
-  ContentRouteError,
   type ContentRouteMatch,
   type ContentRouteResolution,
   type CompiledContentRoutes,
   type ContentPathLookup,
   type ContentTemplateResolution,
-  type ContentRouteErrorCode,
 } from './routes.js'
 export {
   generateContentSchema,
-  createContentHeadlessRuntime,
-  ContentHeadlessError,
   type ResolvedTaxonomySchema,
-  type ContentRevisionPage,
-  type ContentOperationContracts,
   type ContentOperationKey,
-  type ContentOperationInput,
-  type ContentOperationOutput,
   type ContentOperationErrorCategory,
-  type ContentOperationError,
-  type ContentOperationResult,
   type ContentHeadlessOperation,
-  type ContentOperationHandlers,
   type ContentHeadlessSchema,
   type ContentFieldsSchemaAdapter,
   type ContentSchemaSources,
-  type ContentHeadlessRuntime,
-  type ContentHeadlessErrorCode,
 } from './headless.js'
 
-
 export {
-  CONTENT_IMPORT_D1_STATEMENT_BUDGET,
   parseContentImport,
   createDbContentImportJournal,
   planContentImport,
-  planContentImportD1,
   startContentImport,
   prepareStartContentImportD1,
   resumeContentImport,
@@ -336,7 +253,6 @@ export {
   prepareStagedContentImportGuardD1,
   publishContentImport,
   preparePublishContentImportD1,
-  predictPublishedContentImportCorpus,
   rollbackContentImport,
   prepareRollbackContentImportD1,
   estimateRollbackContentImportD1,
@@ -344,8 +260,6 @@ export {
   planPublishedContentImportReverseD1,
   reversePublishedContentImport,
   prepareReversePublishedContentImportD1,
-  ContentImportError,
-  isContentImportError,
   type ContentImportD1StatementBudget,
   type ContentImportD1PreparationDb,
   type ContentExportBundle,
@@ -382,11 +296,7 @@ export {
   exportContentD1,
   type ContentExportSelection,
   type ContentExportSnapshotReader,
-  ContentExportError,
-  isContentExportError,
   type ContentExportOverride,
   type ContentExportAudit,
   type ContentExportErrorCode,
 } from './export.js'
-export type { ContentTypeInput } from './define-type.js'
-export { slugFrom } from './slug.js'

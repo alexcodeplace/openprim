@@ -26,7 +26,7 @@ const harness = await startNativeProofDatabase(schema, async db => {
 const { db, pool } = harness
 try {
   const owner = await addUser(db)
-  const link = await db.transaction(tx => createProgramLink(tx, { userId: owner }, {
+  const link = await db.transaction(tx => createProgramLink(tx, { userId: owner, capabilities: [] }, {
     operationId: 'native-signup-link', programKey: 'friends', kind: 'referral', targetPath: '/welcome',
   }))
   async function bind(userId, requireScreening, failIdentity = false, email = `${userId}@example.com`) {

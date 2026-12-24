@@ -65,6 +65,21 @@ full checkout composition must call these owned finance operations and implement
 source/provider adapters. This module alone is not a live payment integration, seller
 payout engine or complete marketplace acceptance.
 
+## Who may do what
+
+Every call that reads or changes an order takes who asks, right after the database:
+
+```ts
+import { system } from '@openprim/util/actor'
+
+await getOrderById(db, user, orderId)                   // `user` is what your sign-in returns: { userId, capabilities }
+await listOrders(db, { ...user, vendorId })             // a seller: also what they sold. Check first that the shop is theirs
+await executeRefund(db, system, orderId, lines, refund) // your own webhook or timer
+```
+
+- With `orders.manage` in `capabilities` somebody sees and changes every order, and without it only what they bought.
+- For anyone else an order doesn't exist: `getOrderById` returns null, and `executeRefund` throws `OrderNotFoundError`.
+
 ## Make an order
 
 You say who buys what, and what the buyer saw as the total. `createOrder` works out the rest, and throws `OrderIntegrityError` when it
@@ -87,7 +102,7 @@ await db.transaction((tx) => createOrder(tx, {
 
 ## What an order keeps
 
-`splits`, how the money of an order is shared out, is for an administrator: `{ isAdmin: true }`. A vendor gets their own splits, and a
+`splits`, how the money of an order is shared out, is for people with `orders.manage`. A vendor gets their own splits, and a
 buyer gets none.
 
 `getOrderById`, `listOrders` and `createOrder` return when an order was made (`createdAt`) and paid (`paidAt`). An order can also keep
@@ -159,10 +174,10 @@ paid for a line. `context.orderLineId` names that line.
 
 ```ts
 // Two mugs for 30.00 in an order of 120.00. Their line keeps the price before tax, 25.22, and the order has 19.15 of tax.
-await executeRefund(db, orderId, [{ orderLineId: mugs, qty: 2, amount: 3000n }], refund, { isAdmin: true })
+await executeRefund(db, user, orderId, [{ orderLineId: mugs, qty: 2, amount: 3000n }], refund)
 // the mugs are paid back
 
-await executeRefund(db, orderId, [{ orderLineId: mugs, qty: 1, amount: 4500n }], refund, { isAdmin: true })
+await executeRefund(db, user, orderId, [{ orderLineId: mugs, qty: 1, amount: 4500n }], refund)
 // RefundExceedsPaidError
 ```
 
@@ -183,7 +198,7 @@ If you keep a ledger, book each refund with `confirmRefund` from `@openprim/bill
 Stripe webhook, or in both. It counts once:
 
 ```ts
-const result = await executeRefund(db, orderId, lines, payments.refund, actor, { operationId })
+const result = await executeRefund(db, user, orderId, lines, payments.refund, { operationId })
 if (result.kind === 'refunded') await confirmRefund(result.refundKey, result, { ledger, db })
 
 // In the `dispatch` of `ingestWebhook`

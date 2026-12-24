@@ -7,7 +7,8 @@ import { releasePromo } from '@openprim/commerce-promotions'
 import { restoreAccountFunds } from '@openprim/ledger/accounts'
 import { createManualShipment } from '../manual.js'
 import { purchaseDelivery, type PurchaseDbSchema } from './schema.js'
-import type { PurchaseActor, PurchaseChargeDispatch, PurchaseComposition, PurchaseOutcome, PurchaseView } from './types.js'
+import { type Actor, system } from '@openprim/util/actor'
+import type { PurchaseChargeDispatch, PurchaseComposition, PurchaseOutcome, PurchaseView } from './types.js'
 import { clock, creditFunding, lockSession, snapshot, updateSession, view, type PurchaseSnapshot, type SessionRow } from './rows.js'
 import { assertOriginalCreditReady, assertPromotionStillFits, lockOriginalReservations, stockReader } from './sources.js'
 import { composition } from './config.js'
@@ -24,10 +25,10 @@ async function reconcileHolds<S extends PurchaseDbSchema>(tx: PostgresTransactio
   if (source.row.state === 'cancelled' && source.row.promotionReservationId !== null) await releasePromo(tx, source.row.id)
 }
 /** Exactly one caller receives a provider request; a duplicate/uncertain attempt never reauthorizes a charge. */
-export async function claimPurchaseCharge<S extends PurchaseDbSchema>(tx: PostgresTransaction<S>, depsValue: PurchaseComposition<S>, actorValue: PurchaseActor,
+export async function claimPurchaseCharge<S extends PurchaseDbSchema>(tx: PostgresTransaction<S>, depsValue: PurchaseComposition<S>, actorValue: Actor,
   purchaseId: string): Promise<PurchaseChargeDispatch | null> {
   getTransactionIdentity(tx)
-  const actor = v.actor(actorValue), id = v.uuid(purchaseId, 'purchaseId'), deps = composition(depsValue)
+  const actor = v.buyer(actorValue), id = v.uuid(purchaseId, 'purchaseId'), deps = composition(depsValue)
   return safely(() => tx.transaction(async scoped => {
     const context = await lockSession(scoped, deps, id, actor.userId)
     const source = await snapshot(scoped, context.row)
@@ -63,13 +64,15 @@ async function cancel<S extends PurchaseDbSchema>(tx: PostgresTransaction<S>, de
   await failOrder(tx, row.orderId!, code)
   return view(tx, row)
 }
-/** Only an uncommitted buyer promise may be cancelled without verified provider evidence. */
-export async function cancelReadyPurchase<S extends PurchaseDbSchema>(tx: PostgresTransaction<S>, depsValue: PurchaseComposition<S>, actorValue: PurchaseActor,
+/**
+ * Only an uncommitted buyer promise may be cancelled without verified provider evidence. For the buyer, and for `system` in your timer.
+ */
+export async function cancelReadyPurchase<S extends PurchaseDbSchema>(tx: PostgresTransaction<S>, depsValue: PurchaseComposition<S>, actorValue: Actor,
   purchaseId: string): Promise<PurchaseView> {
   getTransactionIdentity(tx)
   const actor = v.actor(actorValue), id = v.uuid(purchaseId, 'purchaseId'), deps = composition(depsValue)
   return safely(() => tx.transaction(async scoped => {
-    const { row } = await lockSession(scoped, deps, id, actor.userId)
+    const { row } = await lockSession(scoped, deps, id, actor.isAdmin ? undefined : actor.userId)
     const source = await snapshot(scoped, row)
     if (row.state === 'cancelled') return view(scoped, row)
     if (row.state !== 'ready') throw new PurchaseError('PURCHASE_INVALID_STATE')
@@ -79,7 +82,7 @@ export async function cancelReadyPurchase<S extends PurchaseDbSchema>(tx: Postgr
 async function shipments<S extends PurchaseDbSchema>(tx: PostgresTransaction<S>, source: PurchaseSnapshot): Promise<void> {
   for (const delivery of source.deliveries) {
     integrity(delivery.shipmentId === null)
-    const created = await createManualShipment(tx, { userId: source.row.buyerUserId, isAdmin: true }, {
+    const created = await createManualShipment(tx, { ...system, userId: source.row.buyerUserId }, {
       orderId: source.row.orderId!, operationId: shipmentOperation(delivery.vendorId),
       lineIds: source.lines.filter(line => line.vendorId === delivery.vendorId).map(line => line.orderLineId!),
       method: delivery.method, address: delivery.address,

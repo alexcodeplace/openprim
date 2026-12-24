@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction, type Querier } from '@openprim/db'
-import type { Actor } from '@openprim/commerce-orders'
+import type { Actor } from '@openprim/util/actor'
 import {
   advanceManualShipment, getManualShipment, ManualShipmentError, manualShipment,
   manualFulfillmentDbSchema, type ManualFulfillmentDbSchema, type ManualShipment, type ManualShipmentCommand,
@@ -16,7 +16,7 @@ export type VendorShipmentCommand = Exclude<ManualShipmentCommand, { kind: 'conf
 
 function ownerActor(actor: Actor): Actor {
   if (!actor || typeof actor.userId !== 'string' || !actor.userId || actor.userId.length > 200) throw new VendorNotFoundError()
-  return { userId: actor.userId }
+  return { userId: actor.userId, capabilities: [] }
 }
 async function assertParcel<S extends MarketplaceFulfillmentDbSchema>(q: Querier<S>, vendorId: string, shipmentId: string): Promise<void> {
   if (typeof shipmentId !== 'string' || !UUID_RE.test(shipmentId)) throw new ManualShipmentError('SHIPMENT_NOT_FOUND')
@@ -29,7 +29,7 @@ export async function getVendorManualShipment<S extends MarketplaceFulfillmentDb
   const identity = ownerActor(actor)
   const owner = await requireVendorForActor(q, identity)
   await assertParcel(q, owner.id, shipmentId)
-  return getManualShipment(q, { userId: identity.userId, vendorId: owner.id, isAdmin: false }, shipmentId)
+  return getManualShipment(q, { ...identity, vendorId: owner.id }, shipmentId)
 }
 
 function commandSnapshot(input: VendorShipmentCommand): VendorShipmentCommand {
@@ -52,8 +52,8 @@ export async function advanceVendorManualShipment<S extends MarketplaceFulfillme
   const shipmentId = input.shipmentId, operationId = input.operationId, command = commandSnapshot(input.command)
   const owner = await requireVendorForActor(tx, identity)
   const [locked] = await tx.select({ id: vendor.id }).from(vendor)
-    .where(and(eq(vendor.id, owner.id), eq(vendor.ownerUserId, identity.userId!))).for('update')
+    .where(and(eq(vendor.id, owner.id), eq(vendor.ownerUserId, identity.userId))).for('update')
   if (!locked) throw new VendorNotFoundError()
   await assertParcel(tx, owner.id, shipmentId)
-  return advanceManualShipment(tx, { userId: identity.userId, vendorId: owner.id, isAdmin: false }, { shipmentId, operationId, command })
+  return advanceManualShipment(tx, { ...identity, vendorId: owner.id }, { shipmentId, operationId, command })
 }

@@ -11,6 +11,7 @@ import { priceTaxedLines } from '@openprim/tax/line-pricing'
 import { bindOrderFinance, recordOrderPayment, getOrderFinance, requestOrderRefund,
   claimOrderRefundDispatch, recordOrderRefundOutcome, getOrderRefund, pushOrderFinanceSchema,
   orderFinanceSchema } from '@openprim/commerce-orders/finance'
+import { system } from '@openprim/util/actor'
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
 
 const harness = await startNativeProofDatabase(orderFinanceSchema, async db => {
@@ -23,7 +24,7 @@ const harness = await startNativeProofDatabase(orderFinanceSchema, async db => {
   )`)
 })
 const { db, pool } = harness
-const admin = { isAdmin: true }
+const admin = system
 let interleavings = 0
 async function fixture(key, creditMinor = 600n, reused = null) {
   const buyer = reused?.ownerRef ?? crypto.randomUUID()
@@ -226,15 +227,15 @@ try {
   {
     const scoped = await prepared('vendor-scope')
     await pay(db, scoped)
-    await assert.rejects(db.transaction(tx => requestOrderRefund(tx, { vendorId: 'seller-0' }, {
+    await assert.rejects(db.transaction(tx => requestOrderRefund(tx, { userId: crypto.randomUUID(), capabilities: [], vendorId: 'seller-0' }, {
       orderId: scoped.created.id, operationId: 'foreign', items: [{ itemId: 'b', amountMinor: 1n }],
     })), error => error.code === 'ORDER_FINANCE_NOT_FOUND')
-    assert.equal(await getOrderFinance(db, { userId: scoped.buyer }, scoped.created.id), null)
+    assert.equal(await getOrderFinance(db, { userId: scoped.buyer, capabilities: [] }, scoped.created.id), null)
     const gift = await requestRefund(db, scoped, 'original-a', [{ itemId: 'a', amountMinor: 1000n }])
-    assert.equal(await getOrderRefund(db, { vendorId: 'seller-1' }, gift.id), null)
+    assert.equal(await getOrderRefund(db, { userId: crypto.randomUUID(), capabilities: [], vendorId: 'seller-1' }, gift.id), null)
     let calls = 0
     const provider = async () => { calls++; return { kind: 'pending' } }
-    await assert.rejects(executeRefund(db, scoped.created.id, [{ orderLineId: scoped.created.lines[0].id, qty: 1, amount: 1n }], provider, admin), error => error.field === 'finance')
+    await assert.rejects(executeRefund(db, admin, scoped.created.id, [{ orderLineId: scoped.created.lines[0].id, qty: 1, amount: 1n }], provider), error => error.field === 'finance')
     const sweep = await reconcileStuckRefunds(db, provider)
     assert.equal(sweep.scanned, 0); assert.equal(calls, 0)
   }

@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm'
 import type { PostgresTransaction } from '@openprim/db'
-import type { Actor } from '@openprim/commerce-orders'
+import type { Actor } from '@openprim/util/actor'
+import { managesVendors } from './authz.js'
 import {
   VendorAlreadyExistsError,
   VendorAuthorizationError,
@@ -77,10 +78,10 @@ export async function applyAsVendor<S extends MarketplaceDbSchema>(
 
 export async function approveVendor<S extends MarketplaceDbSchema>(
   tx: PostgresTransaction<S>,
+  actor: Actor,
   vendorId: string,
-  admin: Actor,
 ): Promise<void> {
-  if (!admin.isAdmin) throw new VendorAuthorizationError()
+  if (!managesVendors(actor)) throw new VendorAuthorizationError()
   if (!UUID_RE.test(vendorId)) throw new VendorNotFoundError({ vendorId })
 
   // Locked, so that an approval and a suspension at the same moment cannot overwrite each other.
@@ -98,10 +99,10 @@ export async function approveVendor<S extends MarketplaceDbSchema>(
 
 export async function suspendVendor<S extends MarketplaceDbSchema>(
   tx: PostgresTransaction<S>,
+  actor: Actor,
   vendorId: string,
-  admin: Actor,
 ): Promise<void> {
-  if (!admin.isAdmin) throw new VendorAuthorizationError()
+  if (!managesVendors(actor)) throw new VendorAuthorizationError()
   if (!UUID_RE.test(vendorId)) throw new VendorNotFoundError({ vendorId })
 
   // Locked, so that an approval and a suspension at the same moment cannot overwrite each other.

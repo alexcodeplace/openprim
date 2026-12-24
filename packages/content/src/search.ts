@@ -1,145 +1,92 @@
-import * as drizzle from 'drizzle-orm'
-import type { SQL } from 'drizzle-orm'
-import type { Querier } from '@openprim/db'
 import type { SearchProvider } from '@openprim/search'
-import { type Actor } from './authz.js'
-import { contentEntries, type ContentSchema, type ContentTransaction } from './schema.js'
-import type { ContentSearchAdapter } from './query.js'
-import { safeSnippet } from './search-snippet.js'
-import { protectedSearchPredicate, visibilityPredicate } from './store.js'
+import type { Querier } from '@openprim/db'
+import { createInTurn, isD1Client } from '@openprim/db/locking'
+import { sql } from 'drizzle-orm'
+import type { Actor } from './actor.js'
+import { readContext } from './entries.js'
+import { buildContentQueryPredicate, type ContentDb } from './query.js'
+import { readRows } from './rows.js'
+import type { ContentMigrationAdapter } from './schema.js'
+import { safeSnippet, SNIPPET_MARKERS } from './search-snippet.js'
 
-/** Additive, idempotent-guarded FTS DDL — host splits on `;` and runs per-statement (neon-http). */
-export const contentSearchMigrationSql = (table = 'content_entries', config = 'english'): string =>
-  `
-ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS search_vector tsvector
-  GENERATED ALWAYS AS (
-    setweight(to_tsvector('${config}', coalesce(title, '')), 'A') ||
-    setweight(to_tsvector('${config}', regexp_replace(coalesce(body, ''), '<[^>]*>', ' ', 'g')), 'B')
-  ) STORED;
-CREATE INDEX IF NOT EXISTS content_entries_search_idx ON ${table} USING GIN (search_vector);
-`.trim()
-
-export type ContentSearchCtx = { db: Querier<ContentSchema>; viewer?: Actor | null }
-
-function regconfigLiteral(config: string): SQL {
-  return drizzle.sql.raw(`'${config.replace(/'/g, "''")}'`)
+export interface ContentSearchOptions {
+  /** The language of the texts, for word forms. PostgreSQL knows these: `SELECT cfgname FROM pg_ts_config`. D1 finds words as they are written. */
+  language?: string
 }
 
-export function createContentSearchProvider(opts?: {
-  textSearchConfig?: string
-  types?: string[]
-}): SearchProvider<ContentSearchCtx> {
-  const cfg = opts?.textSearchConfig ?? 'english'
-  const cfgLit = regconfigLiteral(cfg)
-  // Optional content-type allowlist — SQL-level (never a JS post-filter; preserves
-  // correct `total`/pagination). Only uniformly-addressable types belong in a result
-  // set, since `Hit` carries no route and the host maps hit→URL by type.
-  const types = opts?.types
+/** The index for the search, one statement each, for a migration file of yours. `pushSearch` runs them for you. */
+export function contentSearchSql(adapter: ContentMigrationAdapter, { language = 'english' }: ContentSearchOptions = {}): readonly string[] {
+  if (adapter === 'postgres') {
+    return [
+      `ALTER TABLE content_entries ADD COLUMN IF NOT EXISTS search_vector tsvector GENERATED ALWAYS AS (
+        setweight(to_tsvector(${quoted(language)}, coalesce(title, '')), 'A') ||
+        setweight(to_tsvector(${quoted(language)}, regexp_replace(coalesce(body, ''), '<[^>]*>', ' ', 'g')), 'B')) STORED`,
+      'CREATE INDEX IF NOT EXISTS content_entries_search_idx ON content_entries USING GIN (search_vector)',
+    ]
+  }
+  const forget = "INSERT INTO content_entries_fts(content_entries_fts, rowid, title, body) VALUES ('delete', old.rowid, old.title, old.body);"
+  const learn = 'INSERT INTO content_entries_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);'
+  return [
+    "CREATE VIRTUAL TABLE IF NOT EXISTS content_entries_fts USING fts5(title, body, content='content_entries', content_rowid='rowid')",
+    `CREATE TRIGGER IF NOT EXISTS content_entries_fts_ai AFTER INSERT ON content_entries BEGIN ${learn} END`,
+    `CREATE TRIGGER IF NOT EXISTS content_entries_fts_ad AFTER DELETE ON content_entries BEGIN ${forget} END`,
+    `CREATE TRIGGER IF NOT EXISTS content_entries_fts_au AFTER UPDATE ON content_entries BEGIN ${forget} ${learn} END`,
+    "INSERT INTO content_entries_fts(content_entries_fts) VALUES ('rebuild')",
+  ]
+}
 
-  return async (query, ctx, window) => {
-    if (!query.trim()) return { hits: [], total: 0 }
+const quoted = (text: string) => `'${text.replaceAll("'", "''")}'`
 
-    const tsq = drizzle.sql`to_tsquery(${cfgLit}, ${query})`
-    const match = drizzle.sql`search_vector @@ ${tsq}`
-    const vis = visibilityPredicate(ctx.viewer)
-    const conditions: SQL[] = [match]
-    if (vis) conditions.unshift(vis)
-    const unprotected = protectedSearchPredicate(ctx.viewer)
-    if (unprotected) conditions.push(unprotected)
-    if (types && types.length > 0) conditions.push(drizzle.inArray(contentEntries.type, types))
-    const where = conditions.length === 1 ? conditions[0]! : drizzle.and(...conditions)!
+/** Creates the index for `createContentSearchProvider` if it doesn't exist, after `pushSchema`. Entries that are there already are in it too. */
+export async function pushSearch(db: ContentDb, options?: ContentSearchOptions): Promise<void> {
+  const d1 = isD1Client(db)
+  const found = await readRows(db, d1 ? sql`SELECT 1 AS found FROM sqlite_schema WHERE name = 'content_entries_fts_au'`
+    : sql`SELECT 1 AS found FROM pg_class WHERE oid = to_regclass('content_entries_search_idx')`)
+  if (found.length > 0) return
+  for (const statement of contentSearchSql(d1 ? 'd1' : 'postgres', options)) await (db as Querier).execute(d1 ? sql.raw(statement) : createInTurn(statement))
+}
 
-    type Row = {
-      id: string
-      title: string
-      rank: number
-      snippet_html: string
-      total: number
+export interface ContentSearchCtx {
+  readonly db: ContentDb
+  /** Who searches. `null` is a visitor. */
+  readonly actor: Actor | null
+}
+
+interface Found extends Record<string, unknown> { id: string; title: string; rank: number; snippet: string; total: number | string }
+
+/** Finds entries for `searchEntities` of `@openprim/search`, on PostgreSQL and D1. It gives only what this person may read. */
+export function createContentSearchProvider({ types, language = 'english' }: ContentSearchOptions & {
+  /** Only these content types. All of them when you leave it out. */
+  types?: readonly string[]
+} = {}): SearchProvider<ContentSearchCtx> {
+  return async (query, { db, actor }, { limit, offset }) => {
+    const words = query.match(/[\p{L}\p{M}\p{N}]+/gu)
+    if (!words) return { hits: [], total: 0 }
+    const d1 = isD1Client(db)
+    const mayRead = buildContentQueryPredicate({ search: query.slice(0, 2_000), types: types && [...types] }, await readContext(db, actor), d1 ? 'sqlite' : 'postgres')
+    const rows = await readRows<Found>(db, d1 ? onD1(words) : onPostgres())
+
+    function onPostgres() {
+      const config = sql.raw(quoted(language)), wanted = sql`to_tsquery(${config}, ${query})`
+      const marks = sql.raw("'StartSel=' || chr(1) || ',StopSel=' || chr(2) || ',MaxWords=30,MinWords=15,ShortWord=3'")
+      return sql`SELECT id, title, ts_rank(search_vector, ${wanted}) AS rank, count(*) OVER()::int AS total,
+          ts_headline(${config}, regexp_replace(body, '<[^>]*>', ' ', 'g'), ${wanted}, ${marks}) AS snippet
+        FROM content_entries WHERE ${mayRead} AND search_vector @@ ${wanted}
+        ORDER BY rank DESC, published_at DESC NULLS LAST, id LIMIT ${limit} OFFSET ${offset}`
     }
 
-    const result = await ctx.db.execute(drizzle.sql`
-      SELECT
-        id,
-        title,
-        ts_rank(search_vector, ${tsq}) AS rank,
-        ts_headline(
-          ${cfgLit},
-          regexp_replace(body, '<[^>]*>', ' ', 'g'),
-          ${tsq},
-          'StartSel=«,StopSel=»,MaxWords=30,MinWords=15,ShortWord=3'
-        ) AS snippet_html,
-        count(*) OVER()::int AS total
-      FROM content_entries
-      WHERE ${where}
-      ORDER BY rank DESC, published_at DESC NULLS LAST
-      LIMIT ${window.limit} OFFSET ${window.offset}
-    `)
-
-    const rows = normalizeExecuteRows<Row>(result)
-    const total = rows[0]?.total ?? 0
+    function onD1(words: readonly string[]) {
+      // The query is written for PostgreSQL: `oak:* & tab:*`. Here every word is a prefix too.
+      const wanted = words.map((word) => `"${word}"*`).join(' ')
+      const matches = sql`content_entries_fts JOIN content_entries ON content_entries.rowid = content_entries_fts.rowid WHERE content_entries_fts MATCH ${wanted} AND ${mayRead}`
+      return sql`SELECT content_entries.id, content_entries.title, -bm25(content_entries_fts) AS rank, (SELECT COUNT(*) FROM ${matches}) AS total,
+          snippet(content_entries_fts, 1, ${sql.raw(SNIPPET_MARKERS.start)}, ${sql.raw(SNIPPET_MARKERS.stop)}, '...', 30) AS snippet
+        FROM ${matches} ORDER BY rank DESC, content_entries.published_at DESC, content_entries.id LIMIT ${limit} OFFSET ${offset}`
+    }
 
     return {
-      hits: rows.map((row) => ({
-        entityType: 'content',
-        id: row.id,
-        rank: row.rank,
-        title: row.title,
-        snippetHtml: safeSnippet(row.snippet_html, { start: '', stop: '' }),
-      })),
-      total,
+      hits: rows.map(({ id, title, rank, snippet }) => ({ entityType: 'content', id, rank, title, snippetHtml: safeSnippet(snippet, { start: '<mark>', stop: '</mark>' }) })),
+      total: Number(rows[0]?.total ?? 0),
     }
-  }
-}
-
-function normalizeExecuteRows<T>(result: unknown): T[] {
-  if (Array.isArray(result)) return result as T[]
-  const rows = (result as { rows?: T[] } | null)?.rows
-  return rows ?? []
-}
-
-/** Canonical T5 search adapter: caller supplies the already-authorized SQL predicate. */
-export function createContentPostgresSearchAdapter(opts?: { textSearchConfig?: string }): ContentSearchAdapter {
-  const cfgLit = regconfigLiteral(opts?.textSearchConfig ?? 'english')
-  return {
-    async searchPage(db: ContentTransaction, input, authorizedPredicate) {
-      const query = input.search?.trim()
-      if (!query) return { ids: [], totalItems: 0, rank: {} }
-      const page = input.page ?? 1
-      const pageSize = input.pageSize ?? 20
-      const offset = (page - 1) * pageSize
-      const tsq = drizzle.sql`websearch_to_tsquery(${cfgLit}, ${query})`
-      const vector = drizzle.sql`(
-        setweight(to_tsvector(${cfgLit}, coalesce(title, '')), 'A') ||
-        setweight(to_tsvector(${cfgLit}, coalesce(slug, '')), 'A') ||
-        setweight(to_tsvector(${cfgLit}, coalesce(excerpt, '')), 'B') ||
-        setweight(to_tsvector(${cfgLit}, regexp_replace(coalesce(body, ''), '<[^>]*>', ' ', 'g')), 'C')
-      )`
-      type Row = { id: string | null; rank: number | string | null; total: number | string }
-      const rows = await db.execute<Row>(drizzle.sql`
-        WITH matches AS (
-          SELECT id, ts_rank(${vector}, ${tsq}) AS rank
-          FROM content_entries
-          WHERE ${authorizedPredicate} AND ${vector} @@ ${tsq}
-        ), page_rows AS (
-          SELECT id, rank FROM matches
-          ORDER BY rank DESC, id ASC
-          LIMIT ${pageSize} OFFSET ${offset}
-        ), counted AS (
-          SELECT COUNT(*)::int AS total FROM matches
-        )
-        SELECT page_rows.id, page_rows.rank, counted.total
-        FROM counted LEFT JOIN page_rows ON TRUE
-        ORDER BY page_rows.rank DESC NULLS LAST, page_rows.id ASC
-      `)
-      const totalItems = Number(rows[0]?.total ?? 0)
-      const ids: string[] = []
-      const rank: Record<string, number> = Object.create(null) as Record<string, number>
-      for (const row of rows) {
-        if (row.id === null) continue
-        ids.push(row.id)
-        rank[row.id] = Number(row.rank ?? 0)
-      }
-      return { ids, totalItems, rank }
-    },
   }
 }

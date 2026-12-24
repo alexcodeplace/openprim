@@ -21,10 +21,10 @@ describe('secaudit-marketplace-malformed-id-no-leak', () => {
   it('assertVendorOwnership: malformed id → typed VendorNotFoundError (404), never a raw 500', async () => {
     const db = await freshDb()
     await expect(
-      assertVendorOwnership(db, { userId: USER_A }, MALFORMED),
+      assertVendorOwnership(db, { userId: USER_A, capabilities: [] }, MALFORMED),
     ).rejects.toSatisfy((e) => isVendorNotFoundError(e))
     await expect(
-      assertVendorOwnership(db, { userId: USER_A }, MALFORMED),
+      assertVendorOwnership(db, { userId: USER_A, capabilities: [] }, MALFORMED),
     ).rejects.toMatchObject({ code: 'VENDOR_NOT_FOUND', httpStatus: 404 })
   })
 
@@ -45,21 +45,21 @@ describe('secaudit-marketplace-malformed-id-no-leak', () => {
   it('setVendorCommissionRate: malformed id → typed VendorNotFoundError (admin + range gates pass first)', async () => {
     const db = await freshDb()
     await expect(
-      db.transaction((tx) => setVendorCommissionRate(tx, MALFORMED, ADMIN, 500)),
+      db.transaction((tx) => setVendorCommissionRate(tx, ADMIN, MALFORMED, 500)),
     ).rejects.toSatisfy((e) => isVendorNotFoundError(e))
   })
 
   it('approveVendor: malformed id → typed VendorNotFoundError (admin gate passes first)', async () => {
     const db = await freshDb()
     await expect(
-      db.transaction((tx) => approveVendor(tx, MALFORMED, ADMIN)),
+      db.transaction((tx) => approveVendor(tx, ADMIN, MALFORMED)),
     ).rejects.toSatisfy((e) => isVendorNotFoundError(e))
   })
 
   it('suspendVendor: malformed id → typed VendorNotFoundError (admin gate passes first)', async () => {
     const db = await freshDb()
     await expect(
-      db.transaction((tx) => suspendVendor(tx, MALFORMED, ADMIN)),
+      db.transaction((tx) => suspendVendor(tx, ADMIN, MALFORMED)),
     ).rejects.toSatisfy((e) => isVendorNotFoundError(e))
   })
 

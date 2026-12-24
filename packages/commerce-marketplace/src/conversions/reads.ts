@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gt, inArray, lt, or } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
-import type { ProgramActor } from '../programs/types.js'
+import type { Actor } from '@openprim/util/actor'
+import type { Caller } from '../caller.js'
 import { ProgramConversionError, safely } from './errors.js'
 import { conversionView, type ConversionRow } from './rows.js'
 import { programConversion } from './tables.js'
@@ -9,13 +10,13 @@ import type { ListProgramConversionsInput, ProgramConversion, ProgramConversionP
 import * as validate from './validate.js'
 
 /** Buyers and partners learn that a reward is held, and not which signals fired or how they were judged. */
-function viewFor(actor: ProgramActor, row: ConversionRow): ProgramConversion {
+function viewFor(actor: Caller, row: ConversionRow): ProgramConversion {
   const view = conversionView(row)
   if (actor.isAdmin) return view
   const held = view.reason === 'FRAUD_BLOCK' || view.reason === 'FRAUD_CONFIG_MISSING'
   return { ...view, signalCodes: [], reason: held ? 'FRAUD_HOLD' : view.reason }
 }
-export async function getProgramConversion<S extends ProgramConversionsSchema>(q: Querier<S>, actorInput: ProgramActor, conversionId: string): Promise<ProgramConversion | null> {
+export async function getProgramConversion<S extends ProgramConversionsSchema>(q: Querier<S>, actorInput: Actor, conversionId: string): Promise<ProgramConversion | null> {
   const actor = validate.actor(actorInput), id = validate.uuid(conversionId, 'conversionId')
   return safely(async () => {
     const [row] = await q.select().from(programConversion).where(and(eq(programConversion.id, id), actor.isAdmin ? undefined
@@ -23,7 +24,7 @@ export async function getProgramConversion<S extends ProgramConversionsSchema>(q
     return row ? viewFor(actor, row) : null
   })
 }
-export async function listProgramConversions<S extends ProgramConversionsSchema>(q: Querier<S>, actorInput: ProgramActor, input: ListProgramConversionsInput): Promise<ProgramConversionPage> {
+export async function listProgramConversions<S extends ProgramConversionsSchema>(q: Querier<S>, actorInput: Actor, input: ListProgramConversionsInput): Promise<ProgramConversionPage> {
   const actor = validate.actor(actorInput)
   validate.object(input, 'input')
   const ownerId = validate.uuid(input.ownerUserId, 'ownerUserId')

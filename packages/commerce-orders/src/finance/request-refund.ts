@@ -1,6 +1,6 @@
 import { and, eq, inArray } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
-import type { Actor } from '../types.js'
+import type { OrderActor } from '../types.js'
 import { orderLine, refundIntent } from '../schema.js'
 import { claimRefundIntentInTx } from '../returns/execute-refund.js'
 import { cumulativeRefundTargets } from './allocation.js'
@@ -12,7 +12,7 @@ import type { OrderFinanceRefund, OrderFinanceRefundItem, RequestOrderRefundInpu
 import * as validate from './validate.js'
 
 /** Claims both original order capacity and exact owned-item/tender capacity, without external effects. */
-export async function requestOrderRefund<S extends OrderFinanceSchema>(tx: PostgresTransaction<S>, actorValue: Actor, inputValue: RequestOrderRefundInput): Promise<OrderFinanceRefund> {
+export async function requestOrderRefund<S extends OrderFinanceSchema>(tx: PostgresTransaction<S>, actorValue: OrderActor, inputValue: RequestOrderRefundInput): Promise<OrderFinanceRefund> {
   getTransactionIdentity(tx)
   const actor = validate.actor(actorValue), input = validate.refundRequest(inputValue)
   const requestHash = await validate.hash({ actor, input })
@@ -77,7 +77,7 @@ export async function requestOrderRefund<S extends OrderFinanceSchema>(tx: Postg
     const now = await databaseNow(scoped)
     const [claimed] = await scoped.insert(orderFinanceRefund).values({ id: original.intentId, orderId: input.orderId,
       operationId: input.operationId, requestHash, actorUserId: actor.userId ?? null, actorVendorId: actor.vendorId ?? null,
-      actorIsAdmin: actor.isAdmin === true, currency: finance.currency, provider: externalMinor === 0n ? null : finance.provider,
+      actorIsAdmin: actor.isAdmin, currency: finance.currency, provider: externalMinor === 0n ? null : finance.provider,
       amountMinor, externalMinor, creditMinor, createdAt: now, updatedAt: now }).returning()
     integrity(claimed !== undefined)
     await scoped.insert(orderFinanceRefundItem).values(allocated.map((item, position) => ({ refundId: claimed.id, position, ...item })))

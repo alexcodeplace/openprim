@@ -1,7 +1,7 @@
 import { and, asc, eq } from 'drizzle-orm'
 import { getTransactionIdentity, type Querier, type PostgresTransaction } from '@openprim/db'
 import { assertPayoutRequest } from '@openprim/billing/payouts'
-import type { Actor } from '@openprim/commerce-orders'
+import type { Actor } from '@openprim/util/actor'
 import { sellerDestination, sellerDestinationCurrent, type MarketplaceSettlementSchema } from './schema.js'
 import type { SellerDestinationView, VerifiedSellerDestination } from './financial-types.js'
 import { ensureProfile, fromStorage, loadTerms, now, ownedVendor, vendorById } from './rows.js'

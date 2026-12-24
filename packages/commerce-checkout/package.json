@@ -71,7 +71,8 @@
     "@openprim/commerce-fulfillment": "workspace:^",
     "@openprim/commerce-orders": "workspace:^",
     "@openprim/db": "workspace:^",
-    "@openprim/tax": "workspace:^"
+    "@openprim/tax": "workspace:^",
+    "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
     "@cloudflare/workers-types": ">=4 <6",

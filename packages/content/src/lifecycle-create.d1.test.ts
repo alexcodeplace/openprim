@@ -3,7 +3,6 @@ import { sql, type SQLWrapper } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createD1Client, isD1BatchError } from '@openprim/db/sqlite/d1'
 import {
-  createContentEntry,
   defineContentStatus,
   defineContentType,
   prepareCreateContentEntryD1,
@@ -11,8 +10,9 @@ import {
   type ContentD1CreateDependencies,
   type ContentEntry,
 } from './index.js'
+import { createContentEntry } from './lifecycle.js'
 import { admin, bookType, lifecycleFixture, writeDeps } from './lifecycle.test-helpers.js'
-import { contentModelForwardMigrationSql } from './migrations/content-model.js'
+import { pushSchema } from './tables.js'
 
 const workers: Miniflare[] = []
 const stamp = '2026-08-23T06:00:00.000Z'
@@ -39,17 +39,11 @@ async function fixture(initial = 'draft') {
   workers.push(worker)
   const client = createD1Client(await worker.getD1Database('DB'))
   const base = [
-    `CREATE TABLE content_entries (id TEXT PRIMARY KEY, slug TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL,
-      body TEXT NOT NULL, status TEXT NOT NULL, visibility TEXT NOT NULL, published_at TEXT, author TEXT NOT NULL,
-      created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
-    'CREATE UNIQUE INDEX content_entries_type_slug_uq ON content_entries(type, slug)',
-    `CREATE TABLE content_terms (id TEXT PRIMARY KEY, taxonomy TEXT NOT NULL, slug TEXT NOT NULL, name TEXT NOT NULL,
-      parent_id TEXT, depth INTEGER NOT NULL)`,
-    'CREATE TABLE content_entry_terms (entry_id TEXT NOT NULL, term_id TEXT NOT NULL, PRIMARY KEY(entry_id, term_id))',
     'CREATE TABLE setup_outbox (id TEXT PRIMARY KEY, operation_id TEXT NOT NULL, kind TEXT NOT NULL, entry_id TEXT NOT NULL)',
     'CREATE TABLE active_creators (id TEXT PRIMARY KEY)',
   ]
-  for (const statement of [...base, ...contentModelForwardMigrationSql('d1')]) await client.execute(sql.raw(statement))
+  await pushSchema(client as never)
+  for (const statement of base) await client.execute(sql.raw(statement))
   const addStatus = async (key: string) => {
     const definition = defineContentStatus({ ...draft, key, label: key })
     await client.execute(sql`INSERT INTO content_status_definitions
@@ -61,7 +55,7 @@ async function fixture(initial = 'draft') {
     (key, origin, version, active, current_revision, canonical_hash, definition, created_at, updated_at)
     VALUES ('book', 'code', 1, 1, 1, 'book-hash', ${JSON.stringify(definition)}, ${stamp}, ${stamp})`)
   await addStatus(initial)
-  await client.execute(sql`INSERT INTO content_terms VALUES ('topic-1', 'topic', 'news', 'News', NULL, 0)`)
+  await client.execute(sql`INSERT INTO content_terms (id, taxonomy, slug, name, parent_id, depth) VALUES ('topic-1', 'topic', 'news', 'News', NULL, 0)`)
   await client.execute(sql`INSERT INTO active_creators VALUES (${admin.id})`)
   return { client, addStatus }
 }
@@ -226,7 +220,7 @@ describe('prepareCreateContentEntryD1', () => {
     const lateFailure = await prepareCreateContentEntryD1(client, delegated, admin, {
       ...guarded,
       async prepareEffects(db, events) {
-        return [...await deps.prepareEffects(db, events), db.prepare(sql`SELECT json_extract('not-json', '$')`)]
+        return [...await deps.prepareEffects!(db, events), db.prepare(sql`SELECT json_extract('not-json', '$')`)]
       },
     })
     await expect(client.batch(lateFailure.items)).rejects.toSatisfy(isD1BatchError)

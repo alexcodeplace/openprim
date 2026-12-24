@@ -31,7 +31,6 @@ export { reviveOrder, reviveOrderPage } from './revive.js'
 
 // Core types re-exported so consumers import from one place (§2 — sibling never redefines them).
 export type {
-  Actor,
   BuyerRef,
   Order,
   OrderLine,

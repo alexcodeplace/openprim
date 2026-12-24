@@ -3,6 +3,7 @@ import { stripe } from '@openprim/billing/stripe'
 import type { TransactionalDatabase } from '@openprim/db'
 import { appendEntry, ledgerEntries, ledgerSchema } from '@openprim/ledger'
 import { asc, sql } from 'drizzle-orm'
+import { system } from '@openprim/util/actor'
 import { claimForCharge } from '../claim-for-charge.js'
 import { createOrder } from '../create-order.js'
 import { markPaid } from '../mark-paid.js'
@@ -14,7 +15,7 @@ import type { RefundPort } from './types.js'
 export const schema = { ...ordersSchema, ...ledgerSchema }
 export type Db = TransactionalDatabase<typeof schema>
 export const ledger: LedgerSeam = { appendEntry: appendEntry as LedgerSeam['appendEntry'] }
-const admin = { isAdmin: true }
+const admin = system
 
 export async function createLedgerTable(db: Pick<Db, 'execute'>) {
   await db.execute(sql`CREATE TABLE IF NOT EXISTS ledger_entries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), delta bigint NOT NULL,
@@ -70,7 +71,7 @@ export async function paidOrder(db: Db, options: { chargeKey?: null } = {}) {
   await confirmSettlement(chargeKey, { amount: 10000, currency: 'EUR' }, { ledger, db })
 
   const refund = (port: RefundPort) =>
-    executeRefund(db, order.id, [{ orderLineId: order.lines[0]!.id, qty: 1, amount: 6000n }], port, admin, { operationId: 'form-1', lookup: provider })
+    executeRefund(db, admin, order.id, [{ orderLineId: order.lines[0]!.id, qty: 1, amount: 6000n }], port, { operationId: 'form-1', lookup: provider })
   const refundId = () => refunds[0]!.id
   const oldKeys = {
     shop: () => `refund:${payment.id}:${refundId()}`,

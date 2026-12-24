@@ -43,13 +43,13 @@ describe('setVendorCommissionRate', () => {
     const before = created.commissionBps
 
     await expect(
-      db.transaction((tx) => setVendorCommissionRate(tx, created.id, { userId: USER_A }, 500)),
+      db.transaction((tx) => setVendorCommissionRate(tx, { userId: USER_A, capabilities: [] }, created.id, 500)),
     ).rejects.toSatisfy((e) => isVendorAuthorizationError(e))
 
     const [unchanged] = await db.select().from(vendor).where(eq(vendor.id, created.id))
     expect(unchanged?.commissionBps).toBe(before)
 
-    await db.transaction((tx) => setVendorCommissionRate(tx, created.id, ADMIN, 500))
+    await db.transaction((tx) => setVendorCommissionRate(tx, ADMIN, created.id, 500))
 
     const [updated] = await db.select().from(vendor).where(eq(vendor.id, created.id))
     expect(updated?.commissionBps).toBe(500)
@@ -66,10 +66,10 @@ describe('setVendorCommissionRate', () => {
     // integer() column would otherwise truncate silently.
     for (const bps of [-1, 10001, 250.5, Number.NaN]) {
       await expect(
-        db.transaction((tx) => setVendorCommissionRate(tx, created.id, ADMIN, bps)),
+        db.transaction((tx) => setVendorCommissionRate(tx, ADMIN, created.id, bps)),
       ).rejects.toSatisfy((e) => isCommissionRateError(e))
       await expect(
-        db.transaction((tx) => setVendorCommissionRate(tx, created.id, ADMIN, bps)),
+        db.transaction((tx) => setVendorCommissionRate(tx, ADMIN, created.id, bps)),
       ).rejects.toBeInstanceOf(CommissionRateError)
     }
 

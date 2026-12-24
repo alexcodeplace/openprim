@@ -8,9 +8,9 @@ import { enrollAffiliate, getAffiliateEnrollment, setAffiliateEnrollmentStatus, 
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
 
 const schema = programsDbSchema
-const owner = { userId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }
-const stranger = { userId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }
-const admin = { userId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', isAdmin: true }
+const owner = { userId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', capabilities: [] }
+const stranger = { userId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', capabilities: [] }
+const admin = { userId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }
 const visitorRef = 'a_native_proof_visitor_reference_12345'
 const harness = await startNativeProofDatabase(schema, async db => {
   await db.execute(sql`CREATE TABLE affiliate_enrollments (

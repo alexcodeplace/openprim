@@ -1,7 +1,6 @@
 /**
  * The last part of an address, made from a title: "What's new?" becomes "whats-new". Letters of every script stay, accents
- * on Latin letters go. A title without letters or numbers gives an empty text. `put` takes only a-z, 0-9 and "-" in a slug;
- * `createContentEntry` takes every script.
+ * on Latin letters go. A title without letters or numbers gives an empty text.
  */
 export function slugFrom(title: string, maxLength = 80): string {
   const slug = title

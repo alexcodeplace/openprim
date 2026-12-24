@@ -2,6 +2,7 @@ import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
 import { order } from '@openprim/commerce-orders'
 import { eq } from 'drizzle-orm'
 import { getManualShipment } from '../manual.js'
+import { system } from '@openprim/util/actor'
 import type { PurchaseDbSchema } from './schema.js'
 import type { PurchaseComposition, PurchaseSellerFacts, PurchaseSettlementFacts } from './types.js'
 import { integrity, safely } from './errors.js'
@@ -27,7 +28,7 @@ export async function readPurchaseSettlementSource<S extends PurchaseDbSchema>(t
       integrity(delivery !== undefined)
       let confirmedAt: Date | null = null, confirmationRef: string | null = null
       if (delivery.shipmentId !== null) {
-        const actual = await getManualShipment(scoped, { userId: row.buyerUserId, isAdmin: true }, delivery.shipmentId)
+        const actual = await getManualShipment(scoped, system, delivery.shipmentId)
         integrity(actual.shipment.orderId === row.orderId && actual.vendorId === vendorId
           && v.serialize([...actual.shipment.lineIds].sort()) === v.serialize(lines.map(line => line.orderLineId).sort()))
         if (actual.confirmedAt !== null) {

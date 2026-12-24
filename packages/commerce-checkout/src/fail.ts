@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { failOrder, getOrderById, order as orderTable, type OrdersSchema } from '@openprim/commerce-orders'
 import type { PostgresTransaction } from '@openprim/db'
+import { system } from '@openprim/util/actor'
 import type { CheckoutDeps } from './types.js'
 
 /**
@@ -19,7 +20,7 @@ export async function failInTransaction<S extends OrdersSchema>(
   if (!row || row.managed || row.status !== 'charging') return false
   const ordersTx = tx as unknown as PostgresTransaction<OrdersSchema>
   await failOrder(ordersTx, orderId, reason)
-  const order = await getOrderById(ordersTx, orderId, { isAdmin: true })
+  const order = await getOrderById(ordersTx, system, orderId)
   if (order) await deps.onFail?.(tx, order)
   return true
 }

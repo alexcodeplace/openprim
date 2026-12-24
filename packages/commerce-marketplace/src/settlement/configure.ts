@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
-import type { Actor } from '@openprim/commerce-orders'
+import type { Actor } from '@openprim/util/actor'
 import { saveCommissionRate } from '../commission.js'
 import { sellerProfile, sellerTerms, sellerTermRule, sellerService, type MarketplaceSettlementSchema } from './schema.js'
 import { ensureProfile, loadTerms, now, ownedVendor, profileView, vendorById } from './rows.js'
@@ -38,7 +38,7 @@ export async function configureSellerShipping<S extends MarketplaceSettlementSch
 
 export async function configureSellerTerms<S extends MarketplaceSettlementSchema>(tx: PostgresTransaction<S>, actorInput: Actor, value: ConfigureSellerTermsInput): Promise<SellerTerms> {
   getTransactionIdentity(tx)
-  const actor = v.admin(actorInput), input = v.terms(value), requestHash = await v.hash({ actorUserId: actor.userId, input })
+  const actor = v.staff(actorInput), input = v.terms(value), requestHash = await v.hash({ actorUserId: actor.userId, input })
   return safely(() => tx.transaction(async scoped => {
     const seller = await vendorById(scoped, input.vendorId, true)
     if (!seller) throw new SellerSettlementError('SELLER_NOT_FOUND')

@@ -3,7 +3,7 @@ import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core'
 import { isForbiddenTransferCredential } from './transfer-credentials.js'
 import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/sqlite/d1'
 import { resolveRequiredContentCapabilities, type ContentPrincipal } from './authz.js'
-import { canonicalContentMigrationHash } from './migrations/content-model.js'
+import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { normalizeContentTypeDefinition, type ContentTypeCapabilities, type ContentTypeDefinition } from './registry.js'
 import { normalizeContentStatusDefinition, type ContentStatusDefinition } from './status.js'
 import { lockContentDefinitions } from './rows.js'
@@ -63,7 +63,6 @@ export interface ContentPublishedReversePlan {readonly reversePlanHash:string;re
 export interface ContentPublishedReverseCommand extends ContentImportCommand {readonly expectedReversePlanHash:string;readonly expectedPublishedCorpusVersion:string}
 export type ContentImportErrorCode='validation'|'authorization'|'conflict'|'stale-plan'|'stale-journal'|'integrity'|'limit'
 export class ContentImportError extends Error {override readonly name='ContentImportError';constructor(readonly code:ContentImportErrorCode,readonly detail:string,readonly field?:string){super(`content import ${code}: ${detail}${field?` (${field})`:''}`)}}
-export function isContentImportError(error:unknown):error is ContentImportError{if(typeof error!=='object'||error===null)return false;const value=error as Record<string,unknown>;return value.name==='ContentImportError'&&typeof value.message==='string'&&typeof value.detail==='string'&&(value.field===undefined||typeof value.field==='string')&&['validation','authorization','conflict','stale-plan','stale-journal','integrity','limit'].includes(String(value.code))}
 const fail=(code:ContentImportErrorCode,detail:string,field?:string):never=>{throw new ContentImportError(code,detail,field)}
 function required<T>(value:T,code:ContentImportErrorCode,detail:string):Exclude<T,undefined>{if(value===undefined)fail(code,detail);return value as Exclude<T,undefined>}
 
@@ -329,7 +328,7 @@ export async function planContentImport(tx:ContentImportReadDb,authorization:Con
 }
 /** The plan, and what it was made from. Both ways to start an import derive it again, because a plan can come from outside. */
 async function derivePlan(tx:ContentImportReadDb,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,input:{scope:ContentImportScope;conflictPolicy:ContentImportConflictPolicy}):Promise<{plan:ContentImportPlan;corpus:ContentDestinationCorpusSnapshot}>{
-  const scope=stableScope(input.scope)
+  const scope='prepare' in tx?assertD1Scope(input.scope):stableScope(input.scope)
   if(input.conflictPolicy!=='reject'&&input.conflictPolicy!=='preserve'&&input.conflictPolicy!=='mappedReplacement')fail('validation','invalid conflict policy','conflictPolicy')
   const conservative=conservativeAuthority(scope)
   const firstPolicy=await assertImportAuthorized(tx,authorization,principal,'plan',{scope,requiredAuthority:conservative})
@@ -433,12 +432,6 @@ async function derivePlan(tx:ContentImportReadDb,authorization:ContentImportAuth
   const counts=Object.freeze({types:parsed.types.length,statuses:parsed.statuses.length,taxonomies:parsed.taxonomies.length,terms:parsed.terms.length,entries:parsed.entries.length,revisions:parsed.revisions.length,...(protectedEntries?{locked:protectedEntries}:{})})
   const rest:Omit<ContentImportPlan,'planHash'>={manifestHash:parsed.manifestHash,destinationCorpusVersion:destination,authorizationPolicyVersion:policy,scope,conflictPolicy:input.conflictPolicy,requiredAuthority,counts,mappings:frozenMappings,conflicts:Object.freeze(conflicts),estimatedBytes:bytes.byteLength}
   return {plan:Object.freeze({planHash:await canonicalContentMigrationHash(planMaterial(rest)),...rest}),corpus:corpus.own}
-}
-
-/** Plan a native D1 import after enforcing its single-statement scope ceiling before authorization or reads. */
-export async function planContentImportD1(db:ContentImportReadDb,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,input:{scope:ContentImportScope;conflictPolicy:ContentImportConflictPolicy}):Promise<ContentImportPlan>{
-  const scope=assertD1Scope(input.scope)
-  return planContentImport(db,authorization,principal,bundle,{...input,scope})
 }
 
 function authorizationInputFromPlan(plan:ContentImportPlan):ContentImportAuthorizationInput{return Object.freeze({scope:plan.scope,requiredAuthority:plan.requiredAuthority,expectedPolicyVersion:plan.authorizationPolicyVersion})}
@@ -907,7 +900,7 @@ async function readRetainedLedger(db:Pick<D1Client<ContentSchema>,'execute'>,ses
 }
 
 /** Predict the exact semantic corpus hash produced by publishing a retained staged ledger. */
-export async function predictPublishedContentImportCorpus(
+async function predictPublishedContentImportCorpus(
   db:Pick<D1Client<ContentSchema>,'execute'>,
   session:ContentImportSession,
 ):Promise<string>{

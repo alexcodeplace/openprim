@@ -12,6 +12,7 @@ export default defineConfig(
       '@openprim/db',
       '@openprim/commerce-orders',
       'drizzle-orm',
+      '@openprim/util',
     ],
   }),
 )

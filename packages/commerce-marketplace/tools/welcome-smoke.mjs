@@ -18,7 +18,7 @@ resetFraudAdapterRegistrationForTest()
 const harness = await startNativeProofDatabase(schema, prepareWelcome)
 const { db, pool } = harness
 let interleavings = 0
-const issue = (database, subject, config = policy()) => database.transaction(tx => issueReferralWelcome(tx, deps, { userId: subject }, { userId: subject, policy: config }))
+const issue = (database, subject, config = policy()) => database.transaction(tx => issueReferralWelcome(tx, deps, { userId: subject, capabilities: [] }, { userId: subject, policy: config }))
 const review = (database, admin, grant, operationId, action = 'retry', reason = 'Verified original registration') => database.transaction(tx => reviewReferralWelcome(tx, deps, admin, { grantId: grant.id, operationId, action, reason }))
 async function waitBlocked(pids, blocker) {
   const deadline = performance.now() + 5000
@@ -68,7 +68,7 @@ async function redeem(tx, checkoutId, code) {
     lineId: line.lineId, unitPrice: BigInt(line.netMinor), qty: 1, vendorId: line.vendorId, productId: line.productId })) } })
 }
 try {
-  const referrer = await addUser(db), admin = { userId: await addUser(db), isAdmin: true }, seller = await addUser(db)
+  const referrer = await addUser(db), admin = { userId: await addUser(db), capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }, seller = await addUser(db)
   let primary
   {
     const source = await register(db, referrer)
@@ -113,7 +113,7 @@ try {
     assert.deepEqual(await review(db, admin, held, 'still-unavailable'), firstReview)
     assert.equal((await pool.query('SELECT count(*)::integer AS n FROM affiliate_welcome_review WHERE grant_id=$1', [held.id])).rows[0].n, 2)
     assert.equal((await pool.query('SELECT count(*)::integer AS n FROM promo_recipient WHERE user_id=$1', [source.userId])).rows[0].n, 1)
-    await assert.rejects(review(db, { userId: referrer, isAdmin: true }, held, 'cleared'), error => error.code === 'WELCOME_CONFLICT')
+    await assert.rejects(review(db, { userId: referrer, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }, held, 'cleared'), error => error.code === 'WELCOME_CONFLICT')
   }
   {
     const source = await register(db, referrer)
@@ -172,12 +172,12 @@ try {
     }
     assert.equal((await issue(db, source.userId)).incentiveState, 'issued')
   }
-  assert.equal(await getReferralWelcome(db, { userId: referrer }, { userId: primary.userId, programKey: 'friends' }), null)
-  await assert.rejects(db.transaction(tx => issueReferralWelcome(tx, deps, { userId: referrer }, { userId: primary.userId, policy: policy() })), error => error.code === 'WELCOME_NOT_FOUND')
+  assert.equal(await getReferralWelcome(db, { userId: referrer, capabilities: [] }, { userId: primary.userId, programKey: 'friends' }), null)
+  await assert.rejects(db.transaction(tx => issueReferralWelcome(tx, deps, { userId: referrer, capabilities: [] }, { userId: primary.userId, policy: policy() })), error => error.code === 'WELCOME_NOT_FOUND')
   await pushWelcomeSchema(db)
-  assert.deepEqual(await getReferralWelcome(db, { userId: primary.userId }, { userId: primary.userId, programKey: 'friends' }), primary)
+  assert.deepEqual(await getReferralWelcome(db, { userId: primary.userId, capabilities: [] }, { userId: primary.userId, programKey: 'friends' }), primary)
   // Isolating suite state must never disable the actual admission burst guard.
-  const burstLink = await db.transaction(tx => createProgramLink(tx, { userId: referrer }, {
+  const burstLink = await db.transaction(tx => createProgramLink(tx, { userId: referrer, capabilities: [] }, {
     operationId: 'admission-burst-proof', programKey: 'friends', kind: 'referral', targetPath: '/welcome',
   }))
   for (let index = 0; index < 11; index++) {

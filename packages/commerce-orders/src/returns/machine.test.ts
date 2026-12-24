@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { system } from '@openprim/util/actor'
 import { isReturnTransitionError } from '../errors.js'
 import { applyReturnEvents, decideReturn } from './machine.js'
 import type { ReturnState } from './types.js'
@@ -57,7 +58,7 @@ describe('decideReturn', () => {
     const events = decideReturn(baseState('approved'), {
       type: 'admin.override',
       to: 'in_transit',
-      actor: { isAdmin: true },
+      actor: system,
     })
     expect(applyReturnEvents('approved', events)).toBe('in_transit')
   })
@@ -81,7 +82,7 @@ describe('decideReturn', () => {
         decideReturn(baseState(from), {
           type: 'admin.override',
           to: 'refunded',
-          actor: { isAdmin: true },
+          actor: system,
         }),
       ).toEqual([{ type: 'return.refunded' }])
     }
@@ -92,7 +93,7 @@ describe('decideReturn', () => {
       decideReturn(baseState('approved'), {
         type: 'admin.override',
         to: 'rejected',
-        actor: { isAdmin: true },
+        actor: system,
       }),
     ).toEqual([{ type: 'return.overridden', to: 'rejected' }])
 
@@ -100,7 +101,7 @@ describe('decideReturn', () => {
       decideReturn(baseState('in_transit'), {
         type: 'admin.override',
         to: 'rejected',
-        actor: { isAdmin: true },
+        actor: system,
       }),
     ).toEqual([{ type: 'return.overridden', to: 'rejected' }])
   })

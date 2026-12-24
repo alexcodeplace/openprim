@@ -29,7 +29,7 @@ await adjustBalance(tx, user, { userId, key: ticketId, amountMinor: -500n, memo:
   commission is on hold, it comes off that. When the money is spent already, a debt stays, and the next commissions pay it first.
 - A refund of a part takes back what you say, and never more than is left of the commission.
 - Did one purchase give a commission and a reward? Call `reverseCommission` for each, with the same `refundId` and its `entryType`.
-- Does an order fail that was paid with `spendBalance`? Give the money back with `adjustBalance`, once per order through its `key`, and use
+- Does an order fail that was paid with `spendBalance`? Give the money back with `adjustBalance`, as `system` in your webhook, once per order through its `key`, and use
   a new `purchaseId` for the next order.
 - What you add with `adjustBalance` can be spent, but not paid out.
 

@@ -1,24 +1,17 @@
-import type {
-  ContentEntry,
-  ContentInput,
-  ContentVisibility,
-  EntityRef,
-  ListQuery,
-} from '@openprim/content'
+import type { ContentEntry, ContentUpdatePatch, ContentWriteInput, EntryList, EntryQuery } from '@openprim/content'
 
-/**
- * Injected data seam for browser-side content authoring.
- * The consumer wires each method to its authenticated API route — identity is server-derived.
- */
+/** Your routes, as the screens call them. Each route finds out itself who is asking, and calls the function of the same name. */
 export interface ContentClient {
-  list(query?: ListQuery): Promise<ContentEntry[]>
-  getBySlug(type: string, slug: string): Promise<ContentEntry | null>
-  put(input: ContentInput): Promise<ContentEntry>
-  publish(id: string): Promise<EntityRef>
-  schedule(id: string, at: string): Promise<EntityRef>
-  unpublish(id: string): Promise<EntityRef>
-  setVisibility(id: string, visibility: ContentVisibility): Promise<EntityRef>
-  trash(id: string): Promise<EntityRef>
-  restore(id: string): Promise<EntityRef>
-  remove(id: string): Promise<EntityRef>
+  /** `listEntries` */
+  list(query?: EntryQuery): Promise<EntryList>
+  /** `createEntry` */
+  create(input: ContentWriteInput): Promise<ContentEntry>
+  /** `updateEntry`. `version` is the `updatedAt` of the entry that was on the screen. */
+  update(id: string, patch: ContentUpdatePatch, options: { version: Date }): Promise<ContentEntry>
+  publish(id: string): Promise<ContentEntry>
+  schedule(id: string, at: Date): Promise<ContentEntry>
+  unpublish(id: string): Promise<ContentEntry>
+  trash(id: string): Promise<ContentEntry>
+  restore(id: string): Promise<ContentEntry>
+  remove(id: string): Promise<void>
 }
