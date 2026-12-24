@@ -38,6 +38,21 @@ Set them in your CSS. The buttons, lists and tabs make their shades from them, a
 
 Pages follow the light or dark setting of the system. `<html data-mode="light">` or `<html data-mode="dark">` decides it. For a color that differs between the two, write `light-dark(#0e5a52, #7fd6c2)`. All names are in the README of [`@openprim/ui-tokens`](https://www.npmjs.com/package/@openprim/ui-tokens).
 
+To let people choose, put `<ColorModeToggle />` on the page, and `colorModeScript` into the head. The browser remembers it, and the page never flashes in the other colors:
+
+```astro
+---
+import { ColorModeToggle } from '@openprim/ui-primitives'
+import { colorModeScript } from '@openprim/ui-tokens'
+---
+<head>
+  <script is:inline set:html={colorModeScript}></script>
+</head>
+<body>
+  <ColorModeToggle client:load />
+</body>
+```
+
 A `className` on a `Button` or a `DialogContent` wins over its own looks: `<Button className="rounded-full">`.
 
 ## Fields

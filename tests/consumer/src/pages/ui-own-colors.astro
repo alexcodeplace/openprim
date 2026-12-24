@@ -1,12 +1,14 @@
 ---
 import '../styles/palette-picker.css'
-import { Button, Checkbox } from '@openprim/ui-primitives'
+import { Button, Checkbox, ColorModeToggle } from '@openprim/ui-primitives'
+import { colorModeScript } from '@openprim/ui-tokens'
 ---
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Your own colors</title>
+    <script is:inline set:html={colorModeScript}></script>
     <style is:inline>:root { --openprim-color-accent: #b5461f; }</style>
   </head>
   <body>
@@ -17,6 +19,7 @@ import { Button, Checkbox } from '@openprim/ui-primitives'
       <Button tone="accent" className="rounded-full px-8">Round</Button>
       <Button tone="danger">Delete</Button>
       <Checkbox label="News" defaultChecked />
+      <ColorModeToggle client:load />
     </main>
   </body>
 </html>
