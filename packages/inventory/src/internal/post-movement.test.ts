@@ -332,7 +332,8 @@ describe('postMovement concurrency (real Postgres)', () => {
     const [one, two] = await Promise.all([1, 2].map(() => reverseMovement(db, { tenantId: TENANT_ID, holderRef })))
     expect(one?.map(({ movement }) => movement.id)).toEqual(two?.map(({ movement }) => movement.id))
     const { qty, value } = await getValuation(db, { ...position, asOf: new Date('2100-01-01T00:00:00.000Z') })
-    expect([Number(qty), Number(value)]).toEqual([10, 50])
+    // Two of the oldest ones went out, or two at the average.
+    expect([Number(qty), Number(value)]).toEqual([10, method === 'fifo' ? 140 : 125])
   })
 
   it.each(['fifo', 'weighted_average'] as const)('two deliveries at once cover a sale that waits for its goods once, %s', async (method) => {

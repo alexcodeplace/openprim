@@ -88,6 +88,8 @@ async function shop(method: 'fifo' | 'weighted_average') {
         holderRef: 'transfer',
         occurredAt: at(hour),
       }),
+    adjust: (qtyDelta: number, unitCost: number | undefined, hour: number, holderRef: string) =>
+      postAdjustment(db, { ...item, locationId: LOCATION_A, qtyDelta, unitCost, holderRef, reason: 'wrong price', occurredAt: at(hour) }),
     writeOff: (qty: number, hour: number) =>
       postAdjustment(db, { ...item, locationId: LOCATION_A, qtyDelta: -qty, reason: 'broken', occurredAt: at(hour) }),
     count: (countedQty: number, hour: number) =>
@@ -306,15 +308,53 @@ describe.each(['fifo', 'weighted_average'] as const)('cost of goods and value of
     expect(await books()).toEqual({ cogs: 0, stock: 45 })
   })
 
-  it('a receipt with a wrong price is gone when it is reversed', async () => {
-    const { receive, count, reverse, books } = await shop(method)
+  it('a reversed receipt goes out at the cost of the oldest goods, or at the average', async () => {
+    const { receive, reverse, books } = await shop(method)
     await receive(LOCATION_A, 10, 5, 8)
     await receive(LOCATION_A, 2, 50, 9, 'mistake')
     await reverse('mistake')
-    expect(await books()).toEqual({ cogs: 0, stock: 50 })
-    // The wrong price isn't the last known one either.
-    await count(11, 10)
-    expect(await books()).toEqual({ cogs: 0, stock: 55 })
+    expect(await books()).toEqual({ cogs: 0, stock: method === 'fifo' ? 140 : 125 })
+  })
+
+  it('a wrong price is gone when what is left is taken out and booked in again', async () => {
+    const { receive, sell, adjust, books } = await shop(method)
+    await receive(LOCATION_A, 12, 50, 8)
+    await sell(LOCATION_A, 2, 9)
+    await adjust(-10, undefined, 10, 'price-out')
+    await adjust(10, 5, 10, 'price-in')
+    // What was sold keeps its cost.
+    expect(await books()).toEqual({ cogs: 100, stock: 50 })
+  })
+
+  it('goods that were moved before their receipt was reversed are no sale', async () => {
+    const { receive, transfer, reverse, books, stockIn } = await shop(method)
+    await receive(LOCATION_A, 4, 50, 8, 'mistake')
+    await transfer(4, 9)
+    await reverse('mistake')
+    await receive(LOCATION_A, 4, 5, 10)
+    expect(await books()).toEqual({ cogs: 0, stock: 200 })
+    expect([await stockIn(LOCATION_A), await stockIn(LOCATION_B)]).toEqual([0, 200])
+  })
+
+  it('goods that were written off before their receipt was reversed are no sale', async () => {
+    const { receive, writeOff, reverse, books } = await shop(method)
+    await receive(LOCATION_A, 4, 50, 8, 'mistake')
+    await writeOff(4, 9)
+    await reverse('mistake')
+    await receive(LOCATION_A, 4, 5, 10)
+    expect(await books()).toEqual({ cogs: 0, stock: 0 })
+  })
+
+  it('what version 0.1.7 corrected for a reversed receipt stays out of the cost of goods', async () => {
+    const { db, receive, sell, books } = await shop(method)
+    await receive(LOCATION_A, 4, 50, 8, 'mistake')
+    await sell(LOCATION_A, 3, 9)
+    await db.execute(sql`
+      INSERT INTO stock_movement (tenant_id, item_id, location_id, occurred_at, id, kind, qty_delta, unit_cost, cogs_amount, holder_ref)
+      VALUES (${TENANT_ID}::uuid, ${AVG_ITEM_ID}::uuid, ${LOCATION_A}::uuid, '2026-07-04T10:00:00Z', ${crypto.randomUUID()}::uuid,
+              'adjust', 0, 5, -180, ${`mistake:reversed:trueup:${crypto.randomUUID()}:q:4`})
+    `)
+    expect((await books()).cogs).toBe(150)
   })
 
   it('the first receipt can be reversed and posted again with the right price', async () => {
@@ -327,25 +367,14 @@ describe.each(['fifo', 'weighted_average'] as const)('cost of goods and value of
     expect(await books()).toEqual({ cogs: 10, stock: 5 })
   })
 
-  it('a sale gets the cost of the other goods when the receipt that it took from is reversed', async () => {
-    const { receive, sell, reverse, books } = await shop(method)
-    await receive(LOCATION_A, 2, 50, 8, 'mistake')
-    await receive(LOCATION_A, 10, 5, 9)
-    await sell(LOCATION_A, 6, 10, 'sale')
-    await reverse('mistake')
-    expect(await books()).toEqual({ cogs: 30, stock: 20 })
-    await reverse('sale')
-    expect(await books()).toEqual({ cogs: 0, stock: 50 })
-  })
-
   it('goods that are missing after a reversed receipt get the cost of the next ones', async () => {
     const { receive, sell, reverse, books } = await shop(method)
     await receive(LOCATION_A, 10, 5, 8)
     await receive(LOCATION_A, 2, 50, 9, 'mistake')
     await sell(LOCATION_A, 12, 10)
     await reverse('mistake')
-    // Ten for 5 each, and two that are missing, with the same price as a guess.
-    expect(await books()).toEqual({ cogs: 60, stock: -10 })
+    // Two are missing now, and the price of the last goods is the guess.
+    expect(await books()).toEqual({ cogs: 150, stock: -100 })
     await receive(LOCATION_A, 2, 6, 11)
     expect(await books()).toEqual({ cogs: 62, stock: 0 })
   })
@@ -355,30 +384,9 @@ describe.each(['fifo', 'weighted_average'] as const)('cost of goods and value of
     await sell(LOCATION_A, 3, 8)
     await receive(LOCATION_A, 5, 50, 9, 'mistake')
     await reverse('mistake')
-    expect(await books()).toEqual({ cogs: 0, stock: 0 })
+    expect(await books()).toEqual({ cogs: 150, stock: -150 })
     await receive(LOCATION_A, 5, 7, 10)
     expect(await books()).toEqual({ cogs: 21, stock: 14 })
-  })
-
-  it('goods that were moved lose the wrong price, too', async () => {
-    const { receive, transfer, sell, reverse, books, stockIn } = await shop(method)
-    await receive(LOCATION_A, 2, 50, 8, 'mistake')
-    await receive(LOCATION_A, 10, 5, 9)
-    await transfer(4, 10)
-    await sell(LOCATION_B, 3, 11)
-    await reverse('mistake')
-    expect(await books()).toEqual({ cogs: 15, stock: 35 })
-    expect([await stockIn(LOCATION_A), await stockIn(LOCATION_B)]).toEqual([30, 5])
-  })
-
-  it('all goods of a wrong receipt were moved, and the right one is there before it is reversed', async () => {
-    const { receive, transfer, reverse, books, stockIn } = await shop(method)
-    await receive(LOCATION_A, 4, 50, 8, 'mistake')
-    await transfer(4, 9)
-    await receive(LOCATION_A, 4, 5, 10)
-    await reverse('mistake')
-    expect(await books()).toEqual({ cogs: 0, stock: 20 })
-    expect([await stockIn(LOCATION_A), await stockIn(LOCATION_B)]).toEqual([0, 20])
   })
 
   it('a receipt is back when its reversal is reversed', async () => {
@@ -387,31 +395,10 @@ describe.each(['fifo', 'weighted_average'] as const)('cost of goods and value of
     await receive(LOCATION_A, 2, 50, 9, 'right after all')
     await sell(LOCATION_A, 6, 10)
     await reverse('right after all')
-    expect(await books()).toEqual({ cogs: 30, stock: 20 })
-    await reverse('right after all:reversed')
     // Fifo sold six of the ten for 5. The average of all twelve is 12.5.
+    expect(await books()).toEqual(method === 'fifo' ? { cogs: 30, stock: 110 } : { cogs: 75, stock: 50 })
+    await reverse('right after all:reversed')
     expect(await books()).toEqual(method === 'fifo' ? { cogs: 30, stock: 120 } : { cogs: 75, stock: 75 })
-  })
-
-  it('two wrong receipts can be reversed', async () => {
-    const { receive, sell, reverse, books } = await shop(method)
-    await receive(LOCATION_A, 2, 50, 8, 'first')
-    await receive(LOCATION_A, 10, 5, 9)
-    await receive(LOCATION_A, 3, 70, 10, 'second')
-    await sell(LOCATION_A, 8, 11)
-    await reverse('second')
-    await reverse('first')
-    expect(await books()).toEqual({ cogs: 40, stock: 10 })
-  })
-
-  it('goods that came back from a sale lose the wrong price, too', async () => {
-    const { receive, sell, reverse, books } = await shop(method)
-    await receive(LOCATION_A, 10, 5, 8)
-    await receive(LOCATION_A, 2, 50, 9, 'mistake')
-    await sell(LOCATION_A, 12, 10, 'sale')
-    await reverse('sale')
-    await reverse('mistake')
-    expect(await books()).toEqual({ cogs: 0, stock: 50 })
   })
 
   it('goods that a count found missing count until the count is reversed', async () => {
@@ -441,26 +428,22 @@ describe.each(['fifo', 'weighted_average'] as const)('cost of goods and value of
 })
 
 describe('fifo', () => {
+  it('counts extra goods at the price of the last ones that were not reversed', async () => {
+    const { receive, sell, reverse, count, books } = await shop('fifo')
+    await receive(LOCATION_A, 10, 5, 8)
+    await sell(LOCATION_A, 10, 9)
+    await receive(LOCATION_A, 2, 50, 10, 'mistake')
+    await reverse('mistake')
+    await count(1, 11)
+    expect(await books()).toEqual({ cogs: 50, stock: 5 })
+  })
+
   it('sells the goods first that were posted first when they came at the same moment', async () => {
     const { receive, sell, books } = await shop('fifo')
     await receive(LOCATION_A, 5, 3, 8)
     await receive(LOCATION_A, 5, 9, 8)
     for (const hour of [9, 10]) await sell(LOCATION_A, 2, hour)
     expect(await books()).toEqual({ cogs: 12, stock: 48 })
-  })
-
-  it('reverses a receipt at the cost of the oldest goods when the saved stock is not what the movements say', async () => {
-    const { db, receive, reverse, books } = await shop('fifo')
-    await receive(LOCATION_A, 10, 5, 8)
-    await receive(LOCATION_A, 2, 50, 9, 'mistake')
-    // Somebody took the two newest ones instead of the oldest.
-    await db.execute(sql`UPDATE stock_cost_layer SET qty_remaining = 0 WHERE unit_cost = 50`)
-    await db.execute(sql`
-      INSERT INTO stock_movement (tenant_id, item_id, location_id, occurred_at, id, kind, qty_delta, unit_cost, cogs_amount)
-      VALUES (${TENANT_ID}::uuid, ${AVG_ITEM_ID}::uuid, ${LOCATION_A}::uuid, '2026-07-04T10:00:00Z', ${crypto.randomUUID()}::uuid, 'issue', -2, 50, 100)
-    `)
-    await reverse('mistake')
-    expect(await books()).toEqual({ cogs: 100, stock: 40 })
   })
 
   it('has the right stock again where version 0.1.7 sold goods before they came', async () => {

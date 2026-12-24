@@ -2,8 +2,6 @@ import { sql } from 'drizzle-orm'
 import type { Database, PostgresTransaction } from '@openprim/db'
 import type { InventorySchema } from '../schema.js'
 import type { OnHand, Valuation } from '../types.js'
-import { mapMovement } from '../internal/public-helpers.js'
-import { isNewPrice, readHistory } from '../internal/undo.js'
 import { blendReceipt, consumeAvg, type AvgValuation } from '../valuation/weighted-average.js'
 
 export interface GetOnHandInput {
@@ -58,9 +56,6 @@ export async function getOnHand(
   }
 }
 
-const averageOf = ({ quantity, value }: { quantity: number; value: number }): AvgValuation =>
-  ({ quantity, averageCost: quantity === 0 ? 0 : Math.max(0, value / quantity) })
-
 export async function getValuation(
   db: Database<InventorySchema> | PostgresTransaction<InventorySchema>,
   input: GetValuationInput,
@@ -73,7 +68,7 @@ export async function getValuation(
     : sql``
 
   const weightedMovementRows = await db.execute(sql`
-    SELECT *
+    SELECT item_id, location_id, qty_delta, unit_cost
     FROM stock_movement
     WHERE tenant_id = ${input.tenantId}::uuid
       ${itemFilter}
@@ -86,26 +81,14 @@ export async function getValuation(
     ORDER BY item_id ASC, location_id ASC, created_at ASC, occurred_at ASC
   `)
 
-  const weightedMovements = weightedMovementRows.map(mapMovement)
-  const history = readHistory(weightedMovements)
   const perLocation = new Map<string, AvgValuation>()
-  // Goods that count as never come in go out with their own price, and new prices for other movements follow. The average is known after that.
-  const reversing = new Map<string, { quantity: number; value: number }>()
-  for (const movement of weightedMovements) {
-    const key = `${movement.itemId}:${movement.locationId}`
-    const known = perLocation.get(key) ?? { quantity: 0, averageCost: 0 }
-    const changed = reversing.get(key)
-    const qty = Number(movement.qtyDelta)
-
-    if (history.undoing.has(movement.id) || isNewPrice(movement)) {
-      const { quantity, value } = changed ?? { quantity: known.quantity, value: known.quantity * known.averageCost }
-      const cost = Number(movement.cogsAmount ?? 0)
-      reversing.set(key, { quantity: quantity + qty, value: value + (qty > 0 ? qty * Number(movement.unitCost ?? 0) : -cost) })
-      continue
-    }
-    const state = changed ? averageOf(changed) : known
-    reversing.delete(key)
-    const rowUnitCost = movement.unitCost === null ? state.averageCost : Number(movement.unitCost)
+  for (const row of weightedMovementRows) {
+    const key = `${String(row.item_id)}:${String(row.location_id)}`
+    const state = perLocation.get(key) ?? { quantity: 0, averageCost: 0 }
+    const qty = Number(row.qty_delta ?? 0)
+    const rowUnitCost = row.unit_cost === null || typeof row.unit_cost === 'undefined'
+      ? state.averageCost
+      : Number(row.unit_cost)
 
     let next: AvgValuation
     if (qty > 0) {
@@ -126,7 +109,6 @@ export async function getValuation(
 
     perLocation.set(key, next)
   }
-  for (const [key, changed] of reversing) perLocation.set(key, averageOf(changed))
 
   const perItem = new Map<string, { qty: number; value: number }>()
   for (const [key, state] of perLocation) {

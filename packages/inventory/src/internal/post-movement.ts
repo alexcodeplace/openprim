@@ -555,7 +555,7 @@ const sumOf = (layers: readonly CostLayer[]): number => layers.reduce((sum, laye
  * Movements of one position are saved one after the other, and `created_at` says in which order. The default of the column is the start of the
  * transaction, which is the same for all that a transaction saves.
  */
-export const nextCreatedAt = ({ tenantId, itemId, locationId }: Position) => sql`GREATEST(clock_timestamp(), (
+const nextCreatedAt = ({ tenantId, itemId, locationId }: Position) => sql`GREATEST(clock_timestamp(), (
   SELECT MAX(earlier.created_at) + interval '1 microsecond'
   FROM stock_movement AS earlier
   WHERE earlier.tenant_id = ${tenantId}::uuid

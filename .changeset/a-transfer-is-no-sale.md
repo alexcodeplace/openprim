@@ -9,6 +9,8 @@ The cost of goods, the value of the stock and reversals fit together. What came 
 - `reverseMovement` brings sold goods back at their corrected cost, and a reversed transfer keeps the value of the stock.
 - `getValuation` with an `asOf` in the past gives the value at that moment for FIFO items, too.
 - FIFO sells goods that came at the same moment in the order in which you posted them.
+- The guess for goods that are sold before they arrive, and with FIFO the cost of extra goods that a count finds, is the price of the last goods that came in and were not reversed.
+- A reversed receipt still goes out at the cost of the oldest goods, or at the average. The README says how to correct a wrong price.
 
 **You have nothing to migrate, and movements that are in your database stay as they are. But these reports can show other numbers than before, also for past months:**
 

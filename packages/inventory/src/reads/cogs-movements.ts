@@ -22,8 +22,9 @@ export interface GetMovementsInput {
 /**
  * What the goods cost that were sold in this time, and the goods that a count
  * found missing. If their cost was corrected later, or `reverseMovement` took
- * them back, that counts on the day it happened. So does a new cost, because
- * goods that came in were reversed. Transfers and adjustments are no sales.
+ * them back, that counts on the day it happened. Transfers and adjustments are
+ * no sales. When goods that came in were reversed after they were sold, the
+ * next goods correct the cost of that sale, and that counts, too.
  */
 export async function getCogs(
   db: Database<InventorySchema> | PostgresTransaction<InventorySchema>,
@@ -37,7 +38,7 @@ export async function getCogs(
     -- What a correction or a reversal belongs to: its reference, or its ID when it has none. Corrections of versions after 0.1.7 have both.
     CROSS JOIN LATERAL (
       SELECT regexp_replace(split_part(COALESCE(movement.holder_ref, movement.id::text), ':trueup:', 1), '(:reversed)+$', '') AS reference,
-             substring(movement.holder_ref FROM ':trueup:[^:]+:([^:]+):(?:q:|price$)') AS corrected
+             substring(movement.holder_ref FROM ':trueup:[^:]+:([^:]+):q:') AS corrected
     ) AS original
     WHERE tenant_id = ${input.tenantId}::uuid
       AND occurred_at BETWEEN ${input.from.toISOString()}::timestamptz AND ${input.to.toISOString()}::timestamptz
@@ -54,8 +55,23 @@ export async function getCogs(
               AND (
                 sale.kind = 'issue'
                 OR (sale.kind = 'count_variance' AND sale.qty_delta < 0)
-                -- Goods that came in were taken back after they were sold, so the correction belongs to that sale.
-                OR (sale.qty_delta > 0 AND movement.holder_ref LIKE '%:reversed:trueup:%:q:%')
+                -- Goods that came in were taken back after they were sold, so the correction belongs to that sale. When nothing was sold since
+                -- they came, they were moved or written off, and it is an adjustment. Versions up to 0.1.7 counted none, and saved no ID.
+                OR (
+                  sale.qty_delta > 0
+                  AND movement.holder_ref LIKE '%:reversed:trueup:%'
+                  AND original.corrected IS NOT NULL
+                  AND EXISTS (
+                    SELECT 1
+                    FROM stock_movement AS sold
+                    WHERE sold.tenant_id = sale.tenant_id
+                      AND sold.item_id = sale.item_id
+                      AND sold.location_id = sale.location_id
+                      AND (sold.kind = 'issue' OR (sold.kind = 'count_variance' AND sold.qty_delta < 0))
+                      AND (sold.created_at >= sale.created_at OR sold.pending_cost)
+                      AND sold.created_at < movement.created_at
+                  )
+                )
               )
               -- A write-off can have the same reference as a sale.
               AND (original.corrected IS NULL OR original.corrected = sale.id::text OR movement.holder_ref LIKE '%:reversed:trueup:%')

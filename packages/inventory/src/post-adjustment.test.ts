@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { isInventoryValidationError } from './errors.js'
 import { postAdjustment } from './post-adjustment.js'
 import { getOnHand } from './reads/on-hand-valuation.js'
 import {
@@ -24,6 +25,7 @@ describe('postAdjustment', () => {
     ]
     expect([first.movement.holderRef, second.movement.holderRef]).toEqual(['mug-1', 'mug-2'])
     expect(again.movement.id).toBe(first.movement.id)
+    await expect(postAdjustment(db, { ...mug, qtyDelta: -2, holderRef: 'mug-1' })).rejects.toSatisfy(isInventoryValidationError)
     // Without an ID, the reason is the ID.
     const old = await postAdjustment(db, mug)
     expect(old.movement.holderRef).toBe('broken')

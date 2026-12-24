@@ -30,11 +30,13 @@ const { qty } = await getOnHand(db, { tenantId, itemId }) // '7'
 
 **Pass `allowNegative: false` to `postIssue` if you only sell what is there.** It then throws an `OversoldError` when the stock is too low. Without it, `postIssue` sells more than there is: the stock goes below zero, and the cost of those goods is a guess until the next ones arrive.
 
-**Was something entered by mistake? `reverseMovement` takes it back by its `holderRef`, once.** A receipt with a wrong price goes out at that price, and what was sold or moved since then gets the cost that it has without it, on the day of the reversal. **Post the receipt with the right price first, and then reverse the wrong one.** The other way round, goods that are gone already are missing for a while. Their cost is a guess until the next ones arrive, and `getCogs` counts that correction, also when the goods were moved or written off and not sold.
+**Was something entered by mistake? `reverseMovement` takes it back by its `holderRef`, once.** Sold goods come back at what they cost. The goods of a receipt go out like any others: at the cost of the oldest ones with FIFO, or at the average. If they are gone already, the stock goes below zero. When the next ones arrive, `getCogs` counts the difference in cost if some were sold in between.
 
-**Pass a `holderRef` to `postAdjustment`, an ID of your own for each adjustment.** Without it, `reason` is the ID: a second broken mug with the same reason, item, location and quantity is taken for the first one, so nothing is booked and no error tells you. With a `holderRef`, `reason` is only text and isn't saved, so keep it with your ID.
+**Did a receipt have a wrong price? Don't reverse it, because a part of that price would stay in the stock.** Take out everything that is left of the item at the location with `postAdjustment`, and book the same quantity in again with the right `unitCost`. What was sold already keeps its cost. For goods that you moved, do the same at their location.
 
-**Did you use version 0.1.7 or earlier, and sell goods before they arrived?** Wrong costs that it booked for those sales stay in `getCogs`, and the FIFO stock value for days between several such sales can be off. A receipt whose goods were booked that way may only be reversible at the cost of the oldest goods.
+**Pass a `holderRef` to `postAdjustment`, an ID of your own for each adjustment.** Without it, `reason` is the ID: a second broken mug with the same reason, item, location and quantity is taken for the first one, so nothing is booked and no error tells you. With a `holderRef`, `reason` is only text and isn't saved, so keep it with your ID. The same `holderRef` with another item, location or quantity throws an `InventoryValidationError`.
+
+**Did you use version 0.1.7 or earlier, and sell goods before they arrived?** Wrong costs that it booked for those sales stay in `getCogs`, and the FIFO stock value for days between several such sales can be off.
 
 The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`.
 
