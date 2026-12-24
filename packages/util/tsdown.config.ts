@@ -31,6 +31,8 @@ export default defineConfig({
       'src/template.ts',
       'src/template/text.ts',
       'src/outbound-fetch.ts',
+      'src/public-address.ts',
+      'src/adapters/public-fetch.ts',
       'src/visible-poll.ts',
       'src/calls.ts',
       'src/calls/browser.ts',

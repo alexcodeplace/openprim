@@ -70,6 +70,7 @@
     "uploads": "Image uploads in TypeScript: from the browser straight to S3 or Cloudflare R2, with a size limit and a check of the real file type.",
     "uploads-react": "React upload hook with progress, and a media library for your admin page.",
     "util": "Small TypeScript helpers for web apps: encryption, CSRF, rate limits per visitor, health checks and config.",
-    "visits": "Page views and visits of your site without cookies or a tracker. Drizzle on Postgres or Cloudflare D1."
+    "visits": "Page views and visits of your site without cookies or a tracker. Drizzle on Postgres or Cloudflare D1.",
+    "webhooks": "Outgoing webhooks for your app: signed, tried again when they fail, with a log. Drizzle on Postgres or Cloudflare D1."
   }
 }

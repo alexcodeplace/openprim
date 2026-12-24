@@ -15,6 +15,7 @@
     "rate-limiting",
     "health-check",
     "fetch",
+    "ssrf",
     "config",
     "utilities",
     "typescript"
@@ -157,6 +158,16 @@
       "types": "./dist/outbound-fetch.d.ts",
       "import": "./dist/outbound-fetch.js",
       "default": "./dist/outbound-fetch.js"
+    },
+    "./public-address": {
+      "types": "./dist/public-address.d.ts",
+      "import": "./dist/public-address.js",
+      "default": "./dist/public-address.js"
+    },
+    "./public-address/node": {
+      "types": "./dist/adapters/public-fetch.d.ts",
+      "import": "./dist/adapters/public-fetch.js",
+      "default": "./dist/adapters/public-fetch.js"
     },
     "./errors": {
       "types": "./dist/errors.d.ts",

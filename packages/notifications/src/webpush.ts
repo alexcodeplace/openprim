@@ -1,7 +1,11 @@
 import { fromBase64, toBase64Url } from '@openprim/util/crypto'
+import { isOutboundFetchError, outboundFetch } from '@openprim/util/outbound-fetch'
+import { publicUrl } from '@openprim/util/public-address'
 import type { ChannelAdapter, ChannelResult, RenderedMessage } from './index.js'
 
 const RECORD_SIZE = 4096
+/** An endpoint that stays silent must not hold up the other channels. */
+const TIMEOUT_MS = 10_000
 
 export type WebPushSubscription = {
   endpoint: string
@@ -300,26 +304,6 @@ export function isKnownPushService(endpoint: URL): boolean {
   return PUSH_SERVICES.includes(endpoint.hostname) || PUSH_SERVICE_DOMAINS.some((domain) => endpoint.hostname.endsWith(domain))
 }
 
-const LOCAL_NAMES = /(?:^|\.)(?:localhost|local|localdomain|internal|intranet|lan|home|corp|arpa|svc|consul)$/
-
-/**
- * The browser supplies the endpoint, so it may name any address. Push services are public HTTPS hosts on the default port.
- * This checks the name only: a public name can point at a private address, which `allowEndpoint` is for.
- */
-function pushEndpoint(value: unknown): URL | null {
-  let url: URL
-  try {
-    url = new URL(String(value))
-  } catch {
-    return null
-  }
-  const host = url.hostname.replace(/\.+$/, '')
-  const literalAddress = host.startsWith('[') || /^\d+(?:\.\d+){3}$/.test(host)
-  if (url.protocol !== 'https:' || url.port !== '' || url.username !== '' || url.password !== '') return null
-  if (literalAddress || !host.includes('.') || LOCAL_NAMES.test(host)) return null
-  return url
-}
-
 export function webPushChannel(opts: WebPushChannelOpts): ChannelAdapter {
   const http = opts.fetch ?? fetch
   const ttl = opts.ttl ?? 2419200
@@ -328,7 +312,9 @@ export function webPushChannel(opts: WebPushChannelOpts): ChannelAdapter {
     channel: 'webpush',
     async send(rendered: RenderedMessage, recipient): Promise<ChannelResult> {
       const sub = recipient as WebPushSubscription
-      const endpoint = pushEndpoint(sub?.endpoint)
+      // The browser supplies the endpoint, so it may name any address. This checks the name only: a public name can lead to a private
+      // address, which `allowEndpoint` is for.
+      const endpoint = publicUrl(sub?.endpoint)
       if (endpoint === null || opts.allowEndpoint?.(endpoint) === false) {
         return {
           ok: false,
@@ -347,10 +333,9 @@ export function webPushChannel(opts: WebPushChannelOpts): ChannelAdapter {
         const jwt = await createVapidJwt(opts.vapid, aud, exp)
         const vapidPublic = opts.vapid.publicKey.replace(/\s+/g, '')
 
-        const res = await http(endpoint.href, {
+        // It follows no redirect, which could lead back to a private address.
+        const res = await outboundFetch(endpoint.href, {
           method: 'POST',
-          // A redirect could lead back to a private address.
-          redirect: 'manual',
           headers: {
             Authorization: `vapid t=${jwt}, k=${vapidPublic}`,
             'Content-Encoding': 'aes128gcm',
@@ -358,7 +343,9 @@ export function webPushChannel(opts: WebPushChannelOpts): ChannelAdapter {
             'Content-Type': 'application/octet-stream',
           },
           body: toArrayBuffer(encrypted.body),
-        })
+        }, { fetch: http, timeoutMs: TIMEOUT_MS })
+        // Only the status counts, and an answer that nobody reads keeps the connection open.
+        void res.body?.cancel().catch(() => undefined)
 
         if (res.status === 410 || res.status === 404) {
           return {
@@ -387,7 +374,7 @@ export function webPushChannel(opts: WebPushChannelOpts): ChannelAdapter {
           ok: false,
           error: {
             message: err instanceof Error ? err.message : String(err),
-            retryable: true,
+            retryable: isOutboundFetchError(err) ? err.retryable : true,
           },
         }
       }

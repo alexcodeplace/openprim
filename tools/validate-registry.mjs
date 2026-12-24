@@ -15,7 +15,7 @@ const FAMILIES = {
   Money: ['affiliate', 'billing', 'invoicing', 'ledger', 'metering', 'tax'],
   Commerce: ['commerce', 'inventory'],
   'Content and language': ['comments', 'consent', 'content', 'fields', 'forms', 'i18n', 'menus', 'seo', 'visits'],
-  'Messages and support': ['helpdesk', 'mail', 'marketing', 'notifications'],
+  'Messages and support': ['helpdesk', 'mail', 'marketing', 'notifications', 'webhooks'],
   Foundations: [],
   Interface: ['perf', 'query', 'ui'],
 }

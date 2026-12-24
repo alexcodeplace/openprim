@@ -169,6 +169,12 @@ const CASES = [
     installer: 'pushSchema',
   },
   {
+    name: 'webhooks',
+    schema: "export { webhooksDeliveries, webhooksEndpoints } from '@openprim/webhooks'",
+    tables: ['webhooks_deliveries', 'webhooks_endpoints'],
+    installer: 'pushSchema',
+  },
+  {
     name: 'billing',
     peers: ['drizzle-orm'],
     schema: "export { chargeIntents, webhookEvents } from '@openprim/billing/store-db'",

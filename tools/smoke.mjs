@@ -1796,6 +1796,33 @@ assert.deepEqual(smokeVisits.pages, [{ name: '/about', amount: 1 }])
 assert.deepEqual(smokeVisits.sources, [{ name: 'news.example', amount: 1 }])
 console.log('SMOKE PASS: a view of a signed page is counted, and one with a made-up signature is not')
 
+// @openprim/webhooks — an event is signed and sent once, and never to a private address.
+import { createWebhooks, pushSchema as pushWebhooksSchema } from '../packages/webhooks/dist/index.js'
+
+await pushWebhooksSchema(smokePglite)
+const sentWebhooks = []
+const smokeWebhooks = createWebhooks({
+  db: smokePglite,
+  secret: 'only-for-the-smoke-test-32-characters',
+  fetch: async (url, init) => {
+    sentWebhooks.push(new Request(url, init))
+    return new Response(null, { status: 204 })
+  },
+  events: ['order.paid'],
+  userAgent: 'Smoke-Webhooks',
+})
+const webhookAdmin = { userId: 'admin-1', capabilities: ['webhooks.manage'] }
+await assert.rejects(smokeWebhooks.add(webhookAdmin, { name: 'Metadata', url: 'https://169.254.169.254/latest', events: ['order.paid'] }))
+await assert.rejects(smokeWebhooks.add({ userId: 'visitor-1', capabilities: [] }, { name: 'Shop', url: 'https://example.com/hook', events: ['order.paid'] }))
+const { webhook: smokeWebhook } = await smokeWebhooks.add(webhookAdmin, { name: 'Shop', url: 'https://example.com/hook', events: ['order.paid'] })
+await smokeWebhooks.queue([{ id: 'order-1-paid', type: 'order.paid', timestamp: new Date(), data: { order: 1 } }])
+await smokeWebhooks.deliver()
+await smokeWebhooks.deliver()
+assert.equal(sentWebhooks.length, 1)
+assert.match(sentWebhooks[0].headers.get('webhook-signature'), /^v1,/)
+assert.equal((await smokeWebhooks.deliveries(webhookAdmin, smokeWebhook.id)).deliveries[0].state, 'delivered')
+console.log('SMOKE PASS: a webhook is signed and sent once, and a private address is refused')
+
 
 // @openprim/content W2 capability extensions — settings KV, migrate backup/restore (admin-gated at the seam); and @openprim/consent
 import { dbSettings, settingsTableSql, settingsSchema, SettingsValidationError } from '@openprim/content/settings'

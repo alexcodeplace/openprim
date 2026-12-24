@@ -253,8 +253,36 @@ call's budget). Deadlines take any positive finite number of milliseconds, round
 against a transport or body source that ignores cancellation. The
 leaf is tested under Node and inside workerd (`vitest.cloudflare.config.ts`).
 
-`outboundFetch` does not check where an address leads. Private and internal addresses are requested like any other, so use it for
-addresses that you chose, and not for one that a stranger typed in.
+`outboundFetch` does not check where an address leads. Private and internal addresses are requested like any other. For an address that a
+stranger typed in, give it `publicFetch`, which is next.
+
+## Addresses that somebody typed in
+
+A server that sends requests to an address of a stranger can be made to talk to its own network: a database, an admin page, the metadata
+service of a cloud. Check the address when you save it, and connect with `publicFetch`:
+
+```ts
+import { outboundFetch, readBoundedText } from '@openprim/util/outbound-fetch'
+import { publicUrl } from '@openprim/util/public-address'
+import { publicFetch } from '@openprim/util/public-address/node'
+
+const url = publicUrl('https://example.com/feed.xml') // a URL, or null
+if (!url) throw new Error('Please enter an address that starts with https://')
+
+const response = await outboundFetch(url, {}, { fetch: publicFetch, timeoutMs: 10_000 })
+const text = await readBoundedText(response, { maxBytes: 1_000_000, timeoutMs: 10_000 })
+```
+
+- **`publicUrl(value)`** takes a full name with `https`. It gives `null` for an IP address, for names such as `localhost` and `db.internal`, and
+  for an address with a password or a port. `{ protocols: ['http:', 'https:'] }` and `{ ports: 'any' }` allow more.
+- **`publicFetch`** is a `fetch` for Node. A public name can lead to a private address, or change after you checked it, so it looks at the address
+  while it connects. When that is private, it throws a `NotPublicError`, which `outboundFetch` has as the `cause` of its own error.
+- It never follows a redirect: you get the answer with its `Location`. Check that with `publicUrl`, too, before you go there. It uses no proxy.
+- **On Cloudflare Workers,** use `publicUrl`, the global `fetch` and the compatibility flag
+  [`global_fetch_strictly_public`](https://developers.cloudflare.com/workers/configuration/compatibility-flags/). That `fetch` can't reach a
+  private network, unless your Worker has a binding for it. The flag is required: without it, a request to a host in your own zone goes
+  straight to your server, past the protection of Cloudflare.
+- `isPublicIp(address)` and `isPublicHost(url.hostname)` answer the same question for an IP address and for a host.
 
 ## Shared lifetime of a response
 
