@@ -40,6 +40,8 @@ export interface ConsentBannerLabels {
 
 export interface ConsentBannerProps {
   version: string
+  /** After this many months the visitor is asked again. 12 when you leave it out. */
+  maxAgeMonths?: number
   storage?: ConsentStorage
   /** NON-necessary categories shown. Default: analytics, marketing, preferences. */
   categories?: ConsentCategory[]
@@ -53,6 +55,7 @@ export interface ConsentBannerProps {
 
 export function ConsentBanner({
   version,
+  maxAgeMonths,
   storage,
   categories = DEFAULT_CATEGORIES,
   policyHref,
@@ -61,7 +64,7 @@ export function ConsentBanner({
   onChange,
   className,
 }: ConsentBannerProps) {
-  const { ready, consent, save, acceptAll, rejectAll } = useConsent({ version, storage })
+  const { ready, consent, save, acceptAll, rejectAll } = useConsent({ version, maxAgeMonths, storage })
   // privacy-by-default: granular selection starts from defaultConsent (only necessary on)
   const [selection, setSelection] = useState<Record<ConsentCategory, boolean>>(
     () => defaultConsent().categories,

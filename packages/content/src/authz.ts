@@ -32,9 +32,10 @@ export interface ContentAuthorizationInput {
 }
 
 export class ContentAuthorizationError extends Error {
+  get publicError() { return { code: 'CONTENT_FORBIDDEN', status: 403 } }
   override readonly name = 'ContentAuthorizationError'
   constructor(
-    readonly operation: ContentAuthorizationOperation,
+    readonly operation: ContentAuthorizationOperation | `content.${string}`,
     readonly principalId: string,
     readonly detail: string,
   ) {
@@ -120,7 +121,14 @@ function mayReadMembersEntry({ principal, type, entry }: ContentAuthorizationInp
   return holds('editOthers') || (entry?.author === principal.id && holds('editOwn'))
 }
 
+/** What a visitor may open: published, public, and of a type that has addresses. Nobody needs a right for it. */
+export function isOpenToAll(type: ResolvedContentType, status: ResolvedContentStatus | undefined, entry: Pick<ContentEntry, 'status' | 'visibility'>): boolean {
+  return type.active && type.publiclyQueryable && status !== undefined && status.key === entry.status
+    && isPublishedStatus(status) && status.publiclyQueryable && entry.visibility === 'public'
+}
+
 export function authorizeContentAction(input: ContentAuthorizationInput): void {
+  if (input.operation === 'read' && input.entry && isOpenToAll(input.type, input.status, input.entry)) return
   if ((input.operation === 'read' || input.operation === 'readProtected') && input.entry?.visibility === 'members' && !mayReadMembersEntry(input)) {
     throw new ContentAuthorizationError(input.operation, input.principal.id, 'membership is required')
   }
@@ -131,33 +139,4 @@ export function authorizeContentAction(input: ContentAuthorizationInput): void {
       throw new ContentAuthorizationError(input.operation, input.principal.id, `missing required capability ${capabilityKey}`)
     }
   }
-}
-
-/**
- * Legacy compatibility shape retained only for old internal pre-T4 stores while callers migrate.
- * It is intentionally not the canonical public authorization seam.
- */
-export type Actor = {
-  id: string
-  canEditAny?: boolean
-  canPublish?: boolean
-  canViewMembers?: boolean
-  canManageTaxonomy?: boolean
-}
-export type ContentAction = 'read' | 'create' | 'update' | 'publish' | 'schedule' | 'unpublish' | 'remove' | 'trash' | 'restore'
-export class ContentAuthzError extends Error {
-  override readonly name = 'ContentAuthzError'
-  constructor(readonly action: ContentAction, readonly actorId: string, readonly detail: string, readonly entryId?: string) {
-    super(`content authz denied: ${action} by ${actorId} — ${detail}`)
-  }
-}
-export function assertCanModify(actor: Actor, action: ContentAction, ownerAuthor: string, entryId: string): void {
-  if (actor.canEditAny || ownerAuthor === actor.id) return
-  throw new ContentAuthzError(action, actor.id, 'actor is not the author and lacks canEditAny', entryId)
-}
-export function assertCanPublish(actor: Actor, action: ContentAction, entryId: string): void {
-  if (!actor.canPublish) throw new ContentAuthzError(action, actor.id, 'actor lacks canPublish', entryId)
-}
-export function assertCanManageTaxonomy(actor: Actor): void {
-  if (!actor.canManageTaxonomy) throw new ContentAuthzError('update', actor.id, 'actor lacks canManageTaxonomy')
 }

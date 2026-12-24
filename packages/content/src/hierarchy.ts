@@ -1,7 +1,7 @@
 import { sql, type SQL } from 'drizzle-orm'
 import type { D1Client } from '@openprim/db/sqlite/d1'
 import { authorizeContentAction, type ContentPrincipal } from './authz.js'
-import { canonicalContentMigrationHash } from './migrations/content-model.js'
+import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { resolveContentType, resolveContentTypes, type ContentDefinitionExecutor, type ResolvedContentType } from './registry.js'
 import { resolveContentStatus, resolveContentStatuses, type ResolvedContentStatus } from './status.js'
 import { assertActiveContentTransaction, type ContentTransaction } from './schema.js'
@@ -79,10 +79,6 @@ export interface ContentPermanentDeletePlan {
   readonly authorizationVersion: string
 }
 
-function principalAuthorizationVersion(principal: ContentPrincipal): string {
-  return [...principal.capabilities].sort().join('\u0000')
-}
-
 async function authorizeDeleteRow(tx: ContentDefinitionExecutor, principal: ContentPrincipal, candidate: HierarchyRow): Promise<void> {
   try {
     const [type, status] = await Promise.all([resolveContentType(tx, candidate.type), resolveContentStatus(tx, candidate.status)])
@@ -156,7 +152,7 @@ export async function preparePermanentContentDelete(
     selected: selected.map((item) => ({ id: item.id, updatedAt: item.expectedUpdatedAt.toISOString(), parentId: selectedRows.get(item.id)?.parentId ?? null })),
     reparent: reparent.map((item) => ({ ...item, expectedUpdatedAt: item.expectedUpdatedAt.toISOString() })),
   })
-  const authorizationVersion = await canonicalContentMigrationHash({ id: principal.id, system: principal.system === true, capabilities: principalAuthorizationVersion(principal) })
+  const authorizationVersion = await canonicalContentMigrationHash({ id: principal.id, tenant: principal.tenantId ?? null })
   const token = await canonicalContentMigrationHash({ corpusVersion, authorizationVersion, selected: selected.map((item) => ({ id: item.id, expectedUpdatedAt: item.expectedUpdatedAt.toISOString() })), reparent: reparent.map((item) => ({ ...item, expectedUpdatedAt: item.expectedUpdatedAt.toISOString() })) })
   return Object.freeze({ token, selected: Object.freeze(selected), reparent: Object.freeze(reparent.map((item) => Object.freeze({ ...item }))), corpusVersion, authorizationVersion })
 }
@@ -318,8 +314,6 @@ export async function readD1PermanentDeleteEvidence(
   const authorizationVersion = await canonicalContentMigrationHash({
     id: principal.id,
     tenant: principal.tenantId ?? null,
-    system: principal.system === true,
-    capabilities: principalAuthorizationVersion(principal),
   })
   const token = await canonicalContentMigrationHash({ corpusVersion, authorizationVersion, selected })
   const guard = sql`${scope},

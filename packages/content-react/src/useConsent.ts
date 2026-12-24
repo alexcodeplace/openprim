@@ -44,8 +44,20 @@ export function createLocalStorageConsentStorage(key: string = DEFAULT_KEY): Con
 export interface UseConsentOptions {
   /** The CONFIGURED policy version. Stored consent whose version ≠ this is treated as absent (re-prompt). */
   version: string
+  /** After this many months the visitor is asked again. */
+  maxAgeMonths?: number
   /** Defaults to a localStorage-backed store. */
   storage?: ConsentStorage
+}
+
+const DEFAULT_MAX_AGE_MONTHS = 12
+
+/** A date that can't be read, or that is in the future, counts as too old. */
+function isTooOld(recordedAt: string, months: number): boolean {
+  const until = new Date(recordedAt), now = new Date()
+  if (!(until <= now)) return true
+  until.setUTCMonth(until.getUTCMonth() + months)
+  return until <= now
 }
 
 export interface UseConsentResult {
@@ -59,7 +71,7 @@ export interface UseConsentResult {
 }
 
 /** Read + parse + version-gate. Fail-safe: any throw or mismatch → null (no-consent), never a crash. */
-function readStored(storage: ConsentStorage, version: string): ConsentState | null {
+function readStored(storage: ConsentStorage, version: string, maxAgeMonths: number): ConsentState | null {
   let raw: string | null
   try {
     raw = storage.load()
@@ -76,11 +88,11 @@ function readStored(storage: ConsentStorage, version: string): ConsentState | nu
   const state = parseConsent(parsed)
   if (state == null) return null
   // Version gate lives HERE — parseConsent returns whatever version is stored, it does not compare.
-  return state.version === version ? state : null
+  return state.version === version && !isTooOld(state.recordedAt, maxAgeMonths) ? state : null
 }
 
 export function useConsent(options: UseConsentOptions): UseConsentResult {
-  const { version } = options
+  const { version, maxAgeMonths = DEFAULT_MAX_AGE_MONTHS } = options
   // Stable storage instance; lazy initializer runs once, no localStorage touch at construction.
   const [storage] = useState<ConsentStorage>(
     () => options.storage ?? createLocalStorageConsentStorage(),
@@ -91,9 +103,9 @@ export function useConsent(options: UseConsentOptions): UseConsentResult {
   // SSR-safe: never read storage during render. First SSR + first client render are byte-identical
   // (ready=false, consent=null). Hydrate after mount.
   useEffect(() => {
-    setConsent(readStored(storage, version))
+    setConsent(readStored(storage, version, maxAgeMonths))
     setReady(true)
-  }, [storage, version])
+  }, [storage, version, maxAgeMonths])
 
   const persist = useCallback(
     (categories: Record<ConsentCategory, boolean>): ConsentState => {

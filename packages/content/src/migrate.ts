@@ -1,7 +1,7 @@
 import * as drizzle from 'drizzle-orm'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
 import { planTerms, readArchiveTerm, writeTerms, type ArchiveMode } from './archive-terms.js'
-import { ContentAuthzError, type Actor } from './authz.js'
+import { assertRight, type Actor } from './actor.js'
 import {
   UUID_RE,
   type ContentEntry,
@@ -12,11 +12,8 @@ import {
   type TermRef,
 } from './model.js'
 import { contentEntries, contentEntryTerms, contentStatusDefinitions, contentTerms, contentTypeDefinitions, type ContentSchema } from './schema.js'
-import { isTrue, readCols, toEntry } from './store.js'
 
-// the migrate subpath is self-contained: a consumer types `importContent`'s `opts` from here alone —
-// `actor` (authz) and `sanitize` (model) are both re-exported so the seam is callable from types only (agent-legibility).
-export type { Actor } from './authz.js'
+export type { Actor } from './actor.js'
 export type { Sanitize } from './model.js'
 
 export type ContentArchiveEntry = Omit<ContentEntry, keyof ContentEntryCompletion> & Partial<ContentEntryCompletion>
@@ -47,7 +44,6 @@ export class ContentMigrateError extends Error {
 }
 
 // Floors: id must be a real UUID before it lands in the uuid PK; body + entry count are DoS-capped.
-// Authz: import is admin-only (canEditAny), fail-closed.
 const STATUS_LITERALS: readonly ContentStatus[] = ['draft', 'pending', 'scheduled', 'published', 'trashed']
 const VISIBILITY_LITERALS: readonly ContentVisibility[] = ['public', 'private', 'members']
 // Entries made with createContentEntry can have letters of any language in their address.
@@ -74,25 +70,20 @@ function assertSanitize(sanitize: unknown): asserts sanitize is Sanitize {
   }
 }
 
-// Import writes authz-bearing fields (status/author/visibility/publishedAt) from an untrusted archive at
-// full fidelity — so the CALLER is gated, not the fields stripped. Fail-closed before any db access.
-// Requires BOTH canEditAny (overwrites others' rows) AND canPublish (writes status:'published' — the
-// publish-level state store.publish gates behind canPublish; the two are independent booleans, so
-// canEditAny alone would let an edit-any-without-publish actor force-publish via restore).
-function assertCanImport(actor: Actor | undefined): void {
-  if (actor?.canEditAny !== true || actor?.canPublish !== true) {
-    throw new ContentAuthzError('update', actor?.id ?? '<anonymous>', 'import requires canEditAny and canPublish')
-  }
+type Row = typeof contentEntries.$inferSelect
+
+function toEntry(row: Row, terms: TermRef[]): ContentEntry {
+  const { hostSessionId: _hostSessionId, ...columns } = row
+  return { ...columns, terms, sticky: isTrue(row.sticky), passwordProtected: false }
 }
 
-// Export is a FULL unfiltered dump (all statuses + all visibilities) — it bypasses the per-viewer
-// visibility floor store.list/getBySlug enforce. So gate the caller: a read-all capability is required.
-// canEditAny only (export writes nothing — demanding canPublish would be semantically wrong). Fail-closed.
-function assertCanExport(actor: Actor | undefined): void {
-  if (actor?.canEditAny !== true) {
-    throw new ContentAuthzError('read', actor?.id ?? '<anonymous>', 'export requires canEditAny')
-  }
-}
+const readCols = () => ({
+  ...drizzle.getTableColumns(contentEntries),
+  passwordProtected: drizzle.sql<unknown>`EXISTS (SELECT 1 FROM content_password_credentials pc WHERE pc.entry_id = content_entries.id)`,
+})
+
+/** Drivers give a condition back as a boolean, a number or text. */
+const isTrue = (value: unknown): boolean => value === true || value === 1 || value === '1' || value === 't'
 
 function assertTransactional(
   db: Querier<ContentSchema> | TransactionalDatabase<ContentSchema>,
@@ -275,9 +266,10 @@ async function knownStatuses(db: Querier<ContentSchema>, archive: ContentArchive
 
 export async function exportContent(
   db: Querier<ContentSchema>,
-  opts: { actor: Actor; types?: string[]; includeSettings?: boolean },
+  actor: Actor,
+  opts: { types?: string[]; includeSettings?: boolean } = {},
 ): Promise<ContentArchive> {
-  assertCanExport(opts?.actor) // admin-only full dump, fail-closed BEFORE any db read (typed error even if opts omitted)
+  assertRight(actor, 'content.export')
   const types = opts?.types?.length ? opts.types : undefined
   const rows = await db
     .select(readCols())
@@ -443,9 +435,7 @@ async function runImport(
       throw new ContentMigrateError(`replace aborted, nothing was deleted: ${conflicts.slice(0, 5).join('; ')}${more}`)
     }
   }
-  if (termPlan.create.length + termPlan.change.length + termPlan.moved.length > 0 && actor.canManageTaxonomy !== true) {
-    throw new ContentAuthzError('update', actor.id, 'this archive adds or changes categories or tags, which requires canManageTaxonomy')
-  }
+  if (termPlan.create.length + termPlan.change.length + termPlan.moved.length > 0) assertRight(actor, 'content.manageTerms')
 
   const closed: string[] = []
   let imported = 0
@@ -482,11 +472,12 @@ async function runImport(
  */
 export async function importContent(
   db: Querier<ContentSchema> | TransactionalDatabase<ContentSchema>,
+  actor: Actor,
   archive: ContentArchive,
-  opts: { actor: Actor; mode: 'merge' | 'replace'; sanitize: Sanitize },
+  { mode, sanitize }: { mode: 'merge' | 'replace'; sanitize: Sanitize },
 ): Promise<ContentImportReport> {
-  assertCanImport(opts?.actor) // admin-only, fail-closed BEFORE any db access (typed error even if opts omitted)
-  assertSanitize(opts.sanitize)
+  assertRight(actor, 'content.import')
+  assertSanitize(sanitize)
 
   if (!archive || !Array.isArray(archive.entries)) {
     throw new ContentMigrateError('archive.entries must be an array')
@@ -494,7 +485,7 @@ export async function importContent(
   if (archive.entries.length > MAX_ENTRIES) {
     throw new ContentMigrateError(`archive exceeds ${MAX_ENTRIES} entries`)
   }
-  if (opts.mode !== 'replace') return runImport(db, archive, opts)
+  if (mode !== 'replace') return runImport(db, archive, { actor, mode, sanitize })
   assertTransactional(db)
-  return db.transaction((tx) => runImport(tx, archive, opts))
+  return db.transaction((tx) => runImport(tx, archive, { actor, mode, sanitize }))
 }

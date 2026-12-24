@@ -28,5 +28,5 @@ export async function createContentWithFieldsDb(): Promise<SeededContentWithFiel
   const fieldsDb = drizzle(seeded.client, { schema: fieldsSchema }) as unknown as FieldsDb
   await pushSchema(fieldsDb)
   await registerFieldGroups(fieldsDb, [contentAttrsGroup])
-  return { ...seeded, fieldsDb, fieldsEditor: { userId: seeded.editorActor.id, capabilities: ['fields.edit'] } }
+  return { ...seeded, fieldsDb, fieldsEditor: { userId: seeded.editorActor.userId, capabilities: ['fields.edit'] } }
 }

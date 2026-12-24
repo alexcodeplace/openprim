@@ -1,12 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
-import type {
-  ContentEntry,
-  ContentInput,
-  ContentVisibility,
-  EntityRef,
-  ListQuery,
-} from '@openprim/content'
+import type { ContentEntry, EntryQuery } from '@openprim/content'
 import {
   ContentEditorForm,
   ContentEntryNotSavedError,
@@ -51,232 +45,103 @@ function makeEntry(overrides: Partial<ContentEntry> = {}): ContentEntry {
   }
 }
 
-function toRef(entry: ContentEntry): EntityRef {
-  return { id: entry.id, slug: entry.slug, type: entry.type }
-}
-
-type FakeClient = ContentClient & {
-  store: Map<string, ContentEntry>
-  listReject?: Error
-}
+type FakeClient = ContentClient & { store: Map<string, ContentEntry>; listReject?: Error }
 
 function createFakeClient(seed: ContentEntry[] = []): FakeClient {
-  const store = new Map(seed.map((e) => [e.id, { ...e }]))
-  let nextId = 1
-
+  const store = new Map(seed.map((entry) => [entry.id, entry]))
+  const change = async (id: string, values: Partial<ContentEntry>) => {
+    const before = store.get(id)
+    if (!before) throw new Error('not found')
+    const after = { ...before, ...values, updatedAt: new Date(before.updatedAt.getTime() + 1) }
+    store.set(id, after)
+    return after
+  }
   return {
     store,
-    async list(query?: ListQuery) {
+    async list(query?: EntryQuery) {
       if (this.listReject) throw this.listReject
-      let rows = [...store.values()]
-      if (query?.type) rows = rows.filter((e) => e.type === query.type)
-      if (query?.status) rows = rows.filter((e) => e.status === query.status)
-      return rows
+      return { items: [...store.values()].filter(({ type }) => !query?.types || query.types.includes(type)), nextCursor: null }
     },
-    async getBySlug(type: string, slug: string) {
-      return [...store.values()].find((e) => e.type === type && e.slug === slug) ?? null
-    },
-    async put(input: ContentInput) {
-      const id = input.id ?? `new-${nextId++}`
-      const existing = store.get(id)
-      const entry = makeEntry({
-        ...existing,
-        id,
-        slug: input.slug,
-        type: input.type,
-        title: input.title,
-        body: input.body,
-        visibility: input.visibility ?? existing?.visibility ?? 'public',
-        terms:
-          input.termIds !== undefined
-            ? input.termIds.map(
-                (id): ContentEntry['terms'][number] => ({
-                  id,
-                  taxonomy: 'category',
-                  slug: id,
-                  name: id,
-                  parentId: null,
-                  depth: 0,
-                }),
-              )
-            : (existing?.terms ?? []),
-        updatedAt: new Date(FIXED.getTime() + store.size),
-      })
-      store.set(id, entry)
+    async create({ slug, type, title, body, visibility = 'public' }) {
+      const entry = makeEntry({ id: `new-${store.size + 1}`, slug, type, title, body, visibility })
+      store.set(entry.id, entry)
       return entry
     },
-    async publish(id: string) {
-      const row = store.get(id)
-      if (!row) throw new Error('not found')
-      const updated = { ...row, status: 'published' as const, publishedAt: FIXED, updatedAt: FIXED }
-      store.set(id, updated)
-      return toRef(updated)
+    async update(id, { slug, title, body, visibility }, { version }) {
+      const before = store.get(id)
+      if (before?.updatedAt.getTime() !== version.getTime()) throw new Error('somebody else saved it')
+      return change(id, { slug: slug ?? before.slug, title: title ?? before.title, body: body ?? before.body, visibility: visibility ?? before.visibility })
     },
-    async schedule(id: string, at: string) {
-      const row = store.get(id)
-      if (!row) throw new Error('not found')
-      const updated = {
-        ...row,
-        status: 'scheduled' as const,
-        publishedAt: new Date(at),
-        updatedAt: FIXED,
-      }
-      store.set(id, updated)
-      return toRef(updated)
-    },
-    async unpublish(id: string) {
-      const row = store.get(id)
-      if (!row) throw new Error('not found')
-      const updated = { ...row, status: 'draft' as const, publishedAt: null, updatedAt: FIXED }
-      store.set(id, updated)
-      return toRef(updated)
-    },
-    async setVisibility(id: string, visibility: ContentVisibility) {
-      const row = store.get(id)
-      if (!row) throw new Error('not found')
-      const updated = { ...row, visibility, updatedAt: FIXED }
-      store.set(id, updated)
-      return toRef(updated)
-    },
-    async trash(id: string) {
-      const row = store.get(id)
-      if (!row) throw new Error('not found')
-      const updated = { ...row, status: 'trashed' as const, updatedAt: FIXED }
-      store.set(id, updated)
-      return toRef(updated)
-    },
-    async restore(id: string) {
-      const row = store.get(id)
-      if (!row) throw new Error('not found')
-      const updated = { ...row, status: 'draft' as const, updatedAt: FIXED }
-      store.set(id, updated)
-      return toRef(updated)
-    },
-    async remove(id: string) {
-      const row = store.get(id)
-      if (!row) throw new Error('not found')
-      store.delete(id)
-      return toRef(row)
-    },
+    publish: (id) => change(id, { status: 'published', publishedAt: FIXED }),
+    schedule: (id, at) => change(id, { status: 'scheduled', publishedAt: at }),
+    unpublish: (id) => change(id, { status: 'draft', publishedAt: null }),
+    trash: (id) => change(id, { status: 'trashed' }),
+    restore: (id) => change(id, { status: 'draft' }),
+    async remove(id) { store.delete(id) },
   }
 }
 
 describe('useContentList', () => {
-  it('loads entries from the fake client on mount', async () => {
+  it('loads the entries, and again on reload', async () => {
     const client = createFakeClient([makeEntry(), makeEntry({ id: 'entry-2', slug: 'second' })])
-    const { result } = renderHook(() => useContentList(client))
-
+    const { result } = renderHook(() => useContentList(client, { types: ['post'] }))
     expect(result.current.loading).toBe(true)
     await waitFor(() => expect(result.current.loading).toBe(false))
-    expect(result.current.entries).toHaveLength(2)
-    expect(result.current.error).toBeNull()
-  })
+    expect(result.current).toMatchObject({ items: [{ id: 'entry-1' }, { id: 'entry-2' }], nextCursor: null, error: null })
 
-  it('reload() refetches after a mutation', async () => {
-    const client = createFakeClient([makeEntry()])
-    const { result } = renderHook(() => useContentList(client))
-    await waitFor(() => expect(result.current.loading).toBe(false))
-    expect(result.current.entries).toHaveLength(1)
-
-    await act(async () => {
-      await client.put({ slug: 'added', type: 'post', title: 'Added', body: '' })
-    })
-
+    await client.create({ slug: 'added', type: 'post', title: 'Added', body: '' })
     act(() => result.current.reload())
-    await waitFor(() => expect(result.current.entries).toHaveLength(2))
+    await waitFor(() => expect(result.current.items).toHaveLength(3))
   })
 
-  it('captures a rejecting client.list into error without throwing', async () => {
+  it('keeps an error instead of throwing', async () => {
     const client = createFakeClient()
     client.listReject = new Error('network down')
     const { result } = renderHook(() => useContentList(client))
-
     await waitFor(() => expect(result.current.loading).toBe(false))
     expect(result.current.error?.message).toBe('network down')
-    expect(result.current.entries).toEqual([])
+    expect(result.current.items).toEqual([])
   })
 })
 
 describe('useContentEntry', () => {
-  it('save() calls client.put with the draft', async () => {
-    const client = createFakeClient()
-    const putSpy = vi.spyOn(client, 'put')
-    const { result } = renderHook(() => useContentEntry(client, null))
-
-    await act(async () => {
-      await result.current.save({
-        slug: 'draft-post',
-        type: 'post',
-        title: 'Draft',
-        body: '<p>x</p>',
-      })
-    })
-
-    expect(putSpy).toHaveBeenCalledWith({
-      slug: 'draft-post',
-      type: 'post',
-      title: 'Draft',
-      body: '<p>x</p>',
-    })
-    expect(result.current.entry?.slug).toBe('draft-post')
-  })
-
-  it('publish() and setVisibility() call the matching client method with the entry id', async () => {
-    const seed = makeEntry()
-    const client = createFakeClient([seed])
-    const publishSpy = vi.spyOn(client, 'publish')
-    const visibilitySpy = vi.spyOn(client, 'setVisibility')
-    const { result } = renderHook(() => useContentEntry(client, seed))
-
-    await act(async () => {
-      await result.current.publish()
-    })
-    expect(publishSpy).toHaveBeenCalledWith('entry-1')
-
-    await act(async () => {
-      await result.current.setVisibility('private')
-    })
-    expect(visibilitySpy).toHaveBeenCalledWith('entry-1', 'private')
-  })
-
-  it('trash() calls client.trash with the entry id', async () => {
-    const seed = makeEntry()
-    const client = createFakeClient([seed])
-    const trashSpy = vi.spyOn(client, 'trash')
-    const { result } = renderHook(() => useContentEntry(client, seed))
-
-    await act(async () => {
-      await result.current.trash()
-    })
-    expect(trashSpy).toHaveBeenCalledWith('entry-1')
-  })
-
-  it('restore() calls client.restore with the entry id', async () => {
-    const seed = makeEntry({ status: 'trashed' })
-    const client = createFakeClient([seed])
-    const restoreSpy = vi.spyOn(client, 'restore')
-    const { result } = renderHook(() => useContentEntry(client, seed))
-
-    await act(async () => {
-      await result.current.restore()
-    })
-    expect(restoreSpy).toHaveBeenCalledWith('entry-1')
-  })
-
-  it('publish() before first save on a new entry yields a typed error', async () => {
+  it('creates a new entry with the first save, and changes it after that', async () => {
     const client = createFakeClient()
     const { result } = renderHook(() => useContentEntry(client, null))
+    const values = { slug: 'draft-post', type: 'post', title: 'Draft', body: '<p>x</p>' }
+    await act(async () => { await result.current.save(values) })
+    expect(result.current.entry).toMatchObject({ slug: 'draft-post', status: 'draft' })
+    await act(async () => { await result.current.save({ ...values, title: 'Second' }) })
+    expect(client.store.size).toBe(1)
+    expect(result.current.entry?.title).toBe('Second')
+  })
 
+  it('sends the version that was on the screen', async () => {
+    const seed = makeEntry(), client = createFakeClient([seed])
+    const { result } = renderHook(() => useContentEntry(client, seed))
+    await client.publish(seed.id)
+    await act(async () => { await expect(result.current.save({ ...seed, title: 'Late' })).rejects.toThrow('somebody else') })
+    expect(result.current.error?.message).toBe('somebody else saved it')
+  })
+
+  it('shows the entry as it is after each action', async () => {
+    const seed = makeEntry(), client = createFakeClient([seed])
+    const { result } = renderHook(() => useContentEntry(client, seed))
+    for (const [action, status] of [['publish', 'published'], ['unpublish', 'draft'], ['trash', 'trashed'], ['restore', 'draft']] as const) {
+      await act(async () => { await result.current[action]() })
+      expect(result.current.entry?.status).toBe(status)
+    }
+    await act(async () => { await result.current.schedule(new Date('2030-01-01T00:00:00.000Z')) })
+    expect(result.current.entry?.status).toBe('scheduled')
+    await act(async () => { await result.current.remove() })
+    expect(result.current.entry).toBeNull()
+    expect(client.store.size).toBe(0)
+  })
+
+  it('says so when there is nothing to publish yet', async () => {
+    const { result } = renderHook(() => useContentEntry(createFakeClient(), null))
     let caught: unknown
-    await act(async () => {
-      try {
-        await result.current.publish()
-      } catch (e) {
-        caught = e
-      }
-    })
-
-    expect(caught).toBeInstanceOf(ContentEntryNotSavedError)
+    await act(async () => { await result.current.publish().catch((error: unknown) => { caught = error }) })
     expect(isContentEntryNotSavedError(caught)).toBe(true)
     expect((caught as ContentEntryNotSavedError).action).toBe('publish')
     expect(result.current.error).toBeInstanceOf(ContentEntryNotSavedError)
@@ -288,19 +153,14 @@ describe('a client that passes on JSON', () => {
   const json = (entry: ContentEntry) => JSON.parse(JSON.stringify(entry)) as ContentEntry
   const published = makeEntry({ publishedAt: FIXED })
 
-  it('gives real dates in the list', async () => {
-    const client = { ...createFakeClient(), list: async () => [json(published)] }
-    const { result } = renderHook(() => useContentList(client))
-    await waitFor(() => expect(result.current.entries).toHaveLength(1))
-    expect(result.current.entries[0]).toEqual(published)
-    expect(result.current.entries[0]!.publishedAt!.getFullYear()).toBe(2024)
-  })
+  it('gives real dates', async () => {
+    const client: ContentClient = { ...createFakeClient(), list: async () => ({ items: [json(published)], nextCursor: null }), create: async () => json(published) }
+    const list = renderHook(() => useContentList(client))
+    await waitFor(() => expect(list.result.current.items).toEqual([published]))
 
-  it('gives real dates after saving', async () => {
-    const client = { ...createFakeClient(), put: async () => json(published) }
-    const { result } = renderHook(() => useContentEntry(client, null))
-    await act(async () => { expect(await result.current.save()).toEqual(published) })
-    expect(result.current.entry).toEqual(published)
+    const one = renderHook(() => useContentEntry(client, null))
+    await act(async () => { expect(await one.result.current.save({ slug: 'a', type: 'post', title: 'A', body: '' })).toEqual(published) })
+    expect(one.result.current.entry).toEqual(published)
 
     const onSaved = vi.fn()
     render(<ContentEditorForm client={client} entry={null} onSaved={onSaved} />)
@@ -391,9 +251,9 @@ describe('ContentEditorForm', () => {
     })
   })
 
-  it('save assembles ContentInput, calls client.put, and fires onSaved', async () => {
+  it('creates an entry and tells the page', async () => {
     const client = createFakeClient()
-    const putSpy = vi.spyOn(client, 'put')
+    const createSpy = vi.spyOn(client, 'create')
     const onSaved = vi.fn()
     render(<ContentEditorForm client={client} entry={null} onSaved={onSaved} />)
 
@@ -404,8 +264,8 @@ describe('ContentEditorForm', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
-    await waitFor(() => expect(putSpy).toHaveBeenCalled())
-    expect(putSpy).toHaveBeenCalledWith({
+    await waitFor(() => expect(createSpy).toHaveBeenCalled())
+    expect(createSpy).toHaveBeenCalledWith({
       slug: 'my-title',
       type: 'page',
       title: 'My title',
@@ -418,7 +278,7 @@ describe('ContentEditorForm', () => {
 
   it('preserves an untouched empty controlled body instead of synthesizing editor markup', async () => {
     const client = createFakeClient()
-    const putSpy = vi.spyOn(client, 'put')
+    const createSpy = vi.spyOn(client, 'create')
     render(<ContentEditorForm client={client} entry={null} />)
 
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Empty body' } })
@@ -426,7 +286,16 @@ describe('ContentEditorForm', () => {
     fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'page' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
-    await waitFor(() => expect(putSpy).toHaveBeenCalled())
-    expect(putSpy.mock.calls[0]?.[0]?.body).toBe('')
+    await waitFor(() => expect(createSpy).toHaveBeenCalled())
+    expect(createSpy.mock.calls[0]?.[0]?.body).toBe('')
+  })
+
+  it('changes the entry that was opened, but not its type', async () => {
+    const seed = makeEntry(), client = createFakeClient([seed])
+    render(<ContentEditorForm client={client} entry={seed} />)
+    expect((screen.getByLabelText('Type') as HTMLInputElement).disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'New title' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(client.store.get(seed.id)?.title).toBe('New title'))
   })
 })

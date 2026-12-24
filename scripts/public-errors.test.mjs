@@ -79,7 +79,7 @@ const INSIDE = [
   // Not decided yet. These packages get their list on their own.
   ['i18n-content', ['I18nContentError', 'UnknownLocaleError', 'InvalidFieldKeyError', 'InvalidEntityIdError']],
   ['comments', ['CommentValidationError', 'CommentNotFoundError', 'CommentAuthzError', 'CommentSanitizationError', 'CommentModerationError', 'CommentModerationConflictError', 'InvalidCursorError']],
-  ['content', ['ArchiveConflict', 'ContentAuthorizationError', 'ContentAuthzError', 'ContentExportError', 'ContentHeadlessError', 'ContentHierarchyError', 'ContentImportError', 'ContentLifecycleError', 'ContentMigrateError', 'ContentValidationError', 'ContentSanitizationError', 'ContentQueryError', 'ContentDefinitionError', 'ContentRouteError', 'SettingsValidationError', 'ContentStoreContractError', 'ContentNotFoundError', 'ContentConflictError', 'TermConflictError', 'TermCycleError', 'TermHasChildrenError', 'TermNotFoundError', 'TermValidationError']],
+  ['content', ['ArchiveConflict', 'ContentExportError', 'ContentHeadlessError', 'ContentHierarchyError', 'ContentImportError', 'ContentMigrateError', 'ContentDefinitionError', 'ContentRouteError', 'SettingsValidationError']],
 ]
 
 const PACKAGES = path.resolve(import.meta.dirname, '../packages')

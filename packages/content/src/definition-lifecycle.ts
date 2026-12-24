@@ -1,5 +1,5 @@
 import { sql, type SQL } from 'drizzle-orm'
-import { canonicalContentMigrationHash } from './migrations/content-model.js'
+import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { CONTENT_HIERARCHY_MAX_DEPTH } from './hierarchy.js'
 import { assertActiveContentTransaction, type ContentSchemaValue, type ContentTransaction } from './schema.js'
 import { compileContentRoutes, ContentRouteError } from './routes.js'

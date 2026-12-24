@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { lifecycleFixture, admin, reader, bookType } from './lifecycle.test-helpers.js'
-import { canonicalContentMigrationHash } from './migrations/content-model.js'
+import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { normalizeContentTypeDefinition } from './registry.js'
 import { exportContent, type ContentExportAudit } from './export.js'
 import { parseContentImport, type ContentImportLimits } from './import.js'

@@ -1,6 +1,6 @@
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import type { ContentSchemaValue } from './schema.js'
-import { canonicalContentMigrationHash } from './migrations/content-model.js'
+import { canonicalContentMigrationHash } from './canonical-hash.js'
 import type {
   ContentDefinitionAuthorization,
   ContentDefinitionEffects,
@@ -467,13 +467,6 @@ export function definitionReceiptInsert(
   const now = new Date().toISOString()
   return sql`INSERT INTO content_lifecycle_journal (id, operation_id, kind, state, payload, created_at, updated_at)
     VALUES (${crypto.randomUUID()}, ${input.operationId}, ${input.kind}, 'committed', ${JSON.stringify(input.payload)}, ${now}, ${now})`
-}
-
-export async function writeDefinitionVersion(
-  db: ContentDefinitionExecutor,
-  input: { kind: 'type' | 'status'; key: string; revision: number; canonicalHash: string; definition: ContentSchemaValue; origin: 'code' | 'db' | 'import' },
-): Promise<void> {
-  await db.execute(definitionVersionInsert(input))
 }
 
 export function definitionVersionInsert(

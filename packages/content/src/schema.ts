@@ -33,47 +33,6 @@ export type ContentSchemaValue =
 export type ContentDefinitionOrigin = "code" | "db" | "import";
 export type ContentDefinitionKind = "type" | "status";
 
-/** Normalized registry identity; keys/origin/revisions are never rewritten. */
-export interface NormalizedContentRegistryRecord {
-  readonly key: string;
-  readonly origin: ContentDefinitionOrigin;
-  readonly version: number;
-  readonly revision: number;
-  readonly active: boolean;
-  readonly canonicalHash: string;
-  readonly definition: ContentSchemaValue;
-  readonly shadowedDbVersion?: number;
-}
-
-/** An immutable byte-equivalent definition snapshot used by future values/revisions. */
-export interface ContentDefinitionVersion {
-  readonly definitionKind: ContentDefinitionKind;
-  readonly definitionKey: string;
-  readonly revision: number;
-  readonly canonicalHash: string;
-  readonly definition: ContentSchemaValue;
-  readonly createdAt: Date;
-  readonly origin: ContentDefinitionOrigin;
-}
-
-/**
- * The pre-migration content_entries shape. `type` and `status` intentionally
- * remain arbitrary strings here: materialization/enforcement is a later wave.
- */
-export interface FlatContentEntry {
-  readonly id: string;
-  readonly slug: string;
-  readonly type: string;
-  readonly title: string;
-  readonly body: string;
-  readonly status: string;
-  readonly visibility: string;
-  readonly publishedAt: Date | null;
-  readonly author: string;
-  readonly createdAt: Date;
-  readonly updatedAt: Date;
-}
-
 
 export type ContentMigrationAdapter = "d1" | "postgres";
 export type ContentMigrationPhase =
@@ -84,23 +43,6 @@ export type ContentMigrationPhase =
   | "parity"
   | "enforced"
   | "reverse";
-
-/** Transitional final-column projection while legacy reads remain authoritative. */
-export interface ContentEntryCompletionRow {
-  readonly parentId: string | null;
-  readonly menuOrder: number;
-  readonly templateKey: string | null;
-  readonly excerpt: string;
-  readonly featuredMedia: { readonly id: string; readonly kind?: string } | null;
-  readonly commentStatus: "open" | "closed";
-  readonly pingStatus: "open" | "closed";
-  readonly sticky: boolean;
-  readonly format: string | null;
-  readonly deletedAt: Date | null;
-  readonly lastEditedBy: string;
-  readonly typeDefinitionRevision: number;
-  readonly statusDefinitionRevision: number;
-}
 
 const definitionColumns = () => ({
   key: text("key").primaryKey(),

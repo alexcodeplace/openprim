@@ -777,22 +777,13 @@
           "name": "privacy"
         },
         {
-          "name": "revisions"
-        },
-        {
           "name": "schema"
-        },
-        {
-          "name": "search-sqlite"
         },
         {
           "name": "settings"
         },
         {
           "name": "taxonomy"
-        },
-        {
-          "name": "taxonomy/migrate"
         }
       ]
     },
@@ -811,6 +802,9 @@
       "subpaths": [
         {
           "name": "."
+        },
+        {
+          "name": "consent"
         }
       ]
     },

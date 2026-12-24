@@ -9,7 +9,8 @@ import {
   type ContentCodeReconciliationD1Dependencies,
 } from './index.js'
 import { startPg } from './pg-harness.js'
-import { canonicalContentMigrationHash, contentModelForwardMigrationSql } from './migrations/content-model.js'
+import { canonicalContentMigrationHash } from './canonical-hash.js'
+import { pushSchema } from './tables.js'
 import { validateContentParent } from './hierarchy.js'
 import { contentSchema } from './schema.js'
 import {
@@ -60,18 +61,6 @@ function execD1(binding: TestD1Binding, statement: string): Promise<unknown> {
   return binding.exec(statement.replace(/\s+/g, ' ').trim())
 }
 
-const LEGACY_D1_DDL = `CREATE TABLE content_entries (
-  id TEXT PRIMARY KEY, slug TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL,
-  body TEXT NOT NULL, status TEXT NOT NULL, visibility TEXT NOT NULL,
-  published_at TEXT, author TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-)`
-const LEGACY_PG_DDL = `CREATE TABLE content_entries (
-  id uuid PRIMARY KEY, slug text NOT NULL, type text NOT NULL, title text NOT NULL,
-  body text NOT NULL, status text NOT NULL, visibility text NOT NULL,
-  published_at timestamptz(3), author text NOT NULL,
-  created_at timestamptz(3) NOT NULL, updated_at timestamptz(3) NOT NULL
-)`
-
 interface Fixture {
   name: 'd1' | 'postgres'
   db: ContentDefinitionExecutor
@@ -85,16 +74,14 @@ async function d1Fixture(): Promise<Fixture & { db: D1Client<typeof contentSchem
     d1Databases: { DB: '00000000-0000-4000-8000-000000000031' },
   })
   const binding = await mf.getD1Database('DB') as unknown as TestD1Binding
-  await execD1(binding, LEGACY_D1_DDL)
-  for (const statement of contentModelForwardMigrationSql('d1')) await execD1(binding, statement)
   const db = createD1Client(binding, { schema: contentSchema })
+  await pushSchema(db)
   return { name: 'd1', db, close: () => mf.dispose() }
 }
 
 async function pgFixture() {
   const pg = await startPg()
-  await pg.db.execute(sql.raw(LEGACY_PG_DDL))
-  for (const statement of contentModelForwardMigrationSql('postgres')) await pg.db.execute(sql.raw(statement))
+  await pushSchema(pg.db)
   const db: ContentDefinitionExecutor = {
     execute: <Row extends Record<string, unknown> = Record<string, unknown>>(query: import('drizzle-orm').SQLWrapper) =>
       pg.db.transaction((tx) => tx.execute<Row>(query)),
@@ -116,8 +103,7 @@ async function waitForRestoreWriteBarrier(db: ContentDefinitionExecutor, key: nu
 async function exercisePostgresRestoreAncestry() {
   const pg = await startPg()
   try {
-    await pg.db.execute(sql.raw(LEGACY_PG_DDL))
-    for (const statement of contentModelForwardMigrationSql('postgres')) await pg.db.execute(sql.raw(statement))
+    await pushSchema(pg.db)
     const child = '22222222-2222-4222-8222-222222222222'
     const parent = '11111111-1111-4111-8111-111111111111'
     const ancestor = '33333333-3333-4333-8333-333333333333'
@@ -752,8 +738,6 @@ describe('content definition lifecycle', () => {
     const fixture = await d1Fixture()
     const { db } = fixture
     try {
-      await db.execute(sql`CREATE TABLE content_terms (id TEXT PRIMARY KEY, taxonomy TEXT NOT NULL)`)
-      await db.execute(sql`CREATE TABLE content_entry_terms (entry_id TEXT NOT NULL, term_id TEXT NOT NULL)`)
       const allowed = new Set(['book', 'library'])
       const deps: ContentCodeReconciliationD1Dependencies = {
         async authorize(reader, _principal, key) {

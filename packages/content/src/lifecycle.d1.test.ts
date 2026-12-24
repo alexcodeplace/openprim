@@ -129,7 +129,7 @@ describe('D1 permanent hierarchy deletion', () => {
     const plan = await preparePermanentContentDeleteD1(client, selection, admin)
     const failing = await prepareApplyPermanentContentDeleteD1(client, plan, 'd1:rollback', admin, {
       async prepareEffects(db, events) {
-        return [...await deps.prepareEffects(db, events), db.prepare(sql`SELECT json_extract('not-json', '$')`)]
+        return [...await deps.prepareEffects!(db, events), db.prepare(sql`SELECT json_extract('not-json', '$')`)]
       },
     })
     await expect(client.batch(failing.items)).rejects.toSatisfy(isD1BatchError)
@@ -173,7 +173,7 @@ describe('D1 permanent hierarchy deletion', () => {
 describe('D1 content commands', () => {
   const deps = {
     ...writeDeps(),
-    prepareEffects(db: Parameters<ContentD1PermanentDeleteDependencies['prepareEffects']>[0], events: Parameters<ContentD1PermanentDeleteDependencies['prepareEffects']>[1]) {
+    prepareEffects(db: Parameters<NonNullable<ContentD1PermanentDeleteDependencies['prepareEffects']>>[0], events: Parameters<NonNullable<ContentD1PermanentDeleteDependencies['prepareEffects']>>[1]) {
       return events.map((event) => db.prepare(sql`INSERT INTO delete_outbox VALUES (${event.id}, ${event.kind}, ${event.entryId})`))
     },
   }
