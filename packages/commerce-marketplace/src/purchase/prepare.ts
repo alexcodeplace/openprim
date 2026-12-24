@@ -1,10 +1,10 @@
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, asc, eq, isNotNull, isNull, lte } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
 import { createOrder, type NewOrderLine } from '@openprim/commerce-orders'
 import { bindOrderFinance, type OrderAccountFunding } from '@openprim/commerce-orders/finance'
 import { reserve } from '@openprim/commerce-inventory'
 import { getStockReservation } from '../commitments.js'
-import { redeemPromo, type PromoRedemption } from '@openprim/commerce-promotions'
+import { redeemPromo, releasePromo, type PromoRedemption } from '@openprim/commerce-promotions'
 import { ledgerAccounts, reserveAccountFunds } from '@openprim/ledger/accounts'
 import { purchaseSession, purchaseLine, purchaseDelivery, purchaseProgram, purchaseProgramBudget, type PurchaseDbSchema } from './schema.js'
 import type { Actor } from '@openprim/util/actor'
@@ -19,6 +19,15 @@ import { buildChargeKey, creditReservationKey, purchaseOrderKey, stockHolder } f
 import { PurchaseError, integrity, safely } from './errors.js'
 import * as v from './validate.js'
 
+/**
+ * Nobody can pay a purchase that has expired, so the buyer gets its code back at once, and not only when the timer cancels it. Call it
+ * with the customer locked: then no other call is about to claim the charge.
+ */
+async function freeExpiredCodes<S extends PurchaseDbSchema>(tx: PostgresTransaction<S>, buyerUserId: string, now: Date): Promise<void> {
+  const expired = await tx.select({ id: purchaseSession.id }).from(purchaseSession).where(and(eq(purchaseSession.buyerUserId, buyerUserId),
+    eq(purchaseSession.state, 'ready'), lte(purchaseSession.expiresAt, now), isNotNull(purchaseSession.promotionReservationId))).orderBy(asc(purchaseSession.id))
+  for (const { id } of expired) await releasePromo(tx, id)
+}
 /** One atomic original promise. Caller quantities/services select what to buy, never what it costs. */
 export async function preparePurchase<S extends PurchaseDbSchema>(tx: PostgresTransaction<S>, depsValue: PurchaseComposition<S>, actorValue: Actor,
   inputValue: PreparePurchaseInput, attributionValue: PurchaseAttributionFacts): Promise<PurchaseView> {
@@ -49,6 +58,7 @@ export async function preparePurchase<S extends PurchaseDbSchema>(tx: PostgresTr
     await scoped.insert(purchaseLine).values(selected.lines.map(line => ({ purchaseId: row.id, ...line })))
     let promotion: Extract<PromoRedemption, { ok: true }> | null = null
     if (input.promotion !== null) {
+      await freeExpiredCodes(scoped, actor.userId, now)
       const used = await redeemPromo(scoped, { ...(await promotionQuestion(scoped, row, buyer.isMember)), ...input.promotion, checkoutId: row.id })
       if (!used.ok) throw new PurchaseError('PURCHASE_UNAVAILABLE', 'promotion', used.reason)
       promotion = used

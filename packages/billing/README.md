@@ -340,6 +340,7 @@ dispatch: async (event) => {
 - `subscriptionId` says which subscription was paid. `chargeKey` is PayPal's ID for the payment, like `providerRef`. A refund has the
   same ID in `providerChargeId`, so save it with the payment.
 - Do you compare payments in `settlementPreflight`? Find the subscription by `event.subscriptionId` there.
+- `refundSale` takes every currency that PayPal takes for a subscription. A wrong amount or currency is a `definite_failure`, and nothing is sent.
 - `refundSale` returns the `refundKey` that the webhook has for the same refund. Book it there, in the webhook, or in both. It
   counts once when you pass all of this:
 

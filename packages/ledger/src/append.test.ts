@@ -115,6 +115,14 @@ describe('appendEntry', () => {
       expect(await countLedgerRows(db)).toBe(1)
     })
 
+    it('finds an entry that has one of the other amounts', async () => {
+      const db = await createTestDb()
+      await appendEntry(db, { ...refund, key: 'refund:pi_1:re_1', delta: -6000n })
+      const sameAs = { id: 're_1', keys: ['refund:pi_1:re_1'] }
+      expect((await appendEntry(db, { ...refund, sameAs: { ...sameAs, otherDeltas: [-6000n] } })).inserted).toBe(false)
+      expect((await appendEntry(db, { ...refund, sameAs: { ...sameAs, otherDeltas: [-600n] } })).inserted).toBe(true)
+    })
+
     it('takes no other entry for it', async () => {
       const db = await createTestDb()
       for (const key of ['refund:pi_1:re_11', 'refund:pi_1:xre_1', 'refund:pi_1:re%1', 'charge:pi_1:re_1', 're_1']) {

@@ -74,6 +74,7 @@ function stripeWorld(method: Json = { type: 'card', card: { brand: 'visa', last4
     Object.assign(charge, { status: 'succeeded', amount_received: charge.amount })
   }
   const charges = () => [...intents.values()].filter((each) => each.id.startsWith('pi_'))
+  const startIntent = intent('pi', 'requires_confirmation')
   const stripe = {
     customers: { create: once(() => ({ id: 'cus_1' })) },
     setupIntents: { create: intent('seti', 'requires_payment_method'), retrieve },
@@ -85,7 +86,13 @@ function stripeWorld(method: Json = { type: 'card', card: { brand: 'visa', last4
       },
     },
     paymentIntents: {
-      create: intent('pi', 'requires_confirmation'),
+      // The client can be set to a new version of the API. That one takes no list of payment methods any more.
+      create: async (params: Json, options: { idempotencyKey: string; apiVersion?: string }) => {
+        if (params.payment_method_types && (options.apiVersion ?? '2026-12-16.endive') >= '2026-09-30') {
+          refuse('StripeInvalidRequestError', 'payment_method_types_no_longer_supported')
+        }
+        return startIntent(params, options)
+      },
       retrieve,
       // Stripe clears the last error with every update.
       update: async (id: string, { metadata }: { metadata: Json }) => {

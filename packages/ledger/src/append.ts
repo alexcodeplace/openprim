@@ -73,13 +73,13 @@ async function refuseHiddenEntry<S extends LedgerSchema>(tx: Querier<S>, input: 
   await tx.execute(sql`ROLLBACK TO SAVEPOINT other_keys`)
 }
 
-async function isSaved<S extends LedgerSchema>(tx: Querier<S>, { id, keys, search, since }: SameEntry, delta: bigint): Promise<boolean> {
+async function isSaved<S extends LedgerSchema>(tx: Querier<S>, { id, keys, search, since, otherDeltas = [] }: SameEntry, delta: bigint): Promise<boolean> {
   const key = ledgerEntries.idempotencyKey
   const rows = await tx
     .select({ id: ledgerEntries.id })
     .from(ledgerEntries)
     .where(and(
-      eq(ledgerEntries.delta, delta),
+      inArray(ledgerEntries.delta, [delta, ...otherDeltas]),
       since && gte(ledgerEntries.createdAt, since),
       // Earlier versions didn't save which entry it is.
       sql`coalesce(${ledgerEntries.ref} ->> 'sameAs', ${id}) = ${id}`,
