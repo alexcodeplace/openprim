@@ -57,6 +57,8 @@ const INSIDE = [
   ['mail', ['MailProviderError']],
   ['marketing', ['MarketingProviderError']],
   ['util', ['OutboundFetchError']],
+  // It names a host that somebody typed in. The app knows who may hear why nothing was sent.
+  ['util', ['NotPublicError']],
   // Only workers and webhooks meet these.
   ['billing', ['WebhookVerificationError']],
   ['commerce-checkout', ['FulfillmentIncompleteError']],

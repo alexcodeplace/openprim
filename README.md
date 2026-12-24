@@ -118,6 +118,7 @@ await executeRefund(db, actor, orderId, lines, refund)
 - [@openprim/marketing](https://openprim.net/packages/marketing): Contact lists and campaigns that check consent and unsubscribes before anything is sent.
 - [@openprim/notifications](https://openprim.net/packages/notifications): In-app notifications, email and web push for TypeScript apps, with the inbox in your own Postgres or Cloudflare D1.
 - [@openprim/notifications-react](https://openprim.net/packages/notifications-react): Notification bell and list for React, for in-app notifications from your own database.
+- [@openprim/webhooks](https://openprim.net/packages/webhooks): Outgoing webhooks for your app: signed, tried again when they fail, with a log. Drizzle on Postgres or Cloudflare D1.
 
 ### Foundations
 

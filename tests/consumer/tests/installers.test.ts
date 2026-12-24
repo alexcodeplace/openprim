@@ -30,12 +30,13 @@ import { describe, expect, it } from 'vitest'
 import { pushSchema as pushInventory } from '../../../packages/inventory/src/index.js'
 import { pushSchema as pushMetering } from '../../../packages/metering/src/index.js'
 import { pushSchema as pushVisits } from '../../../packages/visits/src/index.js'
+import { pushSchema as pushWebhooks } from '../../../packages/webhooks/src/index.js'
 
 const installers = {
   pushAccountsSchema, pushCart, pushCatalog, pushCheckout, pushCommerceInventory, pushFulfillment, pushInventory,
   pushInvoiceDocuments, pushInvoices, pushIssuers, pushJobs, pushLedger, pushManualSchema, pushMarketplace, pushMarketplaceDocumentsSchema,
   pushMarketplaceSettlementSchema, pushMetering, pushOrderFinanceSchema, pushOrders, pushOutbox, pushPaymentsSchema, pushPostgresStorageSchema,
-  pushProgramConversionsSchema, pushProgramsSchema, pushPromotions, pushPurchaseSchema, pushReviewsSchema, pushVisits, pushWelcomeSchema,
+  pushProgramConversionsSchema, pushProgramsSchema, pushPromotions, pushPurchaseSchema, pushReviewsSchema, pushVisits, pushWebhooks, pushWelcomeSchema,
 }
 
 describe('servers that start at the same moment create their tables one after the other', () => {

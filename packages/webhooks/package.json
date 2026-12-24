@@ -1,0 +1,67 @@
+{
+  "name": "@openprim/webhooks",
+  "version": "0.0.0",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "description": "Outgoing webhooks for your app: signed, tried again when they fail, with a log. Drizzle on Postgres or Cloudflare D1.",
+  "homepage": "https://openprim.net/packages/webhooks",
+  "keywords": [
+    "webhooks",
+    "outgoing-webhooks",
+    "standard-webhooks",
+    "webhook-signature",
+    "webhook-delivery",
+    "transactional-outbox",
+    "retry",
+    "cloudflare-d1",
+    "drizzle",
+    "postgres",
+    "typescript"
+  ],
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/openprim/openprim.git",
+    "directory": "packages/webhooks"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@openprim/db": "workspace:^",
+    "@openprim/util": "workspace:^"
+  },
+  "peerDependencies": {
+    "drizzle-orm": "catalog:"
+  },
+  "devDependencies": {
+    "@embedded-postgres/linux-x64": "18.4.0-beta.17",
+    "@tooling/pg-template": "workspace:^",
+    "@tooling/tsdown-config": "workspace:*",
+    "@tooling/vitest-config": "workspace:^",
+    "@types/node": "catalog:",
+    "@types/pg": "^8.23.1",
+    "drizzle-orm": "catalog:",
+    "embedded-postgres": "18.4.0-beta.17",
+    "pg": "^8.23.0",
+    "tsdown": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

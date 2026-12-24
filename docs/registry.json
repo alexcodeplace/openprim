@@ -1920,6 +1920,12 @@
           "name": "preload/document"
         },
         {
+          "name": "public-address"
+        },
+        {
+          "name": "public-address/node"
+        },
+        {
           "name": "rate-limit"
         },
         {
@@ -1965,6 +1971,23 @@
         },
         {
           "name": "http"
+        }
+      ]
+    },
+    "@openprim/webhooks": {
+      "version": "0.0.0",
+      "directory": "packages/webhooks",
+      "description": "Outgoing webhooks for your app: signed, tried again when they fail, with a log. Drizzle on Postgres or Cloudflare D1.",
+      "deps": [
+        "@openprim/db",
+        "@openprim/util"
+      ],
+      "peer": [
+        "drizzle-orm"
+      ],
+      "subpaths": [
+        {
+          "name": "."
         }
       ]
     }

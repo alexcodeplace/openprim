@@ -133,6 +133,7 @@ describe('webPushChannel', () => {
   it.each([
     'http://push.example.net/x', 'https://127.0.0.1/', 'https://0x7f.1/', 'https://169.254.169.254/latest/meta-data/',
     'https://[::1]/', 'https://localhost/', 'https://localhost../', 'https://kubernetes.default.svc/', 'https://db.internal/', 'https://db.internal./', 'https://redis/',
+    'https://files.private/', 'https://push.test/', 'https://push.invalid/', 'https://8.8.8.8/', 'https://[2606:4700::1]/',
     'https://push.example.net:6379/', 'https://user:pw@push.example.net/', 'file:///etc/passwd', '', undefined,
   ])('sends nothing to %s', async (endpoint) => {
     const fakeFetch = vi.fn(async () => new Response(null, { status: 201 }))
@@ -161,6 +162,28 @@ describe('webPushChannel', () => {
     const channel = webPushChannel({ vapid, fetch: fakeFetch })
     expect(await channel.send({ body: 'hello' }, subscription)).toMatchObject({ ok: false, error: { retryable: false } })
     expect(fakeFetch.mock.calls[0]?.[1]?.redirect).toBe('manual')
+  })
+
+  it('gives up on an endpoint that stays silent', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      let asked!: () => void
+      const isAsked = new Promise<void>((resolve) => { asked = resolve })
+      const channel = webPushChannel({ vapid, fetch: () => { asked(); return new Promise<Response>(() => undefined) } })
+      const result = channel.send({ body: 'hello' }, subscription)
+      await isAsked
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await result).toMatchObject({ ok: false, error: { retryable: true } })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([201, 410, 500])('leaves no answer open after a %i', async (status) => {
+    const cancel = vi.fn()
+    const channel = webPushChannel({ vapid, fetch: async () => new Response(new ReadableStream({ cancel }), { status }) })
+    expect(await channel.send({ body: 'hello' }, subscription)).toMatchObject({ ok: status === 201 })
+    expect(cancel).toHaveBeenCalledOnce()
   })
 
   it('410-gone → typed expired_subscription Result', async () => {
