@@ -27,6 +27,9 @@ export type PaypalChargeExtras = {
 
 export type PaypalChargeRequest = ChargeRequest & { paypal?: PaypalChargeExtras }
 
+/** `madeElsewhere` is for a payment that wasn't made with this package, so PayPal has no charge key for it. */
+export type PaypalRefundRequest = RefundRequest & { madeElsewhere?: boolean }
+
 export type PaypalMoney = {
   currency_code?: string
   currency?: string
@@ -292,13 +295,19 @@ export function requireString(value: unknown, field: string): string {
 }
 
 /**
- * `charge` puts its key into both names of an order, and PayPal keeps them on the payment. A payment that was made in another way,
- * or a caller who only knows the payment and passes its ID as the charge key, leaves nothing to compare.
+ * `charge`, a hold and a saved payment method put the charge key into both names of an order, and PayPal keeps them on the payment. So
+ * each name that PayPal gives has to be the charge key. A caller who only knows the payment names it twice, with its ID as the charge
+ * key: `executeRefund` of `@openprim/commerce-orders` does that.
  */
-export function assertPaymentOfCharge(capture: PaypalCapture, captureId: string, chargeKey: string): void {
-  const { custom_id: name, invoice_id: invoice } = capture
-  if (name === undefined || name !== invoice || name === chargeKey || chargeKey === captureId) return
-  throw new InvalidRequestError('providerChargeId is the payment of another charge', { field: 'providerChargeId' })
+export function assertPaymentOfCharge(capture: PaypalCapture, captureId: string, { chargeKey, madeElsewhere }: PaypalRefundRequest): void {
+  if (chargeKey === captureId) return
+  const names = [capture.custom_id, capture.invoice_id].filter((name) => name)
+  if (names.some((name) => name !== chargeKey)) {
+    throw new InvalidRequestError('providerChargeId is the payment of another charge', { field: 'providerChargeId' })
+  }
+  if (names.length === 0 && !madeElsewhere) {
+    throw new InvalidRequestError('PayPal names no charge for this payment. Pass madeElsewhere: true when it was not made with this package', { field: 'madeElsewhere' })
+  }
 }
 
 /** An ID that goes into an address of PayPal's API. Other characters could make it another address. */
@@ -346,12 +355,7 @@ export function extractSettledCapture(order: PaypalOrder): {
   return { captureId, amountMinor, currency }
 }
 
-export function extractCaptureId(refund: RefundRequest): string {
-  if (refund.providerChargeId?.trim()) {
-    return refund.providerChargeId
-  }
-  if (refund.refundId.trim() !== '') {
-    return refund.refundId
-  }
-  throw new PaypalPayloadError('PayPal refund requires a providerChargeId')
+export function extractCaptureId({ providerChargeId }: RefundRequest): string {
+  if (providerChargeId?.trim()) return providerChargeId
+  throw new InvalidRequestError("a PayPal refund needs providerChargeId, PayPal's ID for the payment", { field: 'providerChargeId' })
 }

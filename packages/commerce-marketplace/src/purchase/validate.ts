@@ -144,7 +144,8 @@ export function refundEvidence(value: OrderRefundEvidence): OrderRefundEvidence 
   switch (value.kind) {
     case 'account': case 'pending': case 'unknown': return { kind: value.kind }
     case 'refunded': return { kind: 'refunded', provider: text(value.provider, 'provider', 80), providerRef: text(value.providerRef, 'providerRef'), amountMinor: money(value.amountMinor, 'amountMinor'), currency: currency(value.currency) }
-    case 'definite_failure': return { kind: 'definite_failure', provider: text(value.provider, 'provider', 80), code: id(value.code, 'code', 100) }
+    case 'definite_failure': return { kind: 'definite_failure', provider: text(value.provider, 'provider', 80), code: id(value.code, 'code', 100),
+      ...(value.providerRef === undefined ? {} : { providerRef: text(value.providerRef, 'providerRef') }) }
     default: return invalid('evidence.kind')
   }
 }

@@ -293,6 +293,59 @@ describe('order finance', () => {
     expect((await refundRequest(created.id, 'replacement', 'goods-a', 1000n)).state).toBe('ready')
   })
 
+  describe('a refund that the bank sent back', () => {
+    const sentBack = (refund: OrderFinanceRefund, providerRef?: string) => db.transaction(tx => recordOrderRefundOutcome(tx, refund.id,
+      { kind: 'definite_failure', provider: 'fixture', code: 'SENT_BACK', providerRef }))
+    const statusOf = async (id: string) => (await db.select().from(order).where(eq(order.id, id)))[0]?.status
+
+    it('does not count any more, once, and its items can be refunded again', async () => {
+      const { created } = await funded(0n)
+      const refund = await execute(await refundRequest(created.id, 'whole-line', 'goods-a', 1000n), 'sent-back')
+      expect(await statusOf(created.id)).toBe('partially_refunded')
+      const failed = await sentBack(refund, 'sent-back')
+      expect(failed).toMatchObject({ state: 'failed', errorCode: 'SENT_BACK', providerRef: null, amountMinor: 1000n })
+      expect(await sentBack(refund, 'sent-back')).toEqual(failed)
+      expect(await statusOf(created.id)).toBe('paid')
+      expect((await getOrderFinance(db, admin, created.id))!.items[0]).toMatchObject({ refundedMinor: 0n, refundedVendorMinor: 0n, refundedExternalMinor: 0n })
+      // The message about its success can come late.
+      expect(await db.transaction(tx => recordOrderRefundOutcome(tx, refund.id, { kind: 'refunded', provider: 'fixture', providerRef: 'sent-back', amountMinor: 1000n, currency: 'USD' }))).toEqual(failed)
+
+      expect(await execute(await refundRequest(created.id, 'again', 'goods-a', 1000n), 'transfer-1')).toMatchObject({ state: 'executed', providerRef: 'transfer-1' })
+      expect(await sentBack(refund, 'sent-back')).toEqual(failed)
+      expect(await statusOf(created.id)).toBe('partially_refunded')
+      const booked = (await db.select().from(ledgerEntries)).filter(entry => entry.idempotencyKey.startsWith('refund'))
+      expect(booked.reduce((sum, entry) => sum + entry.delta, 0n)).toBe(-1000n)
+      expect(booked).toHaveLength(3)
+    })
+
+    it('leaves a new refund of the same item open, with its share counted anew', async () => {
+      const { created } = await funded(0n)
+      const first = await execute(await refundRequest(created.id, 'first', 'goods-a', 1n), 'first')
+      const second = await refundRequest(created.id, 'second', 'goods-a', 1n)
+      expect([first.items[0]?.vendorMinor, second.items[0]?.vendorMinor]).toEqual([0n, 1n])
+      await sentBack(first, 'first')
+      expect(await getOrderRefund(db, admin, second.id)).toMatchObject({ state: 'ready', items: [{ amountMinor: 1n, vendorMinor: 0n, externalMinor: 1n }] })
+      expect((await execute(second, 'second')).state).toBe('executed')
+      expect((await getOrderFinance(db, admin, created.id))!.items[0]).toMatchObject({ refundedMinor: 1n, refundedVendorMinor: 0n })
+      expect(await statusOf(created.id)).toBe('partially_refunded')
+    })
+
+    it('has to be the one that succeeded, in a purchase without credit', async () => {
+      const { created } = await funded(0n)
+      const refund = await execute(await refundRequest(created.id, 'named', 'goods-a', 1000n), 'named')
+      for (const providerRef of [undefined, 'another']) await expect(sentBack(refund, providerRef)).rejects.toMatchObject({ code: 'ORDER_FINANCE_CONFLICT' })
+      expect(await getOrderRefund(db, admin, refund.id)).toEqual(refund)
+    })
+
+    it('stays as it is when the buyer paid a part with credit', async () => {
+      const { created, credit } = await funded()
+      const refund = await execute(await refundRequest(created.id, 'mixed', 'goods-a', 1000n), 'mixed')
+      await expect(sentBack(refund, 'mixed')).rejects.toMatchObject({ code: 'ORDER_FINANCE_CONFLICT' })
+      expect(await getOrderRefund(db, admin, refund.id)).toEqual(refund)
+      expect((await getAccountBalance(db, credit!)).maturedMinor).toBe(1761n)
+    })
+  })
+
   it('rejects under/overpaid refund evidence and rolls all settlement effects back on persistence failure', async () => {
     const { created, credit } = await funded()
     const refund = await refundRequest(created.id, 'safe-settle', 'goods-a', 1000n)

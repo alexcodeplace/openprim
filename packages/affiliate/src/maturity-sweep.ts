@@ -199,7 +199,7 @@ export async function sweepMaturation<
 ): Promise<SweepMaturationResult> {
   const now = new Date()
 
-  const probe = await tx.execute(sql`
+  const [probe] = await tx.execute(sql`
     SELECT 1
     FROM ledger_entry_vesting lev
     INNER JOIN affiliate_entries ae ON ae.entry_id = lev.entry_id
@@ -208,7 +208,7 @@ export async function sweepMaturation<
       AND ae.entry_type IN ('affiliate_commission', 'referral_reward')
     LIMIT 1
   `)
-  if (!probe.length) return { promoted: 0, recomputed: 0, sweptAt: now }
+  if (!probe) return { promoted: 0, recomputed: 0, sweptAt: now }
 
   const settings = await host.getReferralSettings()
 

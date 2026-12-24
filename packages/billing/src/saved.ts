@@ -1,4 +1,4 @@
-import { ChargeIntentPendingError } from './errors.js'
+import { assertClaimHasRow, ChargeIntentPendingError } from './errors.js'
 import { assertAmount, money } from './amount.js'
 import {
   type ChargeRequest, confirmSettlement, type IntentStore, type LedgerDeps, type OpenIntent, type ProviderEvent, type SettledIntent,
@@ -193,8 +193,9 @@ export async function settleSavedCharge(
   const { chargeKey, amount, currency, methodRef } = request
   assertAmount(amount, 'a charge')
   saved.checkAmount?.(amount, currency)
-  const look = async (): Promise<'won' | 'settled' | SettledIntent | OpenIntent> => {
+  const look = async (): Promise<'won' | SettledIntent | OpenIntent> => {
     const claim = await intentStore.claimIntent(chargeKey, { amount, currency })
+    assertClaimHasRow(claim)
     if (claim !== 'pending' && !(typeof claim === 'object' && claim.status === 'pending' && claim.providerRef === undefined)) return claim
     // This store doesn't tell more than that, so the rest is in its list.
     const open = (await intentStore.listUnsettledIntents(0)).find((intent) => intent.chargeKey === chargeKey)
@@ -214,7 +215,6 @@ export async function settleSavedCharge(
     await intentStore.recordProviderRef(chargeKey, started)
     found = await look()
   }
-  if (found === 'settled') return { kind: 'settled' }
   if (found !== 'won') same(found)
   if (found !== 'won' && found.status === 'settled') return { kind: 'settled' }
 
