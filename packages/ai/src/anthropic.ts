@@ -114,7 +114,7 @@ export function classifyAnthropicError(status: number, message: string, provider
 }
 
 export function anthropic(apiKey: string, options: AnthropicOptions = {}) {
-  if (typeof apiKey !== 'string') throw new TypeError('anthropic needs your API key as text')
+  if (typeof apiKey !== 'string' || !apiKey.trim()) throw new TypeError('anthropic needs your API key as text')
   const baseUrl = options.baseUrl ?? 'https://api.anthropic.com/v1'
   const fetchImpl = options.fetch ?? fetch
 

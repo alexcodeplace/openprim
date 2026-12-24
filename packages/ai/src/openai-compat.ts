@@ -93,7 +93,8 @@ export function classifyOpenAiCompatError(status: number, message: string, provi
 }
 
 export function openaiCompat(apiKey: string, options: OpenAiCompatOptions = {}) {
-  if (typeof apiKey !== 'string') throw new TypeError('openaiCompat needs your API key as text')
+  // A server of your own may need no key, and then it is an empty text.
+  if (typeof apiKey !== 'string' || (!apiKey.trim() && !options.baseUrl)) throw new TypeError('openaiCompat needs your API key as text')
   const baseUrl = options.baseUrl ?? 'https://api.openai.com/v1'
   const fetchImpl = options.fetch ?? fetch
 
