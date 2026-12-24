@@ -129,6 +129,8 @@ export interface ContentAutosave {
   /** The version that the text was made from, when you said so. */
   parentRevisionId: string | null
   snapshot: ContentUpdatePatch
+  /** The entry has a password, and this person may not read its text. So `snapshot` has no `body`, unless they wrote it themselves. */
+  textHidden?: true
   createdAt: Date
   createdBy: string
 }
@@ -1257,8 +1259,10 @@ const CONTENT_DELETE_PLAN_TOKEN = /^[0-9a-f]{64}$/
 type D1ContentPreparationClient = Pick<D1Client, 'execute' | 'prepare'>
 type D1DeleteResult = D1PreparedContribution<readonly ContentPermanentDeleteResult[]>
 
+const utf8Length = (text: string) => new TextEncoder().encode(text).byteLength
+
 function assertD1ContentEvidenceBound(evidence: string): void {
-  if (new TextEncoder().encode(evidence).length > MAX_D1_CONTENT_BIND_BYTES) {
+  if (utf8Length(evidence) > MAX_D1_CONTENT_BIND_BYTES) {
     throw new ContentLifecycleError('validation', 'content snapshot exceeds the D1 bound-value limit', 'body')
   }
 }
@@ -1320,6 +1324,14 @@ export interface ContentD1CommandResult {
   readonly entry: ContentEntry
   readonly revisionIds: readonly string[]
   readonly replayed: boolean
+}
+
+/** A version of an entry that was too long before keeps its text only once. `revisionFromRow` puts it back. */
+function d1RevisionSnapshot(entry: ContentEntry): string {
+  const snapshot = revisionSnapshot(entry), json = JSON.stringify(snapshot)
+  if (utf8Length(json) <= MAX_D1_CONTENT_BIND_BYTES) return json
+  const { body: _body, ...rest } = plainObject(snapshot)
+  return boundedD1ContentJson(rest)
 }
 
 function d1EvidenceMatches(query: SQL, evidence: readonly string[]): SQL {
@@ -1402,12 +1414,10 @@ function assertD1CreateBodyBound(body: unknown): void {
   }
 }
 
-/**
- * Before each change of an entry, D1 compares all of it with what was read. An entry that is too long for that could never be changed
- * or deleted again, so it is refused when it is saved. The rest is for what other changes add, such as the names of its terms.
- */
-export function assertD1EntryBound(entry: ContentEntry): void {
-  if (new TextEncoder().encode(JSON.stringify([JSON.stringify(entry)])).byteLength > MAX_D1_CONTENT_BIND_BYTES - 10_000) {
+/** How long an entry can be on D1. One that is longer already can still be changed, as long as its text does not grow. */
+export function assertD1EntryBound(entry: ContentEntry, before?: ContentEntry): void {
+  if (before && entry.body.length <= before.body.length) return
+  if (utf8Length(JSON.stringify([JSON.stringify(entry)])) > MAX_D1_CONTENT_BIND_BYTES - 10_000) {
     throw new ContentLifecycleError('validation', 'is too long for D1', 'body')
   }
 }
@@ -1626,11 +1636,11 @@ async function prepareD1Command(
   const id = nonEmptyString(idInput, 'id', 256)
   const input = decodeD1Command(inputRaw)
   const { operationId, expectedUpdatedAt: expected } = input
-  const snapshot = d1ContentEntrySnapshots([id])
-  const [row] = await db.execute<{ evidence: string }>(snapshot)
+  const snapshot = d1ContentEntrySnapshots([id], true)
+  const [row] = await db.execute<{ evidence: string; body: string }>(snapshot)
   if (!row) throw new ContentLifecycleError('access-denied', 'content is unavailable')
   const raw = JSON.parse(row.evidence) as EntryRow & { terms: TermRef[] }
-  const before = entryBase(raw, raw.terms)
+  const before = entryBase({ ...raw, body: row.body }, raw.terms)
   const { type, status } = await resolveExactTypeStatus(db, before)
   try {
     authorizeContentAction({ actor, type, status, operation: input.action === 'trash' ? 'delete' : 'edit', entry: before })
@@ -1648,7 +1658,7 @@ async function prepareD1Command(
   const terms = normalized?.termIds === undefined ? before.terms : validation.termRefs
   const pins = [d1CommandPin('type', type), d1CommandPin('status', status)]
   const checks = [
-    d1EvidenceMatches(snapshot, [row.evidence]),
+    sql`EXISTS (SELECT 1 FROM (${snapshot}) WHERE evidence = ${row.evidence} AND body = ${row.body})`,
     ...validation.checks,
   ]
   if (restore) checks.push(restore.guard)
@@ -1698,6 +1708,7 @@ async function prepareD1Command(
   const statuses = input.transition || input.action ? await resolveContentStatuses(db) : [status]
   const { steps, finalStatus } = planD1CommandSteps(before, type, status, input, normalized, terms, actor, deps, statuses)
   const proposed = steps.at(-1)!.after
+  if (normalized) assertD1EntryBound(proposed, before)
   pins.push(d1CommandPin('status', finalStatus))
   const authority = await hostAuthority(mutationContext(operationId, actor, type, before, proposed))
   checks.push(d1ContentDefinitionGuard(pins), sql`NOT EXISTS (SELECT 1 FROM content_lifecycle_journal WHERE operation_id = ${operationId})`)
@@ -1718,7 +1729,7 @@ async function prepareD1Command(
       items.push(db.prepare(sql`INSERT INTO content_revisions
         (id, entry_id, title, body, slug, type, term_ids, snapshot, editor, created_at)
         VALUES (${revisionId}, ${id}, ${step.before.title}, ${step.before.body}, ${step.before.slug}, ${step.before.type},
-          ${boundedD1ContentJson(step.before.terms.map((term) => term.id))}, ${boundedD1ContentJson(revisionSnapshot(step.before))},
+          ${boundedD1ContentJson(step.before.terms.map((term) => term.id))}, ${d1RevisionSnapshot(step.before)},
           ${actor.userId}, ${step.after.updatedAt.toISOString()})`))
     }
     items.push(db.prepare(step.write), db.prepare(d1AssertPreviousChanges()))
@@ -1854,11 +1865,11 @@ export async function prepareApplyPermanentContentDeleteD1(
   }
   const selectedIds = selected.map((item) => item.id)
   const affectedIds = [...selectedIds, ...reparent.map((move) => move.childId)]
-  const snapshot = d1ContentEntrySnapshots(affectedIds)
-  const evidence = await db.execute<{ evidence: string }>(snapshot)
-  const entries = new Map(evidence.map(({ evidence: json }) => {
+  const snapshot = d1ContentEntrySnapshots(affectedIds, true)
+  const evidence = await db.execute<{ evidence: string; body: string }>(snapshot)
+  const entries = new Map(evidence.map(({ evidence: json, body }) => {
     const row = JSON.parse(json) as EntryRow & { terms: TermRef[] }
-    return [row.id, entryBase(row, row.terms)]
+    return [row.id, entryBase({ ...row, body }, row.terms)]
   }))
   if (entries.size !== affectedIds.length) throw new ContentLifecycleError('access-denied', 'content is unavailable')
 
@@ -1869,9 +1880,13 @@ export async function prepareApplyPermanentContentDeleteD1(
     return {
       id: crypto.randomUUID(), entryId: id, type: before.type, status: before.status,
       typeRevision: before.typeDefinitionRevision, statusRevision: before.statusDefinitionRevision,
-      snapshot: JSON.stringify(revisionSnapshot(before)),
+      snapshot: d1RevisionSnapshot(before),
     }
   })
+  // The same goes for what is left of deleted entries, when all of it is too much for D1.
+  if (utf8Length(JSON.stringify(tombstones)) > MAX_D1_CONTENT_BIND_BYTES) {
+    for (const tombstone of tombstones) tombstone.snapshot = JSON.stringify({ ...plainObject(JSON.parse(tombstone.snapshot)), body: undefined })
+  }
   const result = Object.freeze(tombstones.map(({ id, entryId }) =>
     Object.freeze({ id: entryId, parentDeletionRevisionId: id }),
   ))
@@ -1897,6 +1912,10 @@ export async function prepareApplyPermanentContentDeleteD1(
   }
 
   const rowEvidence = boundedD1ContentJson(evidence.map((row) => row.evidence))
+  // Every change of a text also changes `updatedAt`, so texts that are too long to compare are covered by that.
+  const bodies = JSON.stringify([...entries.values()].map(({ id, body }) => [id, body]))
+  const sameBodies = utf8Length(bodies) > MAX_D1_CONTENT_BIND_BYTES ? sql`TRUE` : sql`NOT EXISTS (SELECT 1 FROM json_each(${bodies}) AS was
+    LEFT JOIN content_entries ON content_entries.id = json_extract(was.value, '$[0]') WHERE content_entries.body IS NOT json_extract(was.value, '$[1]'))`
   const items: [D1BatchItem, ...D1BatchItem[]] = [
     db.prepare(current.guard),
     db.prepare(sql`WITH actual AS (${snapshot}),
@@ -1904,6 +1923,7 @@ export async function prepareApplyPermanentContentDeleteD1(
       SELECT CASE WHEN
         NOT EXISTS (SELECT evidence FROM actual EXCEPT SELECT evidence FROM expected)
         AND NOT EXISTS (SELECT evidence FROM expected EXCEPT SELECT evidence FROM actual)
+        AND ${sameBodies}
         AND NOT EXISTS (SELECT 1 FROM content_lifecycle_journal WHERE operation_id = ${operationId})
         THEN 1 ELSE json_extract('not-json', '$') END AS ok`),
   ]
@@ -1948,13 +1968,20 @@ export async function prepareApplyPermanentContentDeleteD1(
 
 function revisionFromRow(row: Record<string, unknown>): ContentRevision {
   const termIdsValue = parseJson(row.termIds)
-  const snapshotValue = parseJson(row.snapshot)
+  const snapshotValue = parseJson(row.snapshot ?? null)
   return Object.freeze({
     id: String(row.id), entryId: String(row.entryId), seq: Number(row.seq), title: String(row.title), body: String(row.body),
     slug: String(row.slug), type: String(row.type), termIds: Array.isArray(termIdsValue) ? termIdsValue.map(String) : [],
-    ...(snapshotValue && typeof snapshotValue === 'object' && !Array.isArray(snapshotValue) ? { snapshot: snapshotValue as Readonly<Record<string, unknown>> } : {}),
+    ...(snapshotValue && typeof snapshotValue === 'object' && !Array.isArray(snapshotValue) ? { snapshot: { body: String(row.body), ...snapshotValue } as Readonly<Record<string, unknown>> } : {}),
     editor: String(row.editor), createdAt: asDate(row.createdAt as string|Date, 'createdAt'),
   })
+}
+
+/** As in a list, the text of an entry with a password is only for who may read it. */
+const hidesText = (actor: Actor, type: ResolvedContentType, entry: ContentEntry) => entry.passwordProtected && !can(actor, type.capabilities.readProtected)
+
+function withoutText(revision: ContentRevision): ContentRevision {
+  return Object.freeze({ ...revision, body: '', ...(revision.snapshot ? { snapshot: Object.freeze({ ...revision.snapshot, body: '' }) } : {}), textHidden: true })
 }
 
 export async function listContentRevisions(
@@ -1978,7 +2005,7 @@ export async function listContentRevisions(
   const more = rows.length > limit
   const page = more ? rows.slice(0, limit) : rows
   const items = page.map(revisionFromRow)
-  return Object.freeze({ items: Object.freeze(items), nextCursor: more ? items[items.length - 1]!.seq : null })
+  return Object.freeze({ items: Object.freeze(hidesText(actor, type, entry) ? items.map(withoutText) : items), nextCursor: more ? items[items.length - 1]!.seq : null })
 }
 
 async function readAuthorizedContentRevision(tx: ContentLifecycleReader, entryId: string, revisionId: string, actor: Actor) {
@@ -1991,7 +2018,8 @@ async function readAuthorizedContentRevision(tx: ContentLifecycleReader, entryId
 }
 
 export async function getContentRevision(tx: ContentLifecycleReader, entryId: string, revisionId: string, actor: Actor): Promise<ContentRevision> {
-  return (await readAuthorizedContentRevision(tx, entryId, revisionId, actor)).revision
+  const { revision, type, entry } = await readAuthorizedContentRevision(tx, entryId, revisionId, actor)
+  return hidesText(actor, type, entry) ? withoutText(revision) : revision
 }
 
 function contentRevisionRow(entryId: string, revisionId: string): SQL {
@@ -2061,16 +2089,15 @@ export async function prepareRestoreContentRevisionD1(
   if (!type.supports.includes('revisions')) {
     throw new ContentLifecycleError('capability-unavailable', 'revisions are disabled for this content type')
   }
-  const query = sql`SELECT json_object('id', id, 'entryId', "entryId", 'seq', seq, 'title', title, 'body', body,
-    'slug', slug, 'type', type, 'termIds', "termIds", 'snapshot', snapshot, 'editor', editor, 'createdAt', "createdAt") AS evidence
-    FROM (${contentRevisionRow(entryId, revisionId)}) AS source_revision`
-  const [source] = await db.execute<{ evidence: string }>(query)
+  const query = contentRevisionRow(entryId, revisionId)
+  const [source] = await db.execute<Record<'title' | 'body' | 'slug' | 'type' | 'termIds' | 'editor' | 'createdAt', string> & { snapshot: string | null }>(query)
   if (!source) throw new ContentLifecycleError('access-denied', 'revision is unavailable')
-  const revision = revisionFromRow(plainObject(parseJson(source.evidence)))
+  const revision = revisionFromRow(source)
   const patch = revisionRestorePatch(revision, type, entry)
-  const sourceIdentity = await requestHash({ revisionId, evidence: source.evidence })
+  const sourceIdentity = await requestHash({ revisionId, source })
   return prepareD1Command(db, entryId, { ...input, patch }, actor, deps, {
-    sourceIdentity, guard: d1EvidenceMatches(query, [source.evidence]),
+    sourceIdentity, guard: sql`EXISTS (SELECT 1 FROM (${query}) WHERE title = ${source.title} AND body = ${source.body} AND slug = ${source.slug} AND type = ${source.type}
+      AND "termIds" = ${source.termIds} AND snapshot IS ${source.snapshot} AND editor = ${source.editor} AND "createdAt" = ${source.createdAt})`,
   })
 }
 
@@ -2128,5 +2155,8 @@ export async function readContentAutosave(reader: ContentLifecycleReader, entryI
     ${autosaveId === undefined ? sql.empty() : sql`AND id = ${autosaveId}`} ORDER BY created_at DESC, id LIMIT 1`)
   if (!row) return null
   const payload = typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload
-  return autosaveFromValue(plainObject(payload).result as ContentSchemaValue)
+  const autosave = autosaveFromValue(plainObject(payload).result as ContentSchemaValue)
+  if (autosave.snapshot.body === undefined || autosave.createdBy === actor.userId || !hidesText(actor, type, entry)) return autosave
+  const { body: _body, ...snapshot } = autosave.snapshot
+  return Object.freeze({ ...autosave, snapshot: Object.freeze(snapshot), textHidden: true })
 }
