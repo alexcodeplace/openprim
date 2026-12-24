@@ -25,7 +25,7 @@ Payments have their amounts as bigint, like every other package: `5000n` is 50.0
 | `settleCheckout(deps, orderId, providerRef, 5000)` | `settleCheckout(deps, orderId, providerRef, 5000n)` |
 | `toMinorUnits(5000)` of `@openprim/billing` | removed. `BigInt(5000)` does the same |
 
-An amount that is no bigint is an `InvalidAmountError`, before anything is saved or sent.
+An amount that is no bigint is an error, before anything is saved or sent.
 
 ## What you get
 
@@ -46,7 +46,7 @@ An amount that is no bigint is an `InvalidAmountError`, before anything is saved
 | --- | --- |
 | a `refund` function for `executeRefund` and `reconcileStuckRefunds` gets `{ refundKey, chargeKey, refundId, amount: 500 }` | it gets `amount: 500n` and also `currency`. It answers with `amount: 500n` |
 | an `IntentStore` of your own gets `claimIntent(chargeKey, { amount: 5000, currency })` | it gets `amount: 5000n`, and gives a bigint back from `claimIntent` and `listUnsettledIntents`. A column with BIGINT stays: with Drizzle, declare it as `bigint('amount', { mode: 'bigint' })` |
-| a `PaymentProvider` or `onePerCart` of your own | gets and gives every amount as bigint |
+| a `PaymentProvider` or `onePerCart` of your own | gets and gives every amount as bigint. A provider can have `checkAmount(amount, currency)`, which throws for an amount that it can never take |
 | `chargeIntents` of `@openprim/billing/store-db`: `row.amount` is `5000` | `5000n`. The column is the same |
 
 `HoldRequest` and `SavedChargeRequest` had bigint already. Holds and saved payment methods don't change.

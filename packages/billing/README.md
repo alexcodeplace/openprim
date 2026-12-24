@@ -27,6 +27,9 @@ and package.
 - **Stripe counts ISK and UGX with two decimals, which they don't have.** For 5000 ISK it wants 500000. The calls here do that for you, also
   for what Stripe answers, so `5000n` is 5000 ISK. Don't multiply yourself.
 - Stripe takes BHD, JOD, KWD, OMR and TND only when the last digit is 0. Another amount is an `InvalidAmountError`, and nothing is sent.
+- PayPal takes HUF and TWD only without decimals: `120000n` is 1200 HUF, and `120001n` is an error. It has no ISK, UGX or KWD.
+- **`checkAmount(amount, currency)` of a provider throws for an amount that it can never take.** `settleCharge` and the checkout call it before
+  they save anything. If you make orders yourself, call it before that. A provider of your own can have it, too.
 - **`JSON.stringify` refuses a bigint.** Write `event.amount.toString()` into a job or a log, and read it with `BigInt()`.
 
 ## Remember charges and webhooks
