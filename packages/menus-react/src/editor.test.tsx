@@ -192,6 +192,21 @@ describe('MenuEditor', () => {
     await waitFor(() => expect(client.updateItem).toHaveBeenCalledWith('i1', { label: 'Start' }))
   })
 
+  it('follows the server after a reload, and sends nothing when somebody only passes through', async () => {
+    const after = treeFixture()
+    after.items[0] = { ...after.items[0]!, label: 'Start page', url: '/start' }
+    const getMenuTree = vi.fn(async () => after).mockResolvedValueOnce(treeFixture())
+    const client = makeClient({ getMenuTree })
+    renderEditor(client)
+    fireEvent.change(await screen.findByLabelText('New item label'), { target: { value: 'Contact' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add menu item' }))
+    const label = await screen.findByLabelText<HTMLInputElement>('Start page')
+    const url = screen.getByLabelText<HTMLInputElement>('Start page custom URL')
+    expect([label.value, url.value]).toEqual(['Start page', '/start'])
+    for (const input of [label, url]) fireEvent.blur(input)
+    expect(client.updateItem).not.toHaveBeenCalled()
+  })
+
   it('removes an item via removeItem', async () => {
     const client = makeClient()
     renderEditor(client)

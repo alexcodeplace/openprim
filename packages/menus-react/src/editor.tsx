@@ -1,4 +1,4 @@
-import { useCallback, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import type { EntityTarget, MenuClient, MenuItemNode, MenuTarget } from './client.js'
 import { useMenuTree } from './hooks.js'
 
@@ -79,6 +79,15 @@ function MenuTreeItem({
   const [targetChoice, setTargetChoice] = useState(targetFromNode(item))
   const [customUrl, setCustomUrl] = useState(item.url ?? '')
 
+  // What the server has now. Without this, leaving a field would write an older text over it.
+  useEffect(() => setLabel(item.label), [item.label])
+  const savedChoice = targetFromNode(item)
+  const savedUrl = item.url ?? ''
+  useEffect(() => {
+    setTargetChoice(savedChoice)
+    setCustomUrl(savedUrl)
+  }, [savedChoice, savedUrl])
+
   const commitLabel = useCallback(() => {
     if (label !== item.label) void actions.updateItem(item.id, { label })
   }, [actions, item.id, item.label, label])
@@ -157,7 +166,9 @@ function MenuTreeItem({
         value={customUrl}
         className="menus-editor__url"
         onChange={(e) => setCustomUrl(e.target.value)}
-        onBlur={() => commitTarget(targetChoice, customUrl)}
+        onBlur={() => {
+          if (customUrl !== savedUrl) commitTarget(targetChoice, customUrl)
+        }}
       />
       <button
         type="button"
