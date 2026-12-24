@@ -421,6 +421,8 @@ async function derivePlan(tx:ContentImportReadDb,actor:Actor,authorization:Conte
   const newTermIds=parsed.terms.map((item)=>item.id).filter((id)=>!termById.has(id)),movedTerms=newTermIds.length?new Set((await execRowsForList<{id:string}>(tx,newTermIds,(list)=>sql`SELECT id FROM content_terms WHERE id IN (${list})`)).map((row)=>row.id)):new Set<string>()
   const inScope=[...parsed.types.flatMap((item)=>[item.definition,...item.versions.map((version)=>version.definition)]),...shared.storedTypes.filter((type)=>scope.typeKeys.includes(type.key))]
   for(const taxonomy of new Set(parsed.terms.map((item)=>item.taxonomy)))if(!inScope.some((type)=>type.taxonomies.includes(taxonomy)))fail('validation','no content type of this import uses this taxonomy',`taxonomy:${taxonomy}`)
+  /** Which item of the file replaces this one. A second one would take its place. */
+  const replacedBy=new Map<string,string>()
   const termByPath=new Map(existingTerms.map((row)=>[`${row.taxonomy}:${row.parentId??''}:${row.slug}`,row]))
   for(const item of [...parsed.terms].sort((a,b)=>a.depth-b.depth||a.id.localeCompare(b.id))){
     const mappedTax=mappings[`taxonomy:${item.taxonomy}`]??item.taxonomy
@@ -428,6 +430,7 @@ async function derivePlan(tx:ContentImportReadDb,actor:Actor,authorization:Conte
     const byId=termById.get(item.id),byPath=termByPath.get(`${mappedTax}:${mappedParent??''}:${item.slug}`),existing=byId??byPath
     if(movedTerms.has(item.id)||(byId&&byId.taxonomy!==mappedTax)){conflicts.push(conflict('term-conflict',`term ${item.id} belongs to another taxonomy here`,`term:${item.id}`));continue}
     if(byId&&byPath&&byId.id!==byPath.id){conflicts.push(conflict('term-conflict-ambiguous',`term ${item.id} collides by both id and sibling slug`,`term:${item.id}`));continue}
+    if(existing&&input.conflictPolicy==='mappedReplacement'){const other=replacedBy.get(existing.id);if(other){conflicts.push(conflict('term-conflict-ambiguous',`terms ${other} and ${item.id} of the file are both term ${existing.id} here`,`term:${item.id}`));continue}replacedBy.set(existing.id,item.id)}
     if(existing){if(input.conflictPolicy==='reject')conflicts.push(conflict('term-conflict',`term ${item.id} conflicts with destination term ${existing.id}`,`term:${item.id}`));else mappings[`term:${item.id}`]=existing.id}
     if(existing&&input.conflictPolicy==='mappedReplacement'&&(existing.name!==item.name||existing.slug!==item.slug||existing.parentId!==mappedParent||Number(existing.depth)!==item.depth)){
       for(const type of shared.storedTypes)if(type.taxonomies.includes(mappedTax))askFor(type.key,'manageTerms')
@@ -446,6 +449,7 @@ async function derivePlan(tx:ContentImportReadDb,actor:Actor,authorization:Conte
     const mappedType=mappings[`type:${item.type}`]??item.type,byId=entryById.get(item.id),byPath=entryByPath.get(`${mappedType}:${item.slug}`),existing=byId??byPath
     if(byId&&!scope.typeKeys.includes(byId.type)){conflicts.push(conflict('entry-conflict',`entry ${item.id} belongs to a content type outside this import`,`entry:${item.id}`));continue}
     if(byId&&byPath&&byId.id!==byPath.id){conflicts.push(conflict('entry-conflict-ambiguous',`entry ${item.id} collides by both id and type/slug`,`entry:${item.id}`));continue}
+    if(existing&&input.conflictPolicy==='mappedReplacement'){const other=replacedBy.get(existing.id);if(other){conflicts.push(conflict('entry-conflict-ambiguous',`entries ${other} and ${item.id} of the file are both entry ${existing.id} here`,`entry:${item.id}`));continue}replacedBy.set(existing.id,item.id)}
     const importedStatus=parsed.statuses.find((status)=>status.key===item.status)!
     if(existing){entryConflictSources.add(item.id);if(input.conflictPolicy==='reject')conflicts.push(conflict('entry-conflict',`entry ${item.id} conflicts with destination entry ${existing.id}`,`entry:${item.id}`));else mappings[`entry:${item.id}`]=existing.id;if(input.conflictPolicy==='mappedReplacement'){replacing.push(existing);addBranch(branches,existing.type,...authorityForExistingEntry(existing,statusPublished.get(existing.status)===true,actor));addBranch(branches,item.type,...authorityForImportedEntry(item,importedStatus,actor,'replace'))}}
     else addBranch(branches,item.type,...authorityForImportedEntry(item,importedStatus,actor,'create'))
@@ -1107,6 +1111,23 @@ function reverseStatements(session:ContentImportSession,ledger:Ledger):readonly 
   return statements
 }
 
+/**
+ * Nobody replaces a text that they may not see. The rights that an import names are those from its start, so publishing it and taking it back
+ * look again.
+ */
+async function assertTextsMayBeReplaced(db:ContentImportReadDb,actor:Actor,authorization:ContentImportAuthorization,action:'publish'|'reversePublished',session:ContentImportSession,ledger:Ledger):Promise<void>{
+  const asked=new Set(session.requiredAuthority.filter(({branches})=>branches.includes('readProtected')).map(({typeKey})=>typeKey)),typeOf=new Map<string,string>()
+  for(const {kind,record} of writtenBy(ledger)){
+    const before=kind==='entry'?mutationBefore(record):null;if(before===null)continue
+    const type=String(plain(before,'entry.before').type);if(!asked.has(type))typeOf.set(uuid(record.destId,'mutation.destId'),type)
+  }
+  if(typeOf.size===0)return
+  const locked=await execRowsForList<{id:string}>(db,[...typeOf.keys()],(list)=>sql`SELECT entry_id AS id FROM content_password_credentials WHERE entry_id IN (${list})`)
+  if(locked.length===0)return
+  const more=[...new Set(locked.map(({id})=>typeOf.get(String(id))!))].map((typeKey)=>({typeKey,branches:['readProtected'] as const}))
+  await assertImportAuthorized(db,actor,authorization,action,{scope:session.scope,requiredAuthority:stableAuthority([...session.requiredAuthority,...more])})
+}
+
 /** The statuses that get another version. Reversing an import also takes away the ones that it created. */
 function statusesChangedBy(kindOf:'publish'|'reversePublished',ledger:readonly {staged:StagedBatch}[]):readonly string[]{
   return ledger.flatMap(({staged})=>staged.mutations.map(parseMutation)).filter(({kind,action,record})=>kind==='status'&&(action==='replace'
@@ -1133,6 +1154,7 @@ export async function preparePublishContentImportD1(db:ContentImportD1Preparatio
   if(!sameScope(session.scope,authInput.scope)||!sameAuthority(session.requiredAuthority,authInput.requiredAuthority)||session.authorizationPolicyVersion!==policy)fail('authorization','import session is unavailable');if(session.planHash!==command.expectedPlanHash||session.manifestHash!==command.expectedManifestHash)fail('stale-plan','command plan evidence differs from session');if(session.journalVersion!==command.expectedJournalVersion||session.nextSection!==command.expectedSection||session.nextOffset!==command.expectedOffset||session.state!=='staged'||session.nextSection!==null||session.nextOffset!==0)fail('stale-journal','import is not staged for publication')
   const ledger=await readLedger(db,row,session),counts=affectedCounts(ledger),extra=ledger.flatMap(({staged})=>staged.mutations.flatMap((raw)=>{const mutation=parseMutation(raw);return mutation.kind==='type'?normalizeContentTypeDefinition(mutationAfter(mutation.record).definition as ContentTypeDefinition).taxonomies:[]})),{snapshot,own}=await readDestinationCorpusEvidence(db,session.scope,extra);if(await hashDestinationCorpus(own)!==session.destinationCorpusVersion)fail('stale-plan','destination corpus changed after staging');const predictedSnapshot=predictPostPublishSnapshot(snapshot,ledger,session),predicted=await hashDestinationCorpus(predictedSnapshot),result:ContentImportSession=Object.freeze({...session,state:'published',publishedCorpusVersion:predicted,journalVersion:String(Number(session.journalVersion)+1),nextSection:null,nextOffset:0})
   const changed=statusesChangedBy('publish',ledger);await assertNoneLeftBehind(db,changed,session.scope)
+  await assertTextsMayBeReplaced(db,actor,authorization,'publish',session,ledger)
   const payload=rowJson(row.payload),storedPayload=JSON.stringify(schemaValue(payload)),nextPayload=JSON.stringify(schemaValue({...payload,session:result})),committedPayload=JSON.stringify(schemaValue({kind:'publish',commandHash,principalScope:scope,session:result})),now=new Date().toISOString()
   const corpusGuards = planD1CorpusGuards(snapshot)
   const predictedCorpusGuards = planD1CorpusGuards(predictedSnapshot)
@@ -1154,6 +1176,7 @@ export async function publishContentImport(tx:ContentTransaction,actor:Actor,jou
   if(await destinationCorpusVersion(tx,session.scope)!==session.destinationCorpusVersion)fail('stale-plan','destination corpus changed after staging')
   const ledger=await readValidatedLedger(tx,journal,session),counts=affectedCounts(ledger),predictedPublishedCorpus=await predictPublishedContentImportCorpus(tx,session)
   await assertNoneLeftBehind(tx,statusesChangedBy('publish',ledger),session.scope)
+  await assertTextsMayBeReplaced(tx,actor,authorization,'publish',session,ledger)
   await applyStagedMutations(tx,session,ledger)
   const publishedCorpus=await destinationCorpusVersion(tx,session.scope)
   if(publishedCorpus!==predictedPublishedCorpus)fail('integrity','predicted published corpus differs from committed publication')
@@ -1345,6 +1368,7 @@ export async function prepareReversePublishedContentImportD1(db:ContentImportD1P
   const publishedSnapshot=await readDestinationCorpus(db,session.scope);if(await hashDestinationCorpus(publishedSnapshot)!==plan.publishedCorpusVersion)fail('stale-plan','published corpus changed after reverse planning')
   const ledger=await readLedger(db,row,session);if(await beforeImageHash(ledger)!==plan.beforeImageHash)fail('stale-plan','retained before-image ledger changed')
   const changed=statusesChangedBy('reversePublished',ledger);await assertNoneLeftBehind(db,changed,session.scope)
+  await assertTextsMayBeReplaced(db,actor,authorization,'reversePublished',session,ledger)
   const restoredSnapshot=predictPrePublishSnapshot(publishedSnapshot,ledger);if(await hashDestinationCorpus(restoredSnapshot)!==session.destinationCorpusVersion)fail('integrity','retained before-images do not restore the original corpus')
   const payload=rowJson(row.payload),storedPayload=JSON.stringify(schemaValue(payload)),reversing:ContentImportSession=Object.freeze({...session,state:'reversing',journalVersion:String(Number(session.journalVersion)+1),nextSection:null,nextOffset:0}),result:ContentImportSession=Object.freeze({...reversing,state:'reversed',journalVersion:String(Number(session.journalVersion)+2)})
   const reversingPayload=JSON.stringify(schemaValue({...payload,session:reversing})),resultPayload=JSON.stringify(schemaValue({...payload,session:result})),pendingPayload=JSON.stringify(schemaValue({kind:'reversePublished',commandHash,principalScope:scope})),committedPayload=JSON.stringify(schemaValue({kind:'reversePublished',commandHash,principalScope:scope,session:result})),now=new Date().toISOString()
@@ -1370,6 +1394,7 @@ export async function reversePublishedContentImport(tx:ContentTransaction,actor:
   await lockContentDefinitions(tx,'type');await lockContentDefinitions(tx,'status')
   if(await destinationCorpusVersion(tx,session.scope)!==plan.publishedCorpusVersion)fail('stale-plan','published corpus changed after reverse planning');const ledger=await readValidatedLedger(tx,journal,session);if(await beforeImageHash(ledger)!==plan.beforeImageHash)fail('stale-plan','retained before-image ledger changed')
   await assertNoneLeftBehind(tx,statusesChangedBy('reversePublished',ledger),session.scope)
+  await assertTextsMayBeReplaced(tx,actor,authorization,'reversePublished',session,ledger)
   await journal.transition(session.id,'published','reversing',tx)
   for(const {staged} of [...ledger].reverse())for(const mutation of [...staged.mutations].reverse())await restoreStagedMutation(tx,session,mutation)
   if(await destinationCorpusVersion(tx,session.scope)!==session.destinationCorpusVersion)fail('integrity','published reverse did not restore original corpus')
