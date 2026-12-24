@@ -21,13 +21,25 @@ export interface PaletteOption {
   preview: PalettePreview
 }
 
+/** The words in the preview. */
+export interface PalettePickerTexts {
+  sample: string
+  surface: string
+  action: string
+}
+
+const TEXTS: PalettePickerTexts = { sample: 'The quick brown fox jumps over the lazy dog.', surface: 'Surface block', action: 'Primary action' }
+
 export interface PalettePickerProps extends Omit<RadioGroupProps, 'options' | 'value' | 'defaultValue'> {
   /** The ID of the chosen palette. */
   value?: string
   options: PaletteOption[]
+  /** Your own words, for example in another language. */
+  texts?: Partial<PalettePickerTexts>
 }
 
-export function PalettePicker({ value, options, className, ...props }: PalettePickerProps) {
+export function PalettePicker({ value, options, texts: ownTexts, className, ...props }: PalettePickerProps) {
+  const texts = { ...TEXTS, ...ownTexts }
   if (options.length === 0) return null
 
   const selected = options.find((o) => o.id === value) ?? options[0]!
@@ -73,11 +85,11 @@ export function PalettePicker({ value, options, className, ...props }: PalettePi
         }}
       >
         <span className="text-sm font-medium text-[var(--pp-fg)]">{selected.label}</span>
-        <span className="text-xs text-[var(--pp-fg-muted)]">The quick brown fox jumps over the lazy dog.</span>
+        <span className="text-xs text-[var(--pp-fg-muted)]">{texts.sample}</span>
         <span className="flex flex-col items-start gap-2 rounded-sm bg-[var(--pp-surface)] p-2 text-xs text-[var(--pp-fg)]">
-          Surface block
+          {texts.surface}
           <span className="inline-flex w-fit rounded-sm bg-[var(--pp-accent)] px-3 py-1 text-xs text-[var(--pp-accent-fg)]">
-            Primary action
+            {texts.action}
           </span>
         </span>
       </div>

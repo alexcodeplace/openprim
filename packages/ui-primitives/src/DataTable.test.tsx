@@ -74,6 +74,16 @@ describe('DataTable core', () => {
     expect(loadMore).toHaveBeenCalledOnce()
   })
 
+  it('takes your words for what screen readers say', () => {
+    const texts = { results: (count: number) => `${count} Treffer`, resize: (column: string) => `Breite von ${column}`, empty: 'Nichts gefunden.' }
+    render(<DataTable caption="People" columns={columns} rows={rows} search="Suchen" resizable texts={texts} pageSize={1} pagination={{ label: 'Seiten', texts: { next: 'Weiter' } }} />)
+    expect(screen.getByRole('status')).toHaveTextContent('3 Treffer')
+    expect(screen.getAllByRole('separator')[0]).toHaveAccessibleName(/^Breite von /)
+    expect(screen.getByRole('button', { name: 'Weiter' })).toBeTruthy()
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Suchen' }), { target: { value: 'zzz' } })
+    expect(screen.getByText('Nichts gefunden.')).toBeTruthy()
+  })
+
   it('takes what useLoad and TanStack Query give back', () => {
     const { rerender } = render(<DataTable caption="People" columns={columns} query={{ data: rows, loading: false, error: null }} />)
     expect(bodyCellTexts()).toHaveLength(3)

@@ -1,5 +1,6 @@
 import type { EditorExtensionConfig } from './extensions'
 import type { ReactNode } from 'react'
+import type { EditorTexts } from './texts'
 
 export interface EditorWidgetMediaItem {
   src: string
@@ -34,5 +35,7 @@ export interface EditorWidgetProps {
   'aria-describedby'?: string
   media?: EditorWidgetMediaAdapter
   onError?(error: EditorWidgetError): void
+  /** Your own words, for example in another language. */
+  texts?: Partial<EditorTexts>
   className?: string
 }

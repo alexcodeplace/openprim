@@ -47,10 +47,11 @@ export {
   type DataTableSelectionOptions,
   type DataTableSort,
   type DataTableSortingOptions,
+  type DataTableTexts,
 } from './DataTable'
-export { Pagination, type PaginationProps } from './Pagination'
-export { DashboardShell, DASHBOARD_MAIN_ID, DASHBOARD_SIDEBAR_ID, type DashboardShellProps } from './DashboardShell'
-export { ToastProvider, useToast, type ToastOptions } from './Toast'
+export { Pagination, type PaginationProps, type PaginationTexts } from './Pagination'
+export { DashboardShell, DASHBOARD_MAIN_ID, DASHBOARD_SIDEBAR_ID, type DashboardShellProps, type DashboardShellTexts } from './DashboardShell'
+export { ToastProvider, useToast, type ToastOptions, type ToastProviderProps, type ToastTexts } from './Toast'
 export { Card, type CardProps } from './Card'
 export { ErrorState, type ErrorStateProps } from './ErrorState'
 export { Avatar, type AvatarProps } from './Avatar'
@@ -74,11 +75,12 @@ export { Grid, type GridProps } from './Grid'
 export { ScrollArea, type ScrollAreaProps } from './ScrollArea'
 export { Stack, type StackProps } from './Stack'
 export { Tooltip, type TooltipProps } from './Tooltip'
-export { Calendar, type CalendarProps, type DateRange } from './Calendar'
+export { Calendar, type CalendarProps, type CalendarTexts, type DateRange } from './Calendar'
 export { ColorPicker, type ColorPickerProps } from './ColorPicker'
 export {
   PalettePicker,
   type PalettePickerProps,
+  type PalettePickerTexts,
   type PaletteOption,
   type PalettePreview,
 } from './PalettePicker'

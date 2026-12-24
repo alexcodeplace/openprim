@@ -34,14 +34,14 @@ export function QueryBoundary<T>({ query, children, title, skeleton, empty, text
   const { region, keeping } = useKeepFocus(busy || ('loadingMore' in query && query.loadingMore === true))
   const tryAgain = keeping(retry)
 
-  const [announce, setAnnounce] = React.useState('')
+  const [updated, setUpdated] = React.useState(false)
   const settled = React.useRef(true)
   React.useEffect(() => {
     if (!mounted) return
     if (busy) settled.current = false
     else if (!settled.current) {
       settled.current = true
-      if (data !== undefined) setAnnounce('updated')
+      if (data !== undefined) setUpdated(true)
     }
   }, [mounted, busy, data])
 
@@ -50,12 +50,12 @@ export function QueryBoundary<T>({ query, children, title, skeleton, empty, text
   return (
     <div ref={region} tabIndex={-1} aria-busy={busy} className="relative flex min-w-0 flex-col gap-3 outline-none">
       <div role="status" className="sr-only">
-        {status === 'waiting' ? texts.loading : announce}
+        {status === 'waiting' ? texts.loading : updated ? texts.updated : ''}
       </div>
       {showRefreshing && refreshing ? <RefreshSignal /> : null}
       {paused && data !== undefined ? (
         <div role="status" className="text-xs text-fg-muted">
-          Showing cached data
+          {texts.offline}
         </div>
       ) : null}
       {status === 'waiting' ? (

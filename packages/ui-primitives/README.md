@@ -163,7 +163,8 @@ Give a `Button` a function that returns a promise. It is busy until that ends, a
 </ConfirmButton>
 ```
 
-`ConfirmButton` asks first. Its dialog stays open with the error when it fails.
+`ConfirmButton` asks first. Its dialog stays open with the error when it fails. When the button is gone with the row that it deleted, the keyboard goes
+on at the next row, or at the one before. For another place, such as the heading of the list, pass its ref: `focusAfter={heading}`.
 
 ## Load something and show it
 
@@ -220,6 +221,19 @@ const [range, setRange] = useState<DateRange>()
 ```
 
 The first click starts the range, the second ends it, and the next one starts again. `mode="multiple"` gives a list of days, and without a `mode` you get one.
+
+## Your language
+
+Every text that a component brings along can be yours: `texts` on `QueryBoundary`, `DataTable`, `Combobox`, `Pagination`, `Calendar`, `ToastProvider`,
+`DashboardShell`, `ColorModeToggle` and `PalettePicker`. Give only the ones that you want to change:
+
+```tsx
+<Calendar texts={{ today: 'Heute', selected: 'ausgewählt', previousMonth: 'Voriger Monat', nextMonth: 'Nächster Monat' }} />
+<DataTable caption="Bestellungen" rows={orders} columns={columns} texts={{ results: (count) => `${count} Treffer`, empty: 'Nichts gefunden.' }} />
+```
+
+The calendar takes the names of days and months from the browser, in the language of the page: `<html lang="de">`. `locale` sets another one. An error of
+your server shows in its own words. For one that has none, `Button`, `ConfirmButton` and `Form` have `failed`.
 
 ## Reading direction
 

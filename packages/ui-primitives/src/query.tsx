@@ -42,6 +42,10 @@ export interface QueryTexts {
   retry: string
   empty: string
   more: string
+  /** For screen readers, after new data has come. */
+  updated: string
+  /** Above old data without a connection. */
+  offline: string
 }
 
 export const textsFor = (title: string | undefined, texts: Partial<QueryTexts> = {}): QueryTexts => ({
@@ -50,6 +54,8 @@ export const textsFor = (title: string | undefined, texts: Partial<QueryTexts> =
   retry: 'Try again',
   empty: 'Nothing here yet.',
   more: 'Show more',
+  updated: 'updated',
+  offline: 'Showing cached data',
   ...texts,
 })
 
