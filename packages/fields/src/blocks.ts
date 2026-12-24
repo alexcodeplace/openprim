@@ -2,7 +2,7 @@ import { sql, type SQLWrapper } from 'drizzle-orm'
 import { isD1Client } from '@openprim/db/locking'
 import type { Actor } from '@openprim/util/actor'
 import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/sqlite/d1'
-import { fieldsImportSessionIsVisible as blockSessionIsVisible, resolveFieldDefinitionVersion } from './definitions.js'
+import { fieldsImportSessionIsVisible as blockSessionIsVisible, isFieldDefinitionIntegrityError, resolveFieldDefinitionVersion } from './definitions.js'
 import {
   assertActiveFieldsTransaction,
   assertDefinitionMigration,
@@ -846,7 +846,8 @@ export async function validateBlockDocument(document: BlockDocument, registry: R
     }
 
     const version = await registry.definitions.resolve(node.type, node.blockDefinitionRevision)
-    if (!version) throw new FieldsLifecycleError('integrity', 'pinned block definition is unavailable', node.type)
+    // Somebody entered the document itself. A reusable block is stored, so there it means that our own data is broken.
+    if (!version) throw new FieldsLifecycleError(reusableStack.size ? 'integrity' : 'validation', 'pinned block definition is unavailable', node.type)
     if (version.blockKey !== node.type || version.definition.key !== node.type) throw new FieldsLifecycleError('integrity', 'pinned block definition identity mismatch', node.type)
     const current = registry.blocks.get(node.type)
     if ((!current || !current.active) && policy.allowUnknownPreserved !== true) throw new FieldsLifecycleError('validation', 'block type is not active in the current registry', node.type)
@@ -864,7 +865,10 @@ export async function validateBlockDocument(document: BlockDocument, registry: R
     if (JSON.stringify(expectedGroups) !== JSON.stringify(actualGroups)) throw new FieldsLifecycleError('validation', 'block must contain exactly one value namespace per configured field group', node.type)
     const fieldGroups: BlockFieldGroupValue[] = []
     for (const groupValue of node.fieldGroups) {
-      const groupVersion = await registryFieldResolver(registry)(groupValue.groupKey, groupValue.definitionRevision)
+      const groupVersion = await registryFieldResolver(registry)(groupValue.groupKey, groupValue.definitionRevision).catch((error: unknown) => {
+        if (reusableStack.size || !isFieldDefinitionIntegrityError(error) || error.code !== 'definition-not-found') throw error
+        throw new FieldsLifecycleError('validation', 'pinned field group is unavailable', `${field}.fieldGroups.${groupValue.groupKey}`)
+      })
       if (hasPassword(groupVersion.definition.fields)) {
         // Passwords are accepted only as redacted read markers by validateBlockFieldMap; raw writes are impossible here.
       }
