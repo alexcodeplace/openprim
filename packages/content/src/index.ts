@@ -23,6 +23,7 @@ export {
   type EntryChangeOptions,
   type AutosaveOptions,
   type EntryContentOptions,
+  type EntryRevisionOptions,
   type EntryPasswordOptions,
   type EntryQuery,
   type EntryList,
@@ -159,34 +160,10 @@ export type {
   ContentCodeReconciliationPlan,
 } from './definition-lifecycle.js'
 
-// For a D1 batch of yours that also writes something else
-export { preparePermanentContentDeleteD1, type ContentPermanentDeleteItem, type ContentPermanentDeletePlan } from './hierarchy.js'
 export {
-  prepareCreateContentEntryD1,
-  prepareContentRevisionD1,
-  prepareContentCommandD1,
-  prepareRestoreContentRevisionD1,
-  prepareApplyPermanentContentDeleteD1,
   ContentLifecycleError,
   type ContentLifecycleErrorCode,
-  type ContentCreateEntryInput,
-  type ContentD1CreateDependencies,
-  type ContentD1CreateResult,
-  type ContentD1RevisionContributionResult,
-  type ContentD1CommandInput,
-  type ContentD1CommandResult,
-  type ContentD1CommandDependencies,
-  type ContentD1RevisionInput,
-  type ContentAuthorAuthority,
-  type ContentMutationContext,
-  type ContentHooks,
-  type ContentOutbox,
   type ContentCapabilityAdapters,
-  type ContentWriteDependencies,
-  type ContentTransitionRule,
-  type ContentEntryTransitionInput,
-  type ContentD1PermanentDeleteDependencies,
-  type ContentPermanentDeleteResult,
   type ContentAutosave,
 } from './lifecycle.js'
 

@@ -58,16 +58,6 @@ export interface FieldsRevisionMutation {
   readonly parentRevisionId: string
 }
 export interface FieldsRevisionCommand extends FieldsRevisionMutation { readonly ref: RecordRef }
-export interface D1FieldsRestoreMutation extends FieldsRevisionMutation {
-  /** Reprove the host's current authority and the corresponding parent revisions in the batch. */
-  readonly prepareEvidence: (db: Pick<D1Client, 'prepare'>, source: FieldsRevision) => readonly D1BatchItem[]
-}
-export interface D1FieldsRestoreResult {
-  readonly version: string
-  readonly revision: FieldsRevision
-  readonly blockDocument: CurrentBlockDocument | null
-}
-
 const D1_MAX_BOUND_VALUE_BYTES = 1_000_000 as const
 
 const fieldsLifecycleErrorCodes: ReadonlySet<FieldsLifecycleErrorCode> = new Set<FieldsLifecycleErrorCode>([
@@ -425,76 +415,8 @@ export function snapshotStillHolds(ref: EntityRef, snapshot: EntitySnapshot): SQ
   return sql`NOT EXISTS (${expected} EXCEPT ${current}) AND NOT EXISTS (${current} EXCEPT ${expected}) AND ${blockGuard}`
 }
 
-function d1CommittedRevisionReplayGuard(
-  db: Pick<D1Client, 'prepare'>,
-  operationId: string,
-  requestHash: string,
-  context: AuthorizedFieldsContext,
-  revision: FieldsRevision,
-  hostSessionId: string | null,
-) {
-  return db.prepare(sql`SELECT CASE WHEN
-    EXISTS (
-      SELECT 1 FROM fields_operation_receipts
-      WHERE operation_id=${operationId} AND kind='fields:revision'
-        AND principal_scope=${principalScope(context)} AND request_hash=${requestHash}
-        AND json(result)=json(${JSON.stringify({ id: revision.id })})
-    ) AND EXISTS (
-      SELECT 1 FROM field_revisions
-      WHERE id=${revision.id} AND entity_type=${revision.ref.entityType} AND entity_id=${revision.ref.entityId}
-        AND parent_revision_id=${revision.parentRevisionId} AND parent_autosave_id IS NULL
-        AND kind='revision' AND retention_class IS NULL
-        AND json(definition_versions)=json(${JSON.stringify(revision.definitionVersions)})
-        AND json("values")=json(${JSON.stringify(revision.values)})
-        AND block_document IS ${revision.blockDocument ? JSON.stringify(revision.blockDocument) : null}
-        AND created_at=${revision.createdAt.toISOString()} AND created_by=${revision.createdBy}
-        AND source_version=${revision.sourceVersion} AND host_session_id IS ${hostSessionId}
-    )
-    THEN 1 ELSE json_extract('not-json', '$') END AS ok`)
-}
-
 const captureRequestHash = (ref: EntityRef, { expectedVersion, parentRevisionId }: FieldsRevisionMutation) =>
   fieldsRequestHash({ ref, kind: 'revision', expectedVersion, parentRevisionId, parentAutosaveId: null, retentionClass: null })
-
-/** `captureFieldsRevision` for a D1 batch of yours, for example together with a version of the record itself. */
-export async function prepareCaptureFieldsRevisionD1(
-  db: Pick<D1Client, 'execute' | 'prepare'>,
-  ref: EntityRef,
-  mutation: FieldsRevisionMutation,
-  context: FieldsContext,
-): Promise<D1PreparedContribution<FieldsRevision>> {
-  const authorized = await assertFieldsAuthorized(context, 'write', ref)
-  await assertOldFieldsMoved(db, db, true)
-  assertParentRevision(mutation.parentRevisionId)
-  if (!mutation.operationId || mutation.operationId.length > 256) throw new FieldsLifecycleError('validation', 'operationId is required', 'operationId')
-  const requestHash = await captureRequestHash(ref, mutation)
-  const existing = await readFieldsReceipt(db, mutation.operationId)
-  if (existing) {
-    assertReceiptReplay(existing, { kind: 'fields:revision', context: authorized, requestHash })
-    const result = record(existing.result, 'receipt')
-    if (typeof result.id !== 'string') throw new FieldsLifecycleError('integrity', 'revision receipt is malformed')
-    const revision = await requireRevision(db, ref, result.id)
-    const hostRows = await executeRows<{ hostSessionId: string | null }>(db, sql`SELECT host_session_id AS "hostSessionId" FROM field_revisions WHERE id=${result.id} AND entity_type=${ref.entityType} AND entity_id=${ref.entityId} LIMIT 1`)
-    if (!hostRows[0]) throw new FieldsLifecycleError('integrity', 'committed revision host-session evidence is unavailable')
-    const replayGuard = d1CommittedRevisionReplayGuard(db, mutation.operationId, requestHash, authorized, revision, hostRows[0].hostSessionId)
-    return Object.freeze({
-      items: Object.freeze([replayGuard]) as readonly [typeof replayGuard],
-      result: revision,
-    })
-  }
-
-  const current = await readExpectedSnapshot(db, ref, mutation.expectedVersion, context)
-  const revision = buildRevision(ref, mutation.parentRevisionId, current, authorized.actor.userId)
-  const guard = db.prepare(mustHold(snapshotStillHolds(ref, current)))
-  const insert = db.prepare(insertRevisionStatement(revision))
-  const receipt = db.prepare(sql`INSERT INTO fields_operation_receipts
-    (operation_id,kind,principal_scope,request_hash,result,created_at)
-    VALUES (${mutation.operationId},'fields:revision',${principalScope(authorized)},${requestHash},${JSON.stringify({ id: revision.id })},${revision.createdAt.toISOString()})`)
-  return Object.freeze({
-    items: Object.freeze([guard, insert, receipt]) as readonly [typeof guard, typeof insert, typeof receipt],
-    result: revision,
-  })
-}
 
 function revisionFromRow(row: RevisionRow): FieldsRevision {
   const definitionVersions = numericRecord(row.definitionVersions, 'definitionVersions')
@@ -605,7 +527,14 @@ export async function getFieldsRevision(db: FieldsDb, actor: Actor, { ref, revis
 export async function listFieldsRevisions(
   db: FieldsDb,
   actor: Actor,
-  input: { ref: RecordRef; cursor?: FieldsRevisionCursor; limit: number; kind?: 'revision' | 'autosave' },
+  input: {
+    ref: RecordRef
+    cursor?: FieldsRevisionCursor
+    limit: number
+    kind?: 'revision' | 'autosave'
+    /** Only what was kept for this version of yours. */
+    parentRevisionId?: string
+  },
   options: FieldsCallOptions,
 ): Promise<FieldsRevisionPage> {
   const ref = toEntity(input.ref)
@@ -613,6 +542,7 @@ export async function listFieldsRevisions(
   const limit = Math.min(Math.max(Number.isSafeInteger(input.limit) ? input.limit : 20, 1), 100)
   if (input.cursor && (!(input.cursor.createdAt instanceof Date) || Number.isNaN(input.cursor.createdAt.getTime()) || !input.cursor.id)) throw new FieldsLifecycleError('validation', 'cursor is invalid', 'cursor')
   const kindClause = input.kind ? sql`AND kind = ${input.kind}` : sql``
+  const parentClause = input.parentRevisionId === undefined ? sql`` : sql`AND parent_revision_id = ${input.parentRevisionId}`
   const cursorClause = input.cursor
     ? sql`AND (created_at < ${input.cursor.createdAt.toISOString()} OR (created_at = ${input.cursor.createdAt.toISOString()} AND id < ${input.cursor.id}))`
     : sql``
@@ -624,7 +554,7 @@ export async function listFieldsRevisions(
       created_by AS "createdBy", source_version AS "sourceVersion"
     FROM field_revisions
     WHERE entity_type = ${ref.entityType} AND entity_id = ${ref.entityId}
-      ${kindClause} ${cursorClause}
+      ${kindClause} ${parentClause} ${cursorClause}
     ORDER BY created_at DESC, id DESC
     LIMIT ${limit + 1}
   `)
@@ -845,24 +775,6 @@ function boundedRestoreValue(value: unknown): string {
   return bytes
 }
 
-function fieldsRestoreReader(db: Pick<D1Client, 'execute' | 'prepare'>, evidence: D1BatchItem[]): FieldsRevisionReader {
-  return {
-    async execute(query: SQLWrapper) {
-      const rows = await db.execute(query)
-      const columns = Object.keys(rows[0] ?? {}).sort()
-      const matches = columns.length ? sql`NOT EXISTS (
-        SELECT json_array(${sql.join(columns.map(column => sql.identifier(column)), sql`, `)}) AS evidence,
-          COUNT(*) AS frequency FROM (${query}) GROUP BY evidence
-        EXCEPT SELECT value, COUNT(*) FROM json_each(${boundedRestoreValue(
-          rows.map(row => JSON.stringify(columns.map(column => row[column]))),
-        )}) GROUP BY value
-      ) AND (SELECT COUNT(*) FROM (${query})) = ${rows.length}` : sql`NOT EXISTS (${query})`
-      evidence.push(db.prepare(sql`SELECT CASE WHEN ${matches} THEN 1 ELSE json_extract('restore-drift', '$') END AS ok`))
-      return rows
-    },
-  }
-}
-
 /** All nodes of a record in one statement, for D1. */
 export function insertRestoredNodes(nodes: readonly FieldValueNodeRow[]): SQL {
   const now = new Date().toISOString()
@@ -879,70 +791,4 @@ export function insertRestoredNodes(nodes: readonly FieldValueNodeRow[]): SQL {
         // SQLite would shorten a number with many digits, so it goes as text.
         nodes.map((node) => node.valueNumber === null ? node : { ...node, valueNumber: String(node.valueNumber) }),
       )})`
-}
-
-async function restoredBlockDocument(ref: EntityRef, revision: FieldsRevision, blockVersion: number | null): Promise<CurrentBlockDocument | null> {
-  if (!revision.blockDocument && blockVersion === null) return null
-  if (!revision.blockDocument || blockVersion === null || !Number.isSafeInteger(blockVersion) || blockVersion < 1) {
-    throw new FieldsLifecycleError('integrity', 'restored block document version is inconsistent')
-  }
-  return currentDocumentFromRow({ entityType: ref.entityType, entityId: ref.entityId, version: blockVersion,
-    document: revision.blockDocument, definitionVersions: restoredBlockPins(revision.blockDocument) })
-}
-
-/** Prepare exact fields and block restore effects for one host-owned native D1 batch. */
-export async function prepareRestoreFieldsRevisionD1(
-  db: Pick<D1Client, 'execute' | 'prepare'>, ref: EntityRef, revisionId: string,
-  mutation: D1FieldsRestoreMutation, context: FieldsContext,
-): Promise<D1PreparedContribution<D1FieldsRestoreResult>> {
-  const authorized = await assertFieldsAuthorized(context, 'write', ref)
-  for (const [key, raw] of Object.entries({ revisionId, operationId: mutation.operationId, parentRevisionId: mutation.parentRevisionId })) {
-    if (typeof raw !== 'string' || !raw || raw.length > 256) throw new FieldsLifecycleError('validation', `${key} is required`, key)
-  }
-  if (typeof mutation.prepareEvidence !== 'function') {
-    throw new FieldsLifecycleError('capability-unavailable', 'D1 fields restore requires prepared host evidence')
-  }
-  const guards: D1BatchItem[] = []
-  const reader = fieldsRestoreReader(db, guards)
-  const source = await requireRevision(reader, ref, revisionId)
-  const requestHash = await fieldsRequestHash({ ref, source, expectedVersion: mutation.expectedVersion, parentRevisionId: mutation.parentRevisionId })
-  const kind = 'fields:restore-revision:d1'
-  const existing = await readFieldsReceipt(reader, mutation.operationId)
-  const hostEvidence = mutation.prepareEvidence(Object.freeze({ prepare: db.prepare.bind(db) }), source)
-  if (!Array.isArray(hostEvidence) || hostEvidence.length === 0 || hostEvidence.length >= 50) {
-    throw new FieldsLifecycleError('capability-unavailable', 'D1 fields restore requires bounded host evidence')
-  }
-  if (existing) {
-    assertReceiptReplay(existing, { kind, context: authorized, requestHash })
-    const stored = record(existing.result, 'restore receipt')
-    if (typeof stored.version !== 'string' || typeof stored.revisionId !== 'string' ||
-      !(stored.blockVersion === null || typeof stored.blockVersion === 'number')) {
-      throw new FieldsLifecycleError('integrity', 'restore receipt is malformed')
-    }
-    const revision = await requireRevision(reader, ref, stored.revisionId)
-    if (revision.sourceVersion !== stored.version || revision.parentRevisionId !== mutation.parentRevisionId) {
-      throw new FieldsLifecycleError('integrity', 'restore receipt revision is unavailable')
-    }
-    const result = Object.freeze({ version: stored.version, revision,
-      blockDocument: await restoredBlockDocument(ref, revision, stored.blockVersion) })
-    return restoreContribution(guards, hostEvidence, [], result)
-  }
-
-  const current = await readExpectedSnapshot(reader, ref, mutation.expectedVersion, context)
-  const { version, revision, blockVersion, writes } = await planRestore(reader, ref, source, current, mutation.parentRevisionId, authorized, true)
-  const result = Object.freeze({ version, revision, blockDocument: await restoredBlockDocument(ref, revision, blockVersion) })
-  writes.push(sql`INSERT INTO fields_operation_receipts
-    (operation_id, kind, principal_scope, request_hash, result, created_at)
-    VALUES (${mutation.operationId}, ${kind}, ${principalScope(authorized)}, ${requestHash},
-      ${JSON.stringify({ version, revisionId: revision.id, blockVersion })}, ${revision.createdAt.toISOString()})`)
-  return restoreContribution(guards, hostEvidence, writes.map(statement => db.prepare(statement)), result)
-}
-
-function restoreContribution(guards: readonly D1BatchItem[], hostEvidence: readonly D1BatchItem[],
-  effects: readonly D1BatchItem[], result: D1FieldsRestoreResult): D1PreparedContribution<D1FieldsRestoreResult> {
-  const [first, ...remaining] = guards
-  if (!first || guards.length + hostEvidence.length + effects.length > 50) {
-    throw new FieldsLifecycleError('validation', 'revision restore exceeds the D1 batch limit', 'd1Statements')
-  }
-  return Object.freeze({ items: Object.freeze([first, ...remaining, ...hostEvidence, ...effects] as const), result })
 }

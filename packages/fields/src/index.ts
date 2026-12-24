@@ -8,6 +8,7 @@ export {
   type SetValuesOptions,
 } from './record-values.js'
 export type { FieldsChange, FieldsRecordOptions } from './record-change.js'
+export { recordOptions, saveBlocks, type RecordSettings, type SaveBlocksOptions } from './record-options.js'
 export { queryEntities } from './query.js'
 export { pushSchema, fieldsMigrationSql, moveOldFields, type MovedFields, type MoveOldFieldsOptions } from './migrate.js'
 export { canonicalFieldsMigrationHash, escapeFieldPathSegment, fieldPath } from './migrations/recursive-eav.js'
@@ -204,7 +205,6 @@ export {
   renderBlockDocument,
   getBlockDocument,
   setBlockDocument,
-  prepareSetBlockDocumentD1,
   deleteBlockDocument,
   createReusableBlockResolver,
   type BlockAttributeValue,
@@ -228,7 +228,6 @@ export {
   type CurrentBlockDocument,
   type BlockDocumentCommand,
   type BlockDocumentMutationOptions,
-  type D1BlockDocumentMutationOptions,
   type ValidatedInlineBlockNode,
   type ValidatedReusableBlockNode,
   type ValidatedBlockNode,
@@ -237,8 +236,6 @@ export {
 
 export {
   captureFieldsRevision,
-  prepareCaptureFieldsRevisionD1,
-  prepareRestoreFieldsRevisionD1,
   isFieldsLifecycleError,
   getFieldsRevision,
   listFieldsRevisions,
@@ -251,8 +248,6 @@ export {
   type FieldsRevisionDiff,
   type FieldsRevisionCommand,
   type FieldsRevisionMutation,
-  type D1FieldsRestoreMutation,
-  type D1FieldsRestoreResult,
 } from './revisions.js'
 
 export {

@@ -48,6 +48,11 @@ export interface EntryChangeOptions extends ChangeOptions {
   operationId?: string
 }
 
+export interface EntryRevisionOptions {
+  /** A UUID of yours for the version that is kept of the entry as it was, so that you can keep something else with it. */
+  revisionId?: string
+}
+
 export interface EntryContentOptions {
   /** Cleans HTML. It gets the text of the entry before it is saved. */
   sanitize: Sanitize
@@ -78,8 +83,8 @@ export async function createEntry(db: ContentDb, actor: Actor, input: ContentWri
 }
 
 /** Changes the fields that are in `patch`. The rest stays. */
-export async function updateEntry(db: ContentDb, actor: Actor, id: string, patch: ContentUpdatePatch, options: EntryContentOptions & EntryChangeOptions): Promise<ContentEntry> {
-  const deps = writeDependencies(options)
+export async function updateEntry(db: ContentDb, actor: Actor, id: string, patch: ContentUpdatePatch, options: EntryContentOptions & EntryChangeOptions & EntryRevisionOptions): Promise<ContentEntry> {
+  const deps = { ...writeDependencies(options), revisionId: revisionIdOf(options) }
   const command = { patch, expectedUpdatedAt: options.version, operationId: options.operationId ?? crypto.randomUUID() }
   return shownTo(db, actor, await write(db, actor, options, {
     postgres: async (tx, hooks) => {
@@ -313,9 +318,9 @@ export function getRevision(db: ContentDb, actor: Actor, id: string, revisionId:
 }
 
 /** Makes the entry what it was in this revision. What it is now becomes a revision, so you can go back. */
-export async function restoreRevision(db: ContentDb, actor: Actor, id: string, revisionId: string, options: EntryContentOptions & EntryChangeOptions): Promise<ContentEntry> {
+export async function restoreRevision(db: ContentDb, actor: Actor, id: string, revisionId: string, options: EntryContentOptions & EntryChangeOptions & EntryRevisionOptions): Promise<ContentEntry> {
   if (!isId(db, revisionId)) throw unavailable()
-  const deps = writeDependencies(options)
+  const deps = { ...writeDependencies(options), revisionId: revisionIdOf(options) }
   const command = { expectedUpdatedAt: options.version, operationId: options.operationId ?? crypto.randomUUID() }
   return shownTo(db, actor, await write(db, actor, options, {
     postgres: async (tx, hooks) => {
@@ -329,7 +334,7 @@ export async function restoreRevision(db: ContentDb, actor: Actor, id: string, r
   }))
 }
 
-const reading = <T>(db: ContentDb, id: string, read: (reader: Reader) => Promise<T>): Promise<T> => withOneError(async () => {
+export const reading = <T>(db: ContentDb, id: string, read: (reader: Reader) => Promise<T>): Promise<T> => withOneError(async () => {
   if (!isId(db, id)) throw unavailable()
   return isD1Client(db) ? read(db) : inTransaction(db, read)
 })
@@ -428,15 +433,10 @@ function write<T>(db: ContentDb, actor: Actor, { onChange }: ChangeOptions, { po
         return result
       })
     }
-    try {
-      return await batchOnce(db, () => {
-        const { hooks, queries } = listen()
-        return d1(db, { hooks, prepareEffects: () => queries.map((query) => db.prepare(query)) })
-      })
-    } catch (error) {
-      if (isD1BatchError(error) && error.detail.includes('content_entries.slug')) throw new ContentLifecycleError('conflict', 'slug already exists for this content type', 'slug')
-      throw error
-    }
+    return batchOnce(db, () => {
+      const { hooks, queries } = listen()
+      return d1(db, { hooks, prepareEffects: () => queries.map((query) => db.prepare(query)) })
+    })
   })
 }
 
@@ -460,11 +460,13 @@ export function getAutosave(db: ContentDb, actor: Actor, id: string, autosaveId?
 }
 
 /** Whatever is wrong, a call throws a ContentLifecycleError. */
-async function withOneError<T>(run: () => Promise<T>): Promise<T> {
+/** What a change ends with when it can't be saved. On D1 the batch says it, and `together` runs that at its end. */
+export async function withOneError<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run()
   } catch (error) {
     if (error instanceof ContentAuthorizationError) throw unavailable()
+    if (isD1BatchError(error) && error.detail.includes('content_entries.slug')) throw new ContentLifecycleError('conflict', 'slug already exists for this content type', 'slug')
     if (changedMeanwhile(error)) throw changedSince() // D1, after every attempt
     if (!(error instanceof ContentHierarchyError)) throw error
     if (error.code === 'access-denied') throw unavailable()
@@ -476,10 +478,15 @@ async function withOneError<T>(run: () => Promise<T>): Promise<T> {
 /** PostgreSQL has a type for ids, and a query with anything else fails. On D1 they are text. */
 const isId = (db: ContentDb, id: string) => isD1Client(db) || UUID_RE.test(id)
 const checkedBefore = (db: D1Client<ContentSchema>) => db.prepare(sql`SELECT 1 AS ok`)
-const unavailable = () => new ContentLifecycleError('access-denied', 'content is unavailable')
-const changedSince = () => new ContentLifecycleError('stale-version', 'content changed after caller read it')
+export const unavailable = () => new ContentLifecycleError('access-denied', 'content is unavailable')
+export const changedSince = () => new ContentLifecycleError('stale-version', 'content changed after caller read it')
 
-async function lockEntry(tx: Reader, id: string): Promise<void> {
+function revisionIdOf({ revisionId }: EntryRevisionOptions): string | undefined {
+  if (revisionId !== undefined && !UUID_RE.test(revisionId)) throw new ContentLifecycleError('validation', 'must be a UUID', 'revisionId')
+  return revisionId
+}
+
+export async function lockEntry(tx: Reader, id: string): Promise<void> {
   if (!UUID_RE.test(nonEmptyString(id, 'id', 256))) throw unavailable()
   await tx.execute(sql`SELECT id FROM content_entries WHERE id = ${id} FOR UPDATE`)
 }

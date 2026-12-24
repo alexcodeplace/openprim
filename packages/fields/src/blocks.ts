@@ -130,10 +130,6 @@ export interface ReusableBlockResolver { resolve(id: string, context: FieldsCont
 export interface BlockRenderer<R> { render(node: ValidatedInlineBlockNode, definition: FieldBlockDefinitionVersion, context: FieldsContext): Promise<R> | R }
 export interface CurrentBlockDocument { readonly ref: EntityRef; readonly document: BlockDocument; readonly version: FieldsValueVersion; readonly definitionVersions: Readonly<Record<string, number>> }
 export interface BlockDocumentMutationOptions { readonly expectedVersion: FieldsValueVersion; readonly operationId: string; readonly parentRevisionId: string }
-export interface D1BlockDocumentMutationOptions extends BlockDocumentMutationOptions {
-  /** Prove current authority, validation inputs, and the parent revision inside the host-owned batch. */
-  readonly prepareEvidence: (db: Pick<D1Client, 'prepare'>) => readonly D1BatchItem[]
-}
 export const EMPTY_BLOCK_DOCUMENT_VERSION: FieldsValueVersion = '0'
 
 const validatedBlockNodeBrand: unique symbol = Symbol('validatedBlockNode') as never
@@ -1051,60 +1047,6 @@ export async function setBlockDocument(
       return { checks: d1 ? [documentStillIs(entity, current)] : [], writes: [writeBlockDocument(row)], saved: { version: result.version }, result }
     },
   })
-}
-
-/** Prepare the canonical document and receipt for one host-owned native D1 batch. */
-export async function prepareSetBlockDocumentD1(
-  db: Pick<D1Client, 'execute' | 'prepare'>, ref: EntityRef, document: ValidatedBlockDocument,
-  mutation: D1BlockDocumentMutationOptions, registry: ResolvedFieldBlockRegistry, context: FieldsContext,
-): Promise<D1PreparedContribution<CurrentBlockDocument>> {
-  const authorized = await assertFieldsAuthorized(context, 'write', ref)
-  if (typeof mutation.prepareEvidence !== 'function') {
-    throw new FieldsLifecycleError('capability-unavailable', 'D1 block writes require prepared host evidence')
-  }
-  if (typeof mutation.operationId !== 'string' || !mutation.operationId || mutation.operationId.length > 256) {
-    throw new FieldsLifecycleError('validation', 'operationId is required', 'operationId')
-  }
-  const { definitionVersions, serialized, requestHash } = await blockDocumentRequest(ref, document, mutation, registry)
-  d1Value(serialized)
-  d1Value(JSON.stringify(definitionVersions))
-
-  const kind = 'fields:set-block-document:d1'
-  const scope = principalScope(authorized)
-  const receipt = await readFieldsReceipt(db, mutation.operationId)
-  const evidence = mutation.prepareEvidence(Object.freeze({ prepare: db.prepare.bind(db) }))
-  if (!Array.isArray(evidence) || evidence.length === 0 || evidence.length > 47) {
-    throw new FieldsLifecycleError('capability-unavailable', 'D1 block writes require bounded host evidence')
-  }
-  if (receipt) {
-    assertReceiptReplay(receipt, { kind, context: authorized, requestHash })
-    const result = receipt.result
-    if (typeof result !== 'object' || result === null || !('version' in result) || typeof result.version !== 'string') {
-      throw new FieldsLifecycleError('integrity', 'block document receipt is malformed')
-    }
-    const guard = db.prepare(sql`SELECT CASE WHEN EXISTS (SELECT 1 FROM fields_operation_receipts
-      WHERE operation_id = ${mutation.operationId} AND kind = ${kind} AND principal_scope = ${scope}
-        AND request_hash = ${requestHash} AND result = ${JSON.stringify(result)})
-      THEN 1 ELSE json_extract('block-receipt-changed', '$') END AS ok`)
-    return Object.freeze({ items: Object.freeze([guard, ...evidence] as const), result: Object.freeze({
-      ref: Object.freeze({ ...ref }), document: normalizeDocument(JSON.parse(serialized), DEFAULT_BLOCK_POLICY),
-      version: result.version, definitionVersions,
-    }) })
-  }
-
-  const current = await readExpectedDocument(db, ref, mutation.expectedVersion)
-  const guard = db.prepare(sql`SELECT CASE WHEN ${documentStillIs(ref, current)}
-    AND NOT EXISTS (SELECT 1 FROM fields_operation_receipts WHERE operation_id = ${mutation.operationId})
-    THEN 1 ELSE json_extract('block-document-changed', '$') END AS ok`)
-  const now = new Date().toISOString()
-  const row: DocumentRow = { entityType: ref.entityType, entityId: ref.entityId, version: Number(current?.version ?? 0) + 1,
-    document: serialized, definitionVersions, parentRevisionId: mutation.parentRevisionId, updatedBy: authorized.actor.userId, updatedAt: now }
-  const result = await currentDocumentFromRow(row)
-  const write = db.prepare(writeBlockDocument(row))
-  const commitReceipt = db.prepare(sql`INSERT INTO fields_operation_receipts
-    (operation_id, kind, principal_scope, request_hash, result, created_at)
-    VALUES (${mutation.operationId}, ${kind}, ${scope}, ${requestHash}, ${JSON.stringify({ version: result.version })}, ${now})`)
-  return Object.freeze({ items: Object.freeze([guard, ...evidence, write, commitReceipt] as const), result })
 }
 
 /** Removes the blocks of a record. When somebody else saved since `expectedVersion`, it throws. */
