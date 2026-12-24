@@ -15,7 +15,7 @@ import { createPgliteClient } from '@openprim/db/postgres/pglite'
 const db = createPgliteClient({ schema: menusSchema })
 await pushSchema(db) // creates the tables, once
 
-const editor = { id: 'user-1', canManageMenus: true }
+const editor = { userId: 'user-1', capabilities: ['menus.manage'] } // `auth.require` gives you this
 const menu = await createMenu(db, editor, { key: 'main', label: 'Main menu' })
 const shop = await addMenuItem(db, editor, menu.id, { label: 'Shop', target: { kind: 'url', url: '/shop' } })
 await addMenuItem(db, editor, menu.id, {
@@ -36,6 +36,14 @@ await saveMenu(db, editor, {
 ```
 
 `saveMenu` writes the list as it is: what is not in it is removed. Give an entry the `id` of an item to keep that item. With `version` it refuses to overwrite a menu that somebody else changed since you read it, and with `null` one that somebody else created. The function you give `menuLinks` gets the ids of your records and returns their addresses. Leave out the records that a visitor may not see, and their links are left out too.
+
+Every call that writes needs the right `menus.manage`, and takes `onChange` at its end. It hears what happened, and returns the queries that must be saved together with it, for example for an audit log:
+
+```ts
+await saveMenu(db, editor, input, {
+  onChange: ({ action, menuId, userId }) => [sql`INSERT INTO audit (action, record, who) VALUES (${action}, ${menuId}, ${userId})`],
+})
+```
 
 The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `createD1Client` for Cloudflare D1. For D1 migration files, `menusD1Sql()` gives the statements.
 

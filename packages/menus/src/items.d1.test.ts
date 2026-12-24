@@ -6,7 +6,7 @@ import { createMenu, deleteMenu } from './menus.js'
 import { pushSchema } from './migrate.js'
 import { getMenuTree } from './read.js'
 
-const admin = { id: 'admin', canManageMenus: true }
+const admin = { userId: 'admin', capabilities: ['menus.manage'] }
 const { db, teardown } = await makeD1Harness()
 beforeAll(() => pushSchema(db))
 afterAll(() => teardown())

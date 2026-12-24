@@ -1,7 +1,6 @@
-export type { Actor } from './authz.js'
+export type { Actor } from '@openprim/util/actor'
 
 export {
-  MenuAuthorizationError,
   MenuConflictError,
   MenuCycleError,
   MenuDepthExceededError,
@@ -9,7 +8,6 @@ export {
   MenuNotFoundError,
   MenuUrlSchemeError,
   MenuValidationError,
-  isMenuAuthorizationError,
   isMenuCycleError,
   isMenuDepthExceededError,
   isMenuLimitExceededError,
@@ -42,6 +40,8 @@ export {
   moveMenuItem,
   reorderMenuItems,
 } from './items.js'
+
+export type { ChangeOptions, MenuChange } from './tree-change.js'
 
 export { getMenuTree, listMenus } from './read.js'
 export { menuLinks, type AddressesOf, type MenuLink } from './links.js'

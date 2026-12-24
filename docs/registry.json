@@ -1286,7 +1286,8 @@
       "directory": "packages/menus",
       "description": "Navigation menus you can nest and reorder.",
       "deps": [
-        "@openprim/db"
+        "@openprim/db",
+        "@openprim/util"
       ],
       "peer": [
         "drizzle-orm"
