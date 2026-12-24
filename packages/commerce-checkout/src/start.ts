@@ -158,10 +158,9 @@ export async function startCheckoutWith<S extends OrdersSchema>(
     return { orderId }
   }
   const cartId = rawInput.cart.id
-  const lines = input.cart.lines.map(({ variantId, qty }, index) => ({ lineId: rawInput.cart.lines[index]!.lineId, variantId, qty }))
   const requestHash = await checkoutRequestHash(input)
   const cartOf = deps.onePerCart && onePerCart(deps, deps.onePerCart, {
-    buyerUserId: input.buyerRef.userId, cartId, idempotencyKey: input.idempotencyKey, requestHash, lines,
+    buyerUserId: input.buyerRef.userId, cartId, idempotencyKey: input.idempotencyKey, requestHash, lines: input.cart.lines,
   })
   const makeOrder = () => deps.db.transaction(async tx => {
     const ordersTx = tx as unknown as PostgresTransaction<OrdersSchema>

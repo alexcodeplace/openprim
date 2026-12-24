@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import type { CartLine } from '@openprim/commerce-cart'
 import { order, orderLine, type OrdersSchema } from '@openprim/commerce-orders'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
@@ -9,7 +9,7 @@ import { checkoutCart, checkoutRequest, type CheckoutDbSchema } from './schema.j
 import type { CheckoutDeps, CheckoutInput, OpenPayments } from './types.js'
 
 type Deps<S extends OrdersSchema> = Pick<CheckoutDeps<S>, 'db' | 'onFail'>
-type Line = Pick<CartLine, 'lineId' | 'variantId' | 'qty'>
+type Line = Pick<CartLine, 'variantId' | 'qty'>
 type Whose = { buyerUserId: string; cartId: unknown; idempotencyKey: string; requestHash: string; lines: readonly Line[] }
 
 /** So long another call may still wait for the provider's answer. The database counts it, because the clock of a server can be wrong. */
@@ -27,10 +27,6 @@ class CartTaken extends Error {}
 
 const isPaid = (status: string | null | undefined): boolean => typeof status === 'string' && status !== 'pending' && !ENDED.has(status)
 
-/** When a line was added, if its ID is a UUID of version 7, which begins with the time. */
-const addedAt = (lineId: unknown): number =>
-  typeof lineId === 'string' && /^[\da-f]{8}-[\da-f]{4}-7/i.test(lineId) ? Number.parseInt(lineId.slice(0, 8) + lineId.slice(9, 13), 16) : Number.NaN
-
 /** Lets a cart have one open payment. Everything here is asked and changed before a new order gets a payment. */
 export function onePerCart<S extends OrdersSchema>(deps: Deps<S>, payments: OpenPayments, { buyerUserId, cartId, idempotencyKey, requestHash, lines }: Whose) {
   if (typeof cartId !== 'string' || !/^[^\x00-\x1f\x7f]{1,200}$/.test(cartId)) throw new CheckoutValidationError('INVALID_INPUT')
@@ -38,14 +34,12 @@ export function onePerCart<S extends OrdersSchema>(deps: Deps<S>, payments: Open
   const ours = and(eq(checkoutCart.buyerUserId, buyerUserId), eq(checkoutCart.cartId, cartId))
 
   /**
-   * Whether the paid order is for this request, and not an earlier purchase with the same cart. `waited` says that the request had
-   * asked before, when that order was still open.
+   * Whether the paid order is for this request, and not an earlier purchase with the same cart. A line that looks newer than the payment
+   * proves nothing: the time in its ID can come from a server whose clock is ahead.
    */
-  async function paysFor(orderId: string, paidAt: Date | null, waited: boolean): Promise<boolean> {
-    // Goods that came into the cart after the payment are a new purchase.
-    if (!paidAt || lines.every(({ lineId }) => addedAt(lineId) > paidAt.getTime())) return false
-    if (waited) return true
-    if (Date.now() - paidAt.getTime() > JUST_PAID_MS) return false
+  async function justPaid(orderId: string, paidAt: Date | null, starting: boolean): Promise<boolean> {
+    // The clocks of two servers can differ here, too. `starting` is counted by the database, and is enough for a payment that comes at once.
+    if (!starting && (!paidAt || Date.now() - paidAt.getTime() > JUST_PAID_MS)) return false
     const bought = await db.select({ variantId: orderLine.variantId, qty: orderLine.qty }).from(orderLine).where(eq(orderLine.orderId, orderId))
     return bought.length === lines.length && lines.every(({ variantId, qty }) => bought.some((line) => line.variantId === variantId && line.qty === qty))
   }
@@ -59,6 +53,7 @@ export function onePerCart<S extends OrdersSchema>(deps: Deps<S>, payments: Open
       .where(eq(checkoutRequest.idempotencyKey, idempotencyKey))
     // The same request again gets its own order, whatever became of it.
     if (again?.orderId) return null
+    // It asked before, when the first order was still open.
     const waited = again?.requestHash === requestHash
     const [first] = await db.select({
       orderId: checkoutCart.orderId, providerRef: checkoutCart.providerRef, starting,
@@ -68,7 +63,7 @@ export function onePerCart<S extends OrdersSchema>(deps: Deps<S>, payments: Open
     const { orderId, providerRef } = first
     if (first.status !== 'charging') {
       // Two tabs at once, and the other one has paid already, or had nothing to pay.
-      if (isPaid(first.status) && (raced || await paysFor(orderId, first.paidAt, waited))) return orderId
+      if (isPaid(first.status) && (raced || waited || await justPaid(orderId, first.paidAt, first.starting))) return orderId
       await db.delete(checkoutCart).where(and(ours, eq(checkoutCart.orderId, orderId)))
       return null
     }
@@ -110,7 +105,11 @@ export function onePerCart<S extends OrdersSchema>(deps: Deps<S>, payments: Open
     /** Runs `start`, which makes the order, once the cart is free. */
     async begin<T>(start: () => Promise<T>): Promise<T | { first: string }> {
       // When this request comes again, it gets the first order, if that one was paid meanwhile.
-      const remember = () => db.insert(checkoutRequest).values({ idempotencyKey, buyerUserId, requestHash }).onConflictDoNothing({ target: checkoutRequest.idempotencyKey })
+      const remember = () => db.insert(checkoutRequest).values({ idempotencyKey, buyerUserId, requestHash }).onConflictDoUpdate({
+        // The buyer can have changed it since it waited the first time. A request with an order of its own stays as it is.
+        target: checkoutRequest.idempotencyKey, set: { requestHash },
+        setWhere: and(isNull(checkoutRequest.orderId), eq(checkoutRequest.buyerUserId, buyerUserId)),
+      })
       try {
         for (let tries = 0; tries < 5; tries += 1) {
           const first = await clear(tries > 0)
