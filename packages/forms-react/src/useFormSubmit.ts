@@ -1,6 +1,6 @@
 import { isHttpError, type HttpError } from '@openprim/util/calls/browser'
 import { useCall } from '@openprim/util/react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { SubmitFn } from './seams.js'
 
 /** What was wrong, with the name of the field and a text for the person. */
@@ -12,10 +12,13 @@ export type FieldErrors = HttpError['fields']
  */
 export function useFormSubmit(submit: SubmitFn) {
   const [wrong, setWrong] = useState<FieldErrors>([])
+  const last = useRef(0)
   const { run, pending, error } = useCall(async (...form: Parameters<SubmitFn>) => {
+    const turn = ++last.current
     setWrong([])
     const result = await submit(...form)
-    if (!result.ok) setWrong(result.errors)
+    // A late answer to what was sent before says nothing about the form of now.
+    if (!result.ok && turn === last.current) setWrong(result.errors)
     return result
   })
   return { submit: run, pending, error, fieldErrors: isHttpError(error) ? error.fields : wrong }
