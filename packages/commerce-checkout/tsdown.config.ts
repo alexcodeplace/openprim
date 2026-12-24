@@ -8,7 +8,6 @@ export default defineConfig(
       'src/paypal/index.ts',
       'src/stripe/index.ts',
       'src/webhook/index.ts',
-      'src/reconcile/index.ts',
       'src/testing/index.ts',
     ],
     neverBundle: [

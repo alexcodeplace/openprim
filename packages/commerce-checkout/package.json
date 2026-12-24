@@ -40,11 +40,6 @@
       "import": "./dist/webhook/index.js",
       "default": "./dist/webhook/index.js"
     },
-    "./reconcile": {
-      "types": "./dist/reconcile/index.d.ts",
-      "import": "./dist/reconcile/index.js",
-      "default": "./dist/reconcile/index.js"
-    },
     "./testing": {
       "types": "./dist/testing/index.d.ts",
       "import": "./dist/testing/index.js",

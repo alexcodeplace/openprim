@@ -448,9 +448,6 @@
           "name": "paypal"
         },
         {
-          "name": "reconcile"
-        },
-        {
           "name": "stripe"
         },
         {
@@ -500,19 +497,10 @@
           "name": "."
         },
         {
-          "name": "digital"
-        },
-        {
-          "name": "physical"
-        },
-        {
           "name": "shipping"
         },
         {
           "name": "testing"
-        },
-        {
-          "name": "voucher"
         }
       ]
     },
@@ -1590,9 +1578,6 @@
         },
         {
           "name": "stripe"
-        },
-        {
-          "name": "taxability"
         }
       ]
     },

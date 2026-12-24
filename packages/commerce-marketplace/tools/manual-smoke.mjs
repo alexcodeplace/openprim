@@ -4,7 +4,7 @@ import { drizzle } from 'drizzle-orm/node-postgres'
 import { withTransactionIdentity } from '@openprim/db'
 import { createOrder, claimForCharge, markPaid, recordStep, pushSchema as pushOrders } from '@openprim/commerce-orders'
 import { pushSchema as pushFulfillment } from '@openprim/commerce-fulfillment'
-import { createShipment } from '@openprim/commerce-fulfillment/physical'
+import { createShipment } from '@openprim/commerce-fulfillment'
 import { createManualShipment, advanceManualShipment, getManualShipment, issuePickupProof,
   manualFulfillmentDbSchema, pushManualSchema } from '@openprim/commerce-marketplace/manual'
 import { quoteShipping, isShippingQuoteError } from '@openprim/commerce-fulfillment/shipping'

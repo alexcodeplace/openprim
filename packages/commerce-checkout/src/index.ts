@@ -32,7 +32,7 @@ export { startCheckout } from './start.js'
 export { settleCheckout } from './settle.js'
 export { failCheckout } from './fail.js'
 export { getCheckoutStatus } from './status.js'
-export { reconcileStuckCharges } from './reconcile/index.js'
+export { reconcileStuckCharges } from './reconcile.js'
 export {
   checkoutCart,
   checkoutSession,

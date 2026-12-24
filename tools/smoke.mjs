@@ -2234,9 +2234,6 @@ import {
   ownerKeyOf,
   pushSchema as pushFulfillmentSchema,
 } from '@openprim/commerce-fulfillment'
-import { grantDigitalAccess as digitalGrant } from '@openprim/commerce-fulfillment/digital'
-import { issueVoucher as voucherIssue } from '@openprim/commerce-fulfillment/voucher'
-import { createShipment as physicalCreateShipment } from '@openprim/commerce-fulfillment/physical'
 import { createMemoryStorageAdapter } from '@openprim/commerce-fulfillment/testing'
 
 const FULFILLMENT_ORDER_ID = '99999999-9999-4999-8999-999999999999'
@@ -2280,9 +2277,6 @@ const smokeShipment = await fulfillmentDb.transaction((tx) =>
 )
 assert.equal(smokeShipment.status, 'pending')
 
-assert.equal(typeof digitalGrant, 'function')
-assert.equal(typeof voucherIssue, 'function')
-assert.equal(typeof physicalCreateShipment, 'function')
 assert.equal(typeof createMemoryStorageAdapter, 'function')
 
 console.log(

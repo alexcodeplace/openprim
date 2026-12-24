@@ -5,9 +5,6 @@ export default defineConfig(
   tsdownBase({
     entry: [
       'src/index.ts',
-      'src/digital.ts',
-      'src/voucher.ts',
-      'src/physical.ts',
       'src/testing.ts',
       'src/shipping.ts',
     ],

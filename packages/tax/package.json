@@ -34,11 +34,6 @@
       "import": "./dist/rates-table/index.js",
       "default": "./dist/rates-table/index.js"
     },
-    "./taxability": {
-      "types": "./dist/taxability.d.ts",
-      "import": "./dist/taxability.js",
-      "default": "./dist/taxability.js"
-    },
     "./line-pricing": {
       "types": "./dist/line-pricing.d.ts",
       "import": "./dist/line-pricing.js",
@@ -64,7 +59,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsdown && tsdown --config tsdown.taxability.config.ts",
+    "build": "tsdown",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
