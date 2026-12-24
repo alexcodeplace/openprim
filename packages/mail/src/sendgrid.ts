@@ -1,5 +1,5 @@
 import { parseAddress, parseAddresses } from './address.js'
-import { checkApiKey, checkIsText } from './api-key.js'
+import { checkApiKey } from './api-key.js'
 import { refuseFiles } from './files.js'
 import {
   createMail,
@@ -36,10 +36,9 @@ function categoriesFromTags(tags: Record<string, string> | undefined): string[] 
  */
 export function sendgrid<M extends MailMessage = PlainMailMessage>(apiKey: string, options: SendGridOptions<M> = {}): MailAdapter<M> {
   const { fetch: fetchImpl = fetch, attachments } = options
-  checkIsText(apiKey)
+  checkApiKey(apiKey)
   return createMail<M>({
     async send(msg: M): Promise<MailResult> {
-      checkApiKey(apiKey)
       const content = [
         ...(msg.text ? [{ type: 'text/plain', value: msg.text }] : []),
         ...(msg.html ? [{ type: 'text/html', value: msg.html }] : []),

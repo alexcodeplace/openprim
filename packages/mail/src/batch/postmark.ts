@@ -1,4 +1,5 @@
 import { ServerClient } from 'postmark'
+import { checkApiKey } from '../api-key.js'
 import { refuseFiles } from '../files.js'
 import type { MailMessage, PlainMailMessage } from '../index.js'
 import type { PostmarkOptions } from '../postmark.js'
@@ -14,6 +15,7 @@ export type PostmarkBatchMessage<M extends MailMessage = PlainMailMessage> = M &
 
 /** 500 emails or 50 MB per request; a longer list takes more requests. */
 export function postmarkBatch<M extends MailMessage = PlainMailMessage>(serverToken: string, { messageStream, attachments }: Pick<PostmarkOptions<M>, 'messageStream' | 'attachments'> = {}) {
+  checkApiKey(serverToken)
   const client = new ServerClient(serverToken)
   return {
     async send(messages: readonly PostmarkBatchMessage<M>[]): Promise<MailBatchResult[]> {

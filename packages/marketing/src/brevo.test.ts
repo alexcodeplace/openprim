@@ -339,7 +339,7 @@ describe('brevo', () => {
     })
   })
 
-  it.each(['key-\u2028', 'מפתח', 'a\nb'])('refuses a key that no request can carry before it asks, and does not repeat it: %j', async (apiKey) => {
+  it.each(['key-\u2028', 'מפתח', 'a\nb', '', ' ', undefined as unknown as string])('refuses a key that is missing or that no request can carry before it asks, and does not repeat it: %j', async (apiKey) => {
     const fetchImpl = vi.fn<typeof fetch>()
     const adapter = brevo({ apiKey, fetch: fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
     for (const call of [

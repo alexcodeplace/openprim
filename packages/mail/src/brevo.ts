@@ -1,4 +1,4 @@
-import { checkApiKey, checkIsText } from './api-key.js'
+import { checkApiKey } from './api-key.js'
 import { toBrevoBody } from './brevo-body.js'
 import { brevoKey } from './brevo-key.js'
 import { refuseFiles } from './files.js'
@@ -25,10 +25,9 @@ const BREVO_URL = 'https://api.brevo.com/v3/smtp/email'
 /** Email through Brevo. */
 export function brevo<M extends MailMessage = PlainMailMessage>(apiKey: string, options: BrevoOptions<M> = {}): MailAdapter<M> {
   const { fetch: fetchImpl = fetch, attachments } = options
-  checkIsText(apiKey)
+  checkApiKey(apiKey)
   return createMail<M>({
     async send(msg: M): Promise<MailResult> {
-      checkApiKey(apiKey)
       const key = msg.idempotencyKey && await brevoKey(msg.idempotencyKey)
       const body = { ...toBrevoBody(msg, key), ...(attachments ?? refuseFiles)(msg, 'brevo') }
 
