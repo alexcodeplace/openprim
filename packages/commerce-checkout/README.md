@@ -188,8 +188,8 @@ const checkout = stripeCheckout({
 `tx` is the open transaction, so you can pass it to `consume`, `release` or `dbCart`. Promo codes come back by themselves.
 
 **`start` can refuse before there is an order,** for example with `TOTAL_CHANGED`, and it can answer with the first order of the cart. No
-`onFail` runs then. So look after each `start`, also after an error, whether `checkout_request` has an order for your `idempotencyKey`. If it
-has none, give back what you reserved for this key. And when the key has an order already, don't reserve again.
+`onFail` runs then. So look after each `start`, also after an error, whether `checkout_request` has an `order_id` for your `idempotencyKey`.
+A row can have an empty one: that request had to wait for the first order. If there is no `order_id`, give back what you reserved for this key. And when the key has an order already, don't reserve again.
 
 ### One cart, one payment, with both providers
 
@@ -212,7 +212,12 @@ It needs the table `checkout_cart`, which `pushSchema(db)` of this package makes
 take PayPal and Stripe?** Make both checkouts with the same `db`, on every server that calls `start`. Then a buyer can change between
 them, and one ends the open payment of the other. `start` throws `CheckoutSetupError` when it needs the other one and doesn't find it.
 
-When the provider doesn't answer, `start` throws `PaymentUnclearError`: send the same request again in a moment.
+When the provider doesn't answer, or another tab is just paying, `start` throws `PaymentUnclearError`: send the same request again in a
+moment. When the first order was paid meanwhile, you get that one, also if the cart is empty by now.
+
+**A second tab can have loaded the cart just before the first one paid.** So for a minute after a payment, `start` with the same goods in the
+same cart gives you the paid order and takes no money. A buyer who really wants the same goods again waits that minute. They don't have to when
+the `lineId` of each line is a UUID of version 7, which begins with the time: a line from after the payment is a new purchase at once.
 
 ## Payment webhooks
 
@@ -289,7 +294,9 @@ Before a cart gets a second order, `startCheckout` asks how the first payment is
 - **Paid, or on its way:** you get the first order, without a `clientSecret`. Show its status.
 - **Still open:** it's cancelled at the provider and the first order fails, so `onFail` runs. Then the new one starts. The first tab gets
   an error from Stripe's form and can start again.
-- **No answer:** `PaymentUnclearError`, code `PAYMENT_UNCLEAR`. Nothing was started. Send the same request again in a moment.
+- **No answer:** `PaymentUnclearError`, code `PAYMENT_UNCLEAR`. Nothing was started. Send the same request again in a moment, with the same
+  `idempotencyKey`, and you get the first order if it was paid meanwhile.
+- **Paid less than a minute ago, for the same goods:** you get the first order, as [above](#one-cart-one-payment-with-both-providers).
 
 It needs two things from you. `cart.id` has to be the ID of the buyer's cart, not a new one for each request. And run `pushSchema(db)`
 again, or your Drizzle migrations: they make the table `checkout_cart`. Take what was bought out of the cart in `onSettle`, as
