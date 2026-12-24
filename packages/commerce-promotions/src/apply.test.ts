@@ -132,6 +132,14 @@ describe('applyPromo', () => {
     assertMoneyInvariants(roundsDown, 4999n)
   })
 
+  it.each([['KWD', 5250n, 530n], ['HUF', 129_000n, 12_900n], ['HUF', 129_500n, 13_000n], ['JPY', 5255n, 526n], ['USD', 5255n, 526n]])('percentage gives an amount that people can pay, in %s', (currency, price, total) => {
+    expect(applyPromo(basePromo(), { ...cart([line('a', price, 1)]), currency }).total).toBe(total)
+  })
+
+  it('percentage never takes off more than there is', () => {
+    expect(applyPromo(basePromo({ valueBps: 10_000 }), { ...cart([line('a', 5255n, 1)]), currency: 'KWD' }).total).toBe(5255n)
+  })
+
   it('fixed caps discount at scopedSubtotal when valueAmount exceeds it', () => {
     const promo = basePromo({
       kind: 'fixed',

@@ -143,6 +143,21 @@ describe('programs membership and attribution', () => {
     expect(await db.select().from(referralLinksTable)).toHaveLength(1)
   })
 
+  it('keeps a link off that an administrator switched off, until an administrator switches it on', async () => {
+    const link = await create('share', 'referral')
+    const set = (who: Actor, active: boolean) => db.transaction(tx => setProgramLinkActive(tx, who, { linkId: link.id, active }))
+    // Links that were off before this column was there count as switched off by their owner.
+    await set(owner, false)
+    expect((await set(owner, true)).active).toBe(true)
+    await set(admin, false)
+    await expect(set(owner, true)).rejects.toMatchObject({ code: 'PROGRAM_FORBIDDEN' })
+    expect((await set(owner, false)).active).toBe(false)
+    await expect(set(owner, true)).rejects.toMatchObject({ code: 'PROGRAM_FORBIDDEN' })
+    expect((await set(admin, true)).active).toBe(true)
+    await set(owner, false)
+    expect((await set(owner, true)).active).toBe(true)
+  })
+
   it('ignores raw ownership and record-ID injection and rejects a foreign active-state write', async () => {
     await enroll()
     const request = { ...linkInput('link-one'), ownerUserId: other.userId, id: other.userId, code: 'ATTACKER' }

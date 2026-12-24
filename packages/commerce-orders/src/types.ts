@@ -76,6 +76,7 @@ export interface Order {
   total: bigint
   lines: OrderLine[]
   splits: VendorSplit[]
+  /** Each step of the delivery that is done. Without `orders.manage` a step has only its kind, line, status and tracking. */
   fulfillmentState: { steps: Record<string, StepRecord> }
 }
 
@@ -95,6 +96,9 @@ export interface StoredOrder extends Order {
   /** Null until `markPaid`, and for orders that were paid before this was recorded. */
   paidAt: Date | null
 }
+
+/** What a seller sees of an order: their own part of it. Who bought it is not there. The name and the address are with the parcel. */
+export type VendorOrder = Omit<StoredOrder, 'buyerRef'>
 
 export interface NewOrderLine {
   variantId: string

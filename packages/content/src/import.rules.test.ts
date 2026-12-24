@@ -42,7 +42,8 @@ interface Site {
   plan(bundle: ContentExportBundle, request: Request): Promise<ContentImportPlan>
   start(bundle: ContentExportBundle, plan: ContentImportPlan): Promise<ContentImportSession>
   resume(bundle: ContentExportBundle, plan: ContentImportPlan, session: ContentImportSession, deps?: ContentImportDependencies): Promise<ContentImportSession>
-  publish(plan: ContentImportPlan, session: ContentImportSession): Promise<ContentImportSession>
+  /** `between` runs when D1 has prepared its batch and not sent it yet. */
+  publish(plan: ContentImportPlan, session: ContentImportSession, between?: () => Promise<unknown>): Promise<ContentImportSession>
   export(type: string): Promise<ContentExportBundle>
   /** How many statements D1 has run for the import. */
   statements?(): number
@@ -89,14 +90,18 @@ async function d1(): Promise<Site> {
     plan: (bundle, request) => planContentImport(db, admin, request.authorization ?? allow, bundle, planInput(request)),
     start: async (bundle, plan) => commit(await prepareStartContentImportD1(db, admin, allow, bundle, startInput(plan)) as never),
     resume: async (bundle, plan, session, deps = clean) => commit(await prepareResumeContentImportD1(db, admin, allow, bundle, session.id, command(plan, session), deps) as never),
-    publish: async (plan, session) => commit(await preparePublishContentImportD1(db, admin, allow, session.id, command(plan, session)) as never),
+    publish: async (plan, session, between) => {
+      const prepared = await preparePublishContentImportD1(db, admin, allow, session.id, command(plan, session))
+      await between?.()
+      return commit(prepared as never)
+    },
     export: (type) => exportContentD1(client as never, admin, { typeKeys: [type], includeRevisions: true, limits }),
     statements: () => sent,
   }
 }
 
 interface Parts {
-  types?: { key: string; taxonomies?: string[]; statusKeys?: string[]; name?: string }[]
+  types?: { key: string; taxonomies?: string[]; statusKeys?: string[] | null; name?: string }[]
   statuses?: { key: string; label?: string }[]
   terms?: { id: string; taxonomy: string; name?: string; slug?: string }[]
   taxonomies?: string[]
@@ -110,7 +115,7 @@ async function bundleOf(parts: Parts): Promise<ContentExportBundle> {
   }
   const types = await Promise.all((parts.types ?? []).map(({ key, taxonomies = [], statusKeys = ['live'], name = key }) => {
     const book = bookType()
-    return versioned(key, normalizeContentTypeDefinition({ ...book, key, taxonomies, statusKeys, labels: { ...book.labels, name }, rest: { ...book.rest, base: key } } as never))
+    return versioned(key, normalizeContentTypeDefinition({ ...book, key, taxonomies, statusKeys: statusKeys ?? undefined, labels: { ...book.labels, name }, rest: { ...book.rest, base: key } } as never))
   }))
   const statuses = await Promise.all((parts.statuses ?? [{ key: 'live' }]).map(({ key, label = key }) => versioned(key, normalizeContentStatusDefinition({
     key, label, published: true, internal: false, excludeFromSearch: false, publiclyQueryable: true, showInAdminAll: true,
@@ -281,6 +286,26 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
     expect(both.conflicts).toEqual([])
   }, 90_000)
 
+  it('looks again when it is published', async () => {
+    const site = await open(), pages = await bundleOf({ types: [{ key: 'page' }] })
+    await importAll(site, pages, { types: ['page'] })
+    const { plan, session } = await stage(site, await bundleOf({ types: [{ key: 'book' }], statuses: [{ key: 'live', label: 'Changed' }], entries: [{ id: id(1), type: 'book' }] }), { types: ['book'] })
+    const revision = async () => Number((await site.query<{ revision: number | string }>(sql`SELECT current_revision AS revision FROM content_status_definitions WHERE key = 'live'`))[0]!.revision)
+    const write = () => site.query(sql`INSERT INTO content_entries (id, slug, type, title, body, status, visibility, author, created_at, updated_at, last_edited_by)
+      VALUES (${id(2)}, 'mine', 'page', 'Mine', '', 'live', 'public', 'writer', ${fixed}, ${fixed}, 'writer')`)
+    const forget = () => site.query(sql`DELETE FROM content_entries WHERE id = ${id(2)}`)
+    await write()
+    await expect(site.publish(plan, session)).rejects.toMatchObject({ code: 'conflict', field: 'status' })
+    await forget()
+    if (site.statements) {
+      await expect(site.publish(plan, session, write)).rejects.toThrow()
+      await forget()
+    }
+    expect([await revision(), await entryRow(site, id(1))]).toEqual([1, undefined])
+    expect(await site.publish(plan, session)).toMatchObject({ state: 'published' })
+    expect([await revision(), (await entryRow(site, id(1)))?.type]).toEqual([2, 'book'])
+  }, 90_000)
+
   it('asks for the rights on every content type that a changed status or term belongs to', async () => {
     const site = await open(), taxonomies = ['topic'], statuses = [{ key: 'live' }, { key: 'review' }], statusKeys = ['live', 'review']
     await importAll(site, await bundleOf({ types: [{ key: 'page', taxonomies, statusKeys }], statuses, taxonomies, terms: [{ id: id(5), taxonomy: 'topic' }] }), { types: ['page'] })
@@ -291,6 +316,9 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
     expect(asked(await site.plan(term, { types: ['book'] }), 'page')).toEqual(['manageTerms'])
     const status = await bundleOf({ types: [{ key: 'book', taxonomies, statusKeys }], statuses: [{ key: 'live' }, { key: 'review', label: 'Changed' }], taxonomies })
     expect(asked(await site.plan(status, { types: ['book'] }), 'page')).toEqual(['manageType', 'migrateAll'])
+    // The entries of a type without a list of its own can have every status.
+    await importAll(site, await bundleOf({ types: [{ key: 'memo', statusKeys: null }] }), { types: ['memo'] })
+    expect(asked(await site.plan(status, { types: ['book'] }), 'memo')).toEqual(['manageType', 'migrateAll'])
 
     const onlyBooks: ContentImportAuthorization = { assert: async (_db, _actor, _action, input) => {
       if (input.requiredAuthority.some(({ typeKey }) => typeKey !== 'book')) throw new Error('not allowed')

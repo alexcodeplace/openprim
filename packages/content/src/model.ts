@@ -121,4 +121,7 @@ export interface ContentRevision {
 /** Cleans HTML, so that nobody can put a script into a text. You choose the library. */
 export type Sanitize = (raw: string) => string
 
+/** Postgres and D1 both keep years with four digits. Someone who types a date easily makes one with five. */
+export const isYearKept = (date: Date): boolean => /^(?!0000)\d{4}-/.test(date.toISOString())
+
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

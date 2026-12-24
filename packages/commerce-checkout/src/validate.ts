@@ -1,17 +1,14 @@
 import type { Cart, PriceSnapshot } from '@openprim/commerce-cart'
-import { applyVat, extractVat, type VatRate } from '@openprim/tax/rates-table'
-import type { CatalogSnapshot, PricedLine, StaleSplit } from './types.js'
+import type { CatalogSnapshot, StaleSplit } from './types.js'
 
 export type ValidateCheckoutInput = {
   cart: Cart
   catalog: CatalogSnapshot
   currency: string
-  priceMode: 'inclusive' | 'exclusive'
-  vatRate: VatRate
 }
 
 export type ValidateCheckoutResult =
-  | { ok: true; lines: PricedLine[] }
+  | { ok: true }
   | {
       ok: false
       error: 'EMPTY_CART' | 'STALE_ITEMS' | 'CURRENCY_MISMATCH' | 'INVALID_QTY'
@@ -26,9 +23,8 @@ function priceSnapshotsEqual(a: PriceSnapshot, b: PriceSnapshot): boolean {
   )
 }
 
-export function validateCheckout(input: ValidateCheckoutInput): ValidateCheckoutResult {
-  const { cart, catalog, currency, priceMode, vatRate } = input
-
+/** Whether the cart can be sold as it is: everything is there, and at the price that the buyer saw. */
+export function validateCheckout({ cart, catalog, currency }: ValidateCheckoutInput): ValidateCheckoutResult {
   if (cart.lines.length === 0) {
     return { ok: false, error: 'EMPTY_CART' }
   }
@@ -71,29 +67,5 @@ export function validateCheckout(input: ValidateCheckoutInput): ValidateCheckout
     }
   }
 
-  const lines: PricedLine[] = cart.lines.map((line) => {
-    const qty = BigInt(line.qty)
-
-    if (priceMode === 'exclusive') {
-      const { vat, gross } = applyVat(line.price.amount, vatRate)
-      return {
-        variantId: line.variantId,
-        qty: line.qty,
-        unitNet: line.price.amount,
-        vat,
-        lineTotal: gross * qty,
-      }
-    }
-
-    const { net, vat } = extractVat(line.price.amount, vatRate)
-    return {
-      variantId: line.variantId,
-      qty: line.qty,
-      unitNet: net,
-      vat,
-      lineTotal: line.price.amount * qty,
-    }
-  })
-
-  return { ok: true, lines }
+  return { ok: true }
 }
