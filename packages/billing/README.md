@@ -8,7 +8,8 @@ More on the package page: [openprim.net/packages/billing](https://openprim.net/p
 npm install @openprim/billing @openprim/ledger @openprim/db drizzle-orm stripe
 ```
 
-`stripe` is only for `@openprim/billing/stripe`. Update `ledger` together with `billing`. `db` below is a client of `@openprim/db`.
+`stripe` is only for `@openprim/billing/stripe`. Update `ledger` together with `billing`: your package manager
+tells you when yours is too old, but doesn't install it for you. `db` below is a client of `@openprim/db`.
 
 ## The ledger
 

@@ -450,6 +450,19 @@ describe('complete physical purchase composition', () => {
     expect((await pay(again)).result.state).toBe('paid')
   })
 
+  it('leaves the code with a purchase that is being paid, also when the money comes after its time', async () => {
+    const { promotion } = await campaign()
+    const withCode = (operationId: string) => ({ ...request(operationId), promotion: { code: promotion.code, vendorId: null } })
+    const short = deps(); short.markets[0]!.holdSeconds = 3
+    const slow = await prepare(short, withCode('slow-payment'))
+    expect((await claim(slow, short))?.request).toBeTruthy()
+    await new Promise(resolve => setTimeout(resolve, 3100))
+    await expect(prepare(deps(), withCode('again'))).rejects.toMatchObject({ code: 'PURCHASE_UNAVAILABLE', field: 'promotion' })
+    const paid = await db.transaction(tx => recordPurchaseOutcome(tx, short, slow.id, { kind: 'paid', evidence: proof(slow) }))
+    expect(paid).toMatchObject({ state: 'paid', totalMinor: slow.totalMinor })
+    expect((await db.select().from(promo))[0]?.uses).toBe(1)
+  })
+
   it('rejects an underfunded item reward even when other items make the aggregate budget sufficient', async () => {
     const { config, proof: evidence } = await partners()
     const readVendors = config.vendors.lockVendors
