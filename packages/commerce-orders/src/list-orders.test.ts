@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { system } from '@openprim/util/actor'
@@ -148,6 +148,32 @@ describe('listOrders', () => {
     expect(new Set(seen).size).toBe(5)
     expect(new Set(seen)).toEqual(new Set(allIds))
     expect(page1.items.every((o) => !page2.items.some((p) => p.id === o.id))).toBe(true)
+  })
+
+  it('gives every order once, the newest first, also when many were made in the same millisecond', async () => {
+    const db = await freshDb()
+    const ids = await seedBuyerOrders(db, BUYER_A, 6)
+    // Two orders share each time, and all of them share the millisecond.
+    for (const [index, id] of ids.entries()) {
+      const time = `2026-01-01T00:00:00.123${Math.floor(index / 2)}00Z`
+      await db.execute(sql`UPDATE "order" SET created_at = ${time}::timestamptz WHERE id = ${id}::uuid`)
+    }
+    for (const actor of [{ userId: BUYER_A, capabilities: [] }, ADMIN_ACTOR]) {
+      const seen: string[] = []
+      let cursor: string | null = null
+      do {
+        const page: Awaited<ReturnType<typeof listOrders>> = await listOrders(db, actor, { limit: 1, cursor })
+        seen.push(...page.items.map(({ id }) => id))
+        cursor = page.nextCursor
+      } while (cursor)
+      expect([...seen].sort()).toEqual([...ids].sort())
+      expect(seen.map((id) => Math.floor(ids.indexOf(id) / 2))).toEqual([2, 2, 1, 1, 0, 0])
+    }
+  })
+
+  it.each(['', 'page-2', `2026-02-30T00:00:00.000Z|${VARIANT_A}`, `0000-01-01T00:00:00.000Z|${VARIANT_A}`, '2026-01-01T00:00:00.000Z|1'])('says that %j is no cursor', async (cursor) => {
+    const db = await freshDb()
+    await expect(listOrders(db, ADMIN_ACTOR, { cursor })).rejects.toSatisfy((error) => isOrderValidationError(error) && error.field === 'cursor')
   })
 
   it('rejects an invalid status with OrderValidationError', async () => {

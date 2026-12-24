@@ -77,6 +77,7 @@ SELECT order_id, note FROM checkout_payment WHERE note IS NOT NULL;
 ```
 
 An order that failed can't be paid any more. Let the buyer check out again with a new `idempotencyKey`. A new cart needs a new one, too.
+After a `CheckoutRequestConflictError` take a new one as well: the order of this key is for something else.
 
 ## Stripe
 
@@ -148,7 +149,8 @@ await checkout.start({ ...input, total: quote.total, idempotencyKey })
   checkout uses a code up together with the order, and gives it back when nobody pays or when the cart gets a new order.
 - **A code that doesn't work** is `promo: { ok: false, reason }` in the quote. `start` throws a `CheckoutValidationError` with the reason
   `PROMO_REJECTED`, and `error.promo` says why. `DELIVERY_REQUIRED` means that `shipping` returned null, and `TOTAL_CHANGED` that the
-  total isn't the one you passed any more: show the new quote.
+  total isn't the one you passed any more: show the new quote. When the key has an open order already, another `total` is a
+  `CheckoutRequestConflictError`.
 - **`shipping` is asked for every order.** `delivery` has whatever fields you pass, and is empty until the buyer chose. Return the price
   as your products have it: with tax, if theirs include it. The tax is the one of the products. It runs in the transaction of the order, so
   read your own tables there and don't wait for a carrier. A `delivery` without `shipping` in your settings is an error.
@@ -158,8 +160,11 @@ await checkout.start({ ...input, total: quote.total, idempotencyKey })
   returns no `clientSecret` then.
 - **The checkout doesn't save the address.** Save it yourself before you call `start`, for example with the `idempotencyKey`, because an
   order that costs nothing is delivered before `start` returns.
+- **When that delivery fails,** `stripeCheckout` and `paypalCheckout` try it again with `finishOpen`. With `startCheckout` you get a
+  `FulfillmentIncompleteError`: call `settleCheckout(deps, error.context.orderId, '')` to try it again.
 - **Another code or another way of shipping is another order,** so it needs a new `idempotencyKey`, as a changed cart does.
-- Pass `isMember` for codes with `membersOnly`. The checkout knows itself whether it is the first purchase.
+- Pass `isMember` for codes with `membersOnly`. The checkout knows itself whether it is the first purchase. A buyer gets a
+  code with `firstPurchaseOnly` for one order, also while that one still waits for its money.
 - **With several sellers,** a code counts for the products of the shop only, also for its minimum and maximum, and shipping is the shop's.
   For codes and shipping of sellers, use the purchases of `@openprim/commerce-marketplace`.
 - **In KWD, BHD, JOD, OMR and TND, and in HUF and TWD with PayPal,** a provider refuses some totals. A percentage is rounded for that. It works
@@ -180,6 +185,10 @@ const checkout = stripeCheckout({
 ```
 
 `tx` is the open transaction, so you can pass it to `consume`, `release` or `dbCart`. Promo codes come back by themselves.
+
+**`start` can refuse before there is an order,** for example with `TOTAL_CHANGED`, and it can answer with the first order of the cart. No
+`onFail` runs then. So look after each `start`, also after an error, whether `checkout_request` has an order for your `idempotencyKey`. If it
+has none, give back what you reserved for this key.
 
 ### One cart, one payment, with both providers
 

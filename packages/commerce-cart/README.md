@@ -49,7 +49,7 @@ For a shop that ran with version 0.2 or earlier of this package. Its carts, orde
    - Save `owner_ref` and `cart_id` of the guests in a table of your own. Their cookies need it in step 6.
    - Drop `cart_adoption`, `owned_cart_operation` and `owned_cart`, in this order.
 3. **Change the tables.** Run `pushSchema` of every commerce package you use, or your Drizzle migrations. The checkout needs its new column
-   `promo_code`, and promotions have three tables more.
+   `promo_code`, promotions have three tables more, and orders two indexes. With many orders, those take a while.
 4. **Did you keep the buyers of an `allowlistOnly` promotion yourself?** Save them in `promo_recipient`.
 5. **Look for users with two carts.** The older one counts, and `dbCart(db).merge(cartId, userId)` brings another one into it. It throws a
    `MixedCurrencyError` when the two have different currencies.

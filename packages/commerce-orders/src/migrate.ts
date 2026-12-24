@@ -86,6 +86,14 @@ const MIGRATION_STATEMENTS = [
     ON "order" (idempotency_key)
   `,
   sql`
+    CREATE INDEX IF NOT EXISTS ix_order_buyer
+    ON "order" (buyer_user_id, created_at, id)
+  `,
+  sql`
+    CREATE INDEX IF NOT EXISTS ix_order_created
+    ON "order" (created_at, id)
+  `,
+  sql`
     CREATE INDEX IF NOT EXISTS ix_order_line_order
     ON order_line (order_id)
   `,

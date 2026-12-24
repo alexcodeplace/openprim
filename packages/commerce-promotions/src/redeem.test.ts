@@ -52,6 +52,19 @@ describe('a promotion code', () => {
     expect([await counted(), (await db.select().from(promoReservationLine)).length]).toEqual([[1, { ada: 1 }], 2])
   })
 
+  it('for a first purchase is used once by a buyer, also when it was saved without a limit for each buyer', async () => {
+    await create({ eligibility: { firstPurchaseOnly: true }, perUserCap: 1 })
+    await db.update(promo).set({ perUserCap: null })
+    const first = { isFirstPurchase: true }
+    expect(await redeem('order-1', first)).toMatchObject({ ok: true })
+    expect(await redeem('order-2', first)).toEqual({ ok: false, reason: 'not_first_purchase' })
+    expect(await checkPromo(db, question({ ...first, checkoutId: 'order-1' }))).toMatchObject({ ok: true })
+    expect(await redeem('order-3', { ...first, userId: 'bob' })).toMatchObject({ ok: true })
+    // Nobody paid the first order, so the buyer has it again.
+    expect(await release('order-1')).toBe(true)
+    expect(await redeem('order-2', first)).toMatchObject({ ok: true })
+  })
+
   it('is checked as if a checkout had given it back, for the one that takes its place', async () => {
     await create({ maxUses: 1, perUserCap: 1 })
     expect(await checkPromo(db, question({ checkoutId: 'order-1' }))).toMatchObject({ ok: true })
