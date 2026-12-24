@@ -135,6 +135,10 @@ before subsequent mutations. Replays retain original prices, owners and attribut
 catalog/configuration/cookie changes. Eligibility is checked before first commitment,
 never used to abandon a genuine payment already in flight.
 
+Pass your payment providers as `payments: [payments]` of `PurchaseComposition`. Then `preparePurchase` makes no order when the provider
+of the market can never take the amount, such as 5.001 KWD at Stripe. You get `PURCHASE_UNAVAILABLE` with the field `externalMinor`.
+Before `requestOrderRefund`, call `payments.checkAmount?.(amount, currency)` yourself, because that call doesn't know your provider.
+
 `claimPurchaseCharge` is single-winner. Submit its provider request outside the transaction;
 never retry submission merely because the result is unknown. Preserve actual provider facts
 and call `recordPurchaseOutcome` with the original verified identity, amount and currency.

@@ -103,6 +103,19 @@ describe('complete physical purchase composition', () => {
     await expect(prepare({ ...config, fraudConfig: undefined }, request('second'), proof)).rejects.toMatchObject({ code: 'PURCHASE_INVALID_INPUT', field: 'fraudConfig' })
   })
 
+  it('makes no order for an amount that the provider of the market can never take', async () => {
+    const checkAmount = vi.fn((amount: bigint, currency: string) => { if (amount === 1760n) throw new Error(`never ${amount} ${currency}`) })
+    const config = { ...deps(), payments: [{ provider: 'other', checkAmount: () => { throw new Error('not asked') } }, { provider: 'fixture', checkAmount }] }
+    await expect(prepare(config)).rejects.toMatchObject({ code: 'PURCHASE_UNAVAILABLE', field: 'externalMinor', message: 'never 1760 USD' })
+    expect(await db.select().from(order)).toEqual([])
+    expect(await db.select().from(purchaseSession)).toEqual([])
+    expect(await db.select().from(stockReservation)).toEqual([])
+    // Store credit pays a part, so the provider takes another amount.
+    const { accountId } = await credit()
+    expect((await prepare(config, { ...request(), credit: { accountId, amountMinor: 60n } })).externalMinor).toBe(1700n)
+    expect(checkAmount).toHaveBeenLastCalledWith(1700n, 'USD')
+  })
+
   it('accepts a payment whose provider reports the time in whole seconds, but not one from before the commit', async () => {
     const view = await prepare()
     await claim(view)
