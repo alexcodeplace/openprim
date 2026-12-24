@@ -229,4 +229,50 @@ describe('createRealtime', () => {
     vi.advanceTimersByTime(10_000)
     expect(sockets).toHaveLength(1)
   })
+
+  it('hears one type with on(), and stops without closing the connection of somebody else', () => {
+    const sockets: FakeWebSocket[] = []
+    const client = createRealtime('wss://example.test/realtime', {
+      reconnect: false,
+      createWebSocket: () => {
+        const socket = new FakeWebSocket()
+        sockets.push(socket)
+        return socket as unknown as WebSocket
+      },
+    })
+    const paid = vi.fn()
+    const sent = vi.fn()
+    const stopPaid = client.on('order.paid', paid)
+    const stopSent = client.on('order.sent', sent)
+    expect(sockets).toHaveLength(1)
+
+    sockets[0]!.message('{"v":1,"type":"order.paid"}')
+    expect(paid).toHaveBeenCalledWith({ v: 1, type: 'order.paid' })
+    expect(sent).not.toHaveBeenCalled()
+
+    stopPaid()
+    stopPaid()
+    sockets[0]!.message('{"v":1,"type":"order.paid"}')
+    sockets[0]!.message('{"v":1,"type":"order.sent"}')
+    expect(paid).toHaveBeenCalledOnce()
+    expect(sent).toHaveBeenCalledOnce()
+    expect(sockets[0]!.closeCalls).toHaveLength(0)
+
+    stopSent()
+    expect(sockets[0]!.closeCalls).toEqual([{ code: 1000 }])
+  })
+
+  it('a listener that another one stops hears nothing more, also of the same frame', () => {
+    const { client, sockets } = harness()
+    const second = vi.fn()
+    let stopSecond = () => {}
+    client.on('ping', () => stopSecond())
+    stopSecond = client.on('ping', second)
+    sockets[0]!.message('{"v":1,"type":"ping","value":7}')
+    expect(second).not.toHaveBeenCalled()
+  })
+
+  it('refuses its options in the place of the address', () => {
+    expect(() => createRealtime({ url: 'wss://example.test/realtime' } as unknown as string)).toThrow('createRealtime needs the address as text')
+  })
 })

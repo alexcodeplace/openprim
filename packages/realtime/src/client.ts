@@ -92,6 +92,7 @@ export function createRealtime<F extends ServerFrame = ServerFrame>(
   url: string,
   options: RealtimeOptions<F> = {},
 ): RealtimeClient<F> {
+  if (typeof url !== 'string') throw new TypeError('createRealtime needs the address as text, and the options behind it')
   const parse: (data: unknown) => F | null = options.parse
     ?? ((data: unknown) => defaultParse(data) as F | null)
   const createSocket =
@@ -180,7 +181,8 @@ export function createRealtime<F extends ServerFrame = ServerFrame>(
       const frame = parse(event.data)
       if (frame === null) return
       lastFrame = frame
-      for (const listener of [...frameListeners]) listener(frame)
+      // A listener can stop another one, which then hears nothing more.
+      for (const listener of [...frameListeners]) if (frameListeners.has(listener)) listener(frame)
     }
 
     ws.onclose = () => {
