@@ -37,7 +37,8 @@ export function WebVitalsBeacon({ to }: WebVitalsBeaconProps): null {
   useEffect(() => {
     if (started) return
     started = true
-    void reportWebVitals(to)
+    // Somebody can block the library. Then there is nothing to measure.
+    reportWebVitals(to).catch(() => undefined)
   }, [to])
   return null
 }
