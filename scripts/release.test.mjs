@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { changesOf, inDependencyOrder, releaseNotes } from './release.mjs'
+import { changesOf, inDependencyOrder, releaseNotes, stateOf, tarballOf } from './release.mjs'
 
 const CHANGELOG = `# @openprim/mail
 
@@ -25,6 +25,18 @@ test('a package comes after everything it depends on', () => {
     { name: '@openprim/db' },
   ]).map((pkg) => pkg.name)
   assert.deepEqual(names, ['@openprim/db', '@openprim/ledger', '@openprim/orders'])
+})
+
+test('a version that a newer one overtook is not published any more', () => {
+  const metadata = { versions: { '1.9.0': {}, '1.10.0': {} }, 'dist-tags': { latest: '1.10.0' } }
+  assert.equal(stateOf('1.10.0', metadata), 'published')
+  assert.equal(stateOf('1.11.0', metadata), 'missing')
+  assert.equal(stateOf('1.9.1', metadata), 'skipped')
+  assert.equal(stateOf('0.1.0', null), 'missing')
+})
+
+test('the tarball has the name that pnpm pack gives it', () => {
+  assert.equal(tarballOf({ name: '@openprim/commerce-cart-react', version: '1.2.3' }), 'openprim-commerce-cart-react-1.2.3.tgz')
 })
 
 test('the changes of a version end where the next version starts', () => {

@@ -15,6 +15,17 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+        # People who install our packages get these. A new minor version is outside the range, because the range is
+        # exact or the package is at 0.x, so it needs a Changeset and somebody to look at it.
+        exclude-patterns:
+          - '@better-auth/oauth-provider'
+          - '@electric-sql/pglite'
+          - '@jitl/quickjs-wasmfile-release-sync'
+          - '@radix-ui/react-direction'
+          - class-variance-authority
+          - drizzle-orm
+          - openid-client
+          - quickjs-emscripten-core
 
   - package-ecosystem: github-actions
     directory: /
