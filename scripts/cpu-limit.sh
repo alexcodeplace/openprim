@@ -35,19 +35,11 @@ case "$io_class" in
   *) echo '[cpu-limit] BUILD_IO_CLASS must be idle or best-effort' >&2; exit 2 ;;
 esac
 
-# One turbo cache machine-wide. Preference order: explicit TURBO_CACHE_DIR >
-# /var/cache/platform-turbo (shared across ALL checkouts and users — dev
-# worktrees AND the self-hosted CI runner, which is a different user with a
-# separate checkout; ACL-provisioned, absent on other machines) > the linked
-# worktrees' shared .git anchor > turbo's default.
-if [ -z "${TURBO_CACHE_DIR:-}" ]; then
-  if [ -d /var/cache/platform-turbo ] && [ -w /var/cache/platform-turbo ]; then
-    export TURBO_CACHE_DIR=/var/cache/platform-turbo
-  elif command -v git >/dev/null 2>&1; then
-    common_git_dir=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
-    if [ -n "$common_git_dir" ]; then
-      export TURBO_CACHE_DIR="$(dirname "$common_git_dir")/.turbo/cache"
-    fi
+# The worktrees of a checkout share one turbo cache. TURBO_CACHE_DIR names another one.
+if [ -z "${TURBO_CACHE_DIR:-}" ] && command -v git >/dev/null 2>&1; then
+  common_git_dir=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+  if [ -n "$common_git_dir" ]; then
+    export TURBO_CACHE_DIR="$(dirname "$common_git_dir")/.turbo/cache"
   fi
 fi
 
@@ -55,9 +47,8 @@ if [ -n "$BUILD_NO_CAP" ]; then
   exec "$@"
 fi
 
-# Serialize heavy runs machine-wide: concurrent gates (parallel worktrees, CI
-# runner, agent sessions) compute identical tasks before either writes the
-# cache; queued, the second run is mostly a cache replay. The lock fd is held
+# Serialize heavy runs machine-wide: concurrent gates in parallel worktrees
+# compute identical tasks before either writes the cache; queued, the second run is mostly a cache replay. The lock fd is held
 # for the process lifetime; BUILD_LOCK_HELD stops a nested invocation from
 # deadlocking on its own lock. BUILD_NO_LOCK=1 opts out.
 if [ -z "${BUILD_NO_LOCK:-}" ] && [ -z "${BUILD_LOCK_HELD:-}" ] && command -v flock >/dev/null 2>&1; then

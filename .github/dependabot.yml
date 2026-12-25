@@ -1,0 +1,27 @@
+version: 2
+updates:
+  # Updates within a major version arrive in one pull request a week and merge themselves when the checks pass.
+  # A new major version gets a pull request of its own, for a person to look at.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # Harmful versions are usually found and removed within days.
+    cooldown:
+      default-days: 7
+    # A range that people install changes only when the new version is outside it.
+    versioning-strategy: increase-if-necessary
+    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ['*']

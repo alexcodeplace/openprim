@@ -10,12 +10,30 @@ Use typed inputs, outputs, and errors at package boundaries. Keep application po
 
 Use reserved domains such as `example.com`, `example.test`, and `example.invalid` in examples and fixtures. Use infrastructure and credentials you control for deployment tests.
 
+Report security problems by email, as [SECURITY.md](SECURITY.md) says, and not in an issue or a pull request.
+
 ## npm releases
 
-Build and run `pnpm gate` from the release commit. Pack the packages with `pnpm pack` and install the tarballs in a project outside the workspace to verify that npm resolves their dependencies and exports.
+1. Run `pnpm changeset:version` on a branch, and open a pull request with the result.
+2. Merge it. When the checks on `main` pass, the `release` job of [checks.yml](.github/workflows/checks.yml) publishes every version that npm doesn't have yet. It tags each package as `@openprim/<name>@<version>` and writes a [GitHub release](https://github.com/openprim/openprim/releases).
 
-When publishing, use an npm account with write access to `@openprim` and complete the npm two-factor authentication prompts. Run the publish command from the workspace root.
+If the job stops halfway, run it again. It continues where it stopped.
+
+npm trusts that job, so nobody types a token or a code. It adds provenance, which shows on npm which commit a version was built from.
+
+### A new package
+
+npm can only trust a workflow for a package that exists. Publish the first version by hand from its folder, with an npm account that has write access to `@openprim`, and then let npm trust the workflow. The first automatic release has to follow within two days, or npm forgets the setting.
 
 ```sh
-pnpm -r --filter './packages/*' publish --access public
+pnpm publish --access public
+npm trust github @openprim/<name> --repo openprim/openprim --file checks.yml --allow-publish
 ```
+
+### A security fix
+
+Publish it by hand from a private checkout before its commit is public, then merge the commit here. The `release` job sees that npm has the version and only adds the tag and the release.
+
+## Dependency updates
+
+[Dependabot](.github/dependabot.yml) opens one pull request a week for minor and patch updates of npm packages. It merges itself when the checks pass. Look at major versions and at updates of GitHub Actions yourself. Add a Changeset when an update changes the `dependencies` or `peerDependencies` of a published package.

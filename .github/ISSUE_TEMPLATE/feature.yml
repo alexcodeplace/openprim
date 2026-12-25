@@ -1,0 +1,15 @@
+name: Feature
+description: Something you need that a package can't do yet.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you building, and what is missing?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How would you like to call it?
+      render: ts
