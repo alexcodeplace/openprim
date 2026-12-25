@@ -1,5 +1,16 @@
 # @openprim/commerce-marketplace-react
 
+## 0.4.2
+
+### Patch Changes
+
+- 1d9af99: Published by GitHub Actions with provenance: npm now shows the commit that a version was built from.
+- Updated dependencies [1d9af99]
+  - @openprim/commerce-catalog-react@0.2.3
+  - @openprim/commerce-marketplace@0.3.4
+  - @openprim/commerce-orders-react@0.3.3
+  - @openprim/util@0.8.2
+
 ## 0.4.1
 
 ### Patch Changes

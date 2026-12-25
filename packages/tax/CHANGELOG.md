@@ -1,5 +1,11 @@
 # @openprim/tax
 
+## 0.3.2
+
+### Patch Changes
+
+- 1d9af99: Published by GitHub Actions with provenance: npm now shows the commit that a version was built from.
+
 ## 0.3.1
 
 ### Patch Changes

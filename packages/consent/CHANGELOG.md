@@ -1,5 +1,11 @@
 # @openprim/consent
 
+## 0.1.1
+
+### Patch Changes
+
+- 1d9af99: Published by GitHub Actions with provenance: npm now shows the commit that a version was built from.
+
 ## 0.1.0
 
 ### Minor Changes

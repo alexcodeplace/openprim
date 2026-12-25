@@ -1,5 +1,16 @@
 # @openprim/affiliate
 
+## 0.4.5
+
+### Patch Changes
+
+- 1d9af99: Published by GitHub Actions with provenance: npm now shows the commit that a version was built from.
+- Updated dependencies [1d9af99]
+  - @openprim/billing@0.7.2
+  - @openprim/db@0.5.5
+  - @openprim/ledger@0.3.2
+  - @openprim/util@0.8.2
+
 ## 0.4.4
 
 ### Patch Changes

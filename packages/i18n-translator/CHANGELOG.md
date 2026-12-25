@@ -1,5 +1,15 @@
 # @openprim/i18n-translator
 
+## 0.3.1
+
+### Patch Changes
+
+- 1d9af99: Published by GitHub Actions with provenance: npm now shows the commit that a version was built from.
+- Updated dependencies [1d9af99]
+  - @openprim/ai@0.3.3
+  - @openprim/db@0.5.5
+  - @openprim/i18n-content@0.3.2
+
 ## 0.3.0
 
 ### Minor Changes

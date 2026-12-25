@@ -1,5 +1,14 @@
 # @openprim/ui-primitives
 
+## 0.4.3
+
+### Patch Changes
+
+- 1d9af99: Published by GitHub Actions with provenance: npm now shows the commit that a version was built from.
+- Updated dependencies [1d9af99]
+  - @openprim/ui-tokens@0.3.1
+  - @openprim/util@0.8.2
+
 ## 0.4.2
 
 ### Patch Changes

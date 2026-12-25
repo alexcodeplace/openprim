@@ -1,5 +1,21 @@
 # @openprim/commerce-checkout
 
+## 0.5.3
+
+### Patch Changes
+
+- 1d9af99: Published by GitHub Actions with provenance: npm now shows the commit that a version was built from.
+- Updated dependencies [1d9af99]
+  - @openprim/billing@0.7.2
+  - @openprim/commerce-catalog@0.2.2
+  - @openprim/commerce-fulfillment@0.5.4
+  - @openprim/commerce-orders@0.6.3
+  - @openprim/commerce-promotions@0.3.2
+  - @openprim/db@0.5.5
+  - @openprim/ledger@0.3.2
+  - @openprim/tax@0.3.2
+  - @openprim/util@0.8.2
+
 ## 0.5.2
 
 ### Patch Changes

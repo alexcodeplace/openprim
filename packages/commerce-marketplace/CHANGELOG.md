@@ -1,5 +1,18 @@
 # @openprim/commerce-marketplace
 
+## 0.3.4
+
+### Patch Changes
+
+- 1d9af99: Published by GitHub Actions with provenance: npm now shows the commit that a version was built from.
+- Updated dependencies [1d9af99]
+  - @openprim/commerce-catalog@0.2.2
+  - @openprim/commerce-fulfillment@0.5.4
+  - @openprim/commerce-inventory@0.4.3
+  - @openprim/commerce-orders@0.6.3
+  - @openprim/db@0.5.5
+  - @openprim/util@0.8.2
+
 ## 0.3.3
 
 ### Patch Changes

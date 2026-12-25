@@ -1,5 +1,13 @@
 # @openprim/uploads-react
 
+## 0.2.3
+
+### Patch Changes
+
+- 1d9af99: Published by GitHub Actions with provenance: npm now shows the commit that a version was built from.
+- Updated dependencies [1d9af99]
+  - @openprim/util@0.8.2
+
 ## 0.2.2
 
 ### Patch Changes

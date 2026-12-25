@@ -1,5 +1,14 @@
 # @openprim/marketing
 
+## 0.3.5
+
+### Patch Changes
+
+- 1d9af99: Published by GitHub Actions with provenance: npm now shows the commit that a version was built from.
+- Updated dependencies [1d9af99]
+  - @openprim/mail@0.5.5
+  - @openprim/util@0.8.2
+
 ## 0.3.4
 
 ### Patch Changes

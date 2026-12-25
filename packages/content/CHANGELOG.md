@@ -1,5 +1,15 @@
 # @openprim/content
 
+## 0.6.3
+
+### Patch Changes
+
+- 1d9af99: Published by GitHub Actions with provenance: npm now shows the commit that a version was built from.
+- Updated dependencies [1d9af99]
+  - @openprim/db@0.5.5
+  - @openprim/taxonomy@0.1.2
+  - @openprim/util@0.8.2
+
 ## 0.6.2
 
 ### Patch Changes

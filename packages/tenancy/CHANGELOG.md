@@ -1,5 +1,11 @@
 # @openprim/tenancy
 
+## 0.5.3
+
+### Patch Changes
+
+- 1d9af99: Published by GitHub Actions with provenance: npm now shows the commit that a version was built from.
+
 ## 0.5.2
 
 ### Patch Changes

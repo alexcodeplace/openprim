@@ -1,5 +1,14 @@
 # @openprim/commerce-orders-react
 
+## 0.3.3
+
+### Patch Changes
+
+- 1d9af99: Published by GitHub Actions with provenance: npm now shows the commit that a version was built from.
+- Updated dependencies [1d9af99]
+  - @openprim/commerce-orders@0.6.3
+  - @openprim/util@0.8.2
+
 ## 0.3.2
 
 ### Patch Changes
