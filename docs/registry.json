@@ -1382,7 +1382,7 @@
       ]
     },
     "@openprim/notifications": {
-      "version": "0.6.2",
+      "version": "0.7.0",
       "directory": "packages/notifications",
       "description": "In-app notifications, email, web push and Telegram for TypeScript apps, with the inbox in your own Postgres or Cloudflare D1.",
       "deps": [
@@ -1416,7 +1416,7 @@
       ]
     },
     "@openprim/notifications-react": {
-      "version": "0.3.3",
+      "version": "0.3.4",
       "directory": "packages/notifications-react",
       "description": "Notification bell and list for React, for in-app notifications from your own database.",
       "deps": [

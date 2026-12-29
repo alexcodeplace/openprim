@@ -1,5 +1,12 @@
 # @openprim/notifications-react
 
+## 0.3.4
+
+### Patch Changes
+
+- Updated dependencies [ce850cf]
+  - @openprim/notifications@0.7.0
+
 ## 0.3.3
 
 ### Patch Changes
