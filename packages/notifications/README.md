@@ -1,6 +1,6 @@
 # @openprim/notifications
 
-One call reaches people by email, web push or an inbox in your app, whichever they've chosen. The inbox lives in your own database, and `@openprim/notifications-react` has the bell and the list.
+One call reaches people by email, web push, Telegram or an inbox in your app, whichever they've chosen. The inbox lives in your own database, and `@openprim/notifications-react` has the bell and the list.
 
 More on the package page: [openprim.net/packages/notifications](https://openprim.net/packages/notifications)
 
@@ -45,9 +45,9 @@ const results = await notify(
 const unread = await inbox.unreadCount('user-1') // 1
 ```
 
-Only `/inbox` and `/http` need a database: `npm install drizzle-orm`. `notify`, `/email` and `/webpush` work without it.
+Only `/inbox` and `/http` need a database: `npm install drizzle-orm`. `notify`, `/email`, `/webpush` and `/telegram` work without it.
 
-The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `d1` for Cloudflare D1. For D1 migration files, `notificationsD1Sql()` gives the statements. Add email with `emailChannel` from `/email`, and web push with `webPushChannel` from `/webpush`.
+The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `d1` for Cloudflare D1. For D1 migration files, `notificationsD1Sql()` gives the statements. Add email with `emailChannel` from `/email`, web push with `webPushChannel` from `/webpush`, and Telegram with `telegramChannel` from `/telegram`.
 
 `notify` gives you one result per channel, so you can see what failed. Call it from a background job to keep your requests fast, and give every event an `id` so repeats are skipped.
 
@@ -73,6 +73,22 @@ In the browser, `httpInbox('/api/inbox')` from [`@openprim/notifications-react`]
 - Errors look like all of ours: `{ error: { code, message, fields } }`. `texts` has your words for them, and `report` gets what broke inside.
 
 [Build a notification system: bell, unread count and email](https://openprim.net/guides/notification-system-postgres-react) has the table, the route, the bell and the email.
+
+## Telegram
+
+Write `/newbot` to [@BotFather](https://t.me/BotFather), and it gives you the token of your bot.
+
+```ts
+import { telegramChannel } from '@openprim/notifications/telegram'
+
+const telegram = telegramChannel({ botToken: env.TELEGRAM_BOT_TOKEN })
+// in the event, a person:  recipients: { telegram: { chatId: 123456789 } }
+// or a group:              recipients: { telegram: { chatId: -987654321 } }
+```
+
+- A bot can't write first. A person sends it any message, or you add it to a group, and `https://api.telegram.org/bot<token>/getUpdates` then shows the `chat.id`. That of a group is below zero. `topicId` picks a topic of the group.
+- The message is plain text: the subject, and the body on the next line. `text` makes it your own. Over 4,096 characters it is cut, and ends with "…".
+- A failure has a `code`: `invalid_recipient` when the chat is gone or somebody blocked the bot, `invalid_credentials` for the token, and `rate_limited`, with `retryAfterMs` for how long Telegram wants you to wait.
 
 ## Send an event once
 

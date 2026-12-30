@@ -1384,7 +1384,7 @@
     "@openprim/notifications": {
       "version": "0.6.2",
       "directory": "packages/notifications",
-      "description": "In-app notifications, email and web push for TypeScript apps, with the inbox in your own Postgres or Cloudflare D1.",
+      "description": "In-app notifications, email, web push and Telegram for TypeScript apps, with the inbox in your own Postgres or Cloudflare D1.",
       "deps": [
         "@openprim/util"
       ],
@@ -1406,6 +1406,9 @@
         },
         {
           "name": "inbox"
+        },
+        {
+          "name": "telegram"
         },
         {
           "name": "webpush"

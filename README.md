@@ -117,7 +117,7 @@ await executeRefund(db, actor, orderId, lines, refund)
 - [@openprim/helpdesk](https://openprim.net/packages/helpdesk): Helpdesk conversations with status history, attachments and response deadlines.
 - [@openprim/mail](https://openprim.net/packages/mail): One email API for TypeScript: send with Resend, Postmark, Amazon SES, Brevo or SendGrid, and switch providers in one file.
 - [@openprim/marketing](https://openprim.net/packages/marketing): Contact lists and campaigns that check consent and unsubscribes before anything is sent.
-- [@openprim/notifications](https://openprim.net/packages/notifications): In-app notifications, email and web push for TypeScript apps, with the inbox in your own Postgres or Cloudflare D1.
+- [@openprim/notifications](https://openprim.net/packages/notifications): In-app notifications, email, web push and Telegram for TypeScript apps, with the inbox in your own Postgres or Cloudflare D1.
 - [@openprim/notifications-react](https://openprim.net/packages/notifications-react): Notification bell and list for React, for in-app notifications from your own database.
 - [@openprim/webhooks](https://openprim.net/packages/webhooks): Outgoing webhooks for your app: signed, tried again when they fail, with a log. Drizzle on Postgres or Cloudflare D1.
 

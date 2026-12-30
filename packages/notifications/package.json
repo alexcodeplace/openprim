@@ -5,7 +5,7 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "In-app notifications, email and web push for TypeScript apps, with the inbox in your own Postgres or Cloudflare D1.",
+  "description": "In-app notifications, email, web push and Telegram for TypeScript apps, with the inbox in your own Postgres or Cloudflare D1.",
   "homepage": "https://openprim.net/packages/notifications",
   "keywords": [
     "notifications",
@@ -15,6 +15,7 @@
     "web-push",
     "push-notifications",
     "email-notifications",
+    "telegram",
     "drizzle",
     "postgres",
     "typescript"
@@ -42,6 +43,11 @@
       "types": "./dist/webpush.d.ts",
       "import": "./dist/webpush.js",
       "default": "./dist/webpush.js"
+    },
+    "./telegram": {
+      "types": "./dist/telegram.d.ts",
+      "import": "./dist/telegram.js",
+      "default": "./dist/telegram.js"
     },
     "./inbox": {
       "types": "./dist/inbox.d.ts",

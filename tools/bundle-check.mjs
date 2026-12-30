@@ -568,7 +568,7 @@ for (const token of helpdeskForbidden) {
 }
 console.log('ZERO-DEP PASS: helpdesk core excludes jobs scheduler wiring')
 
-// @openprim/notifications core — no channel subpath code (mail/webpush adapters)
+// @openprim/notifications core — no channel subpath code (mail/webpush/telegram adapters)
 const notificationsCoreEntry = 'tmp-notifications-core-entry.mjs'
 writeFileSync(
   notificationsCoreEntry,
@@ -589,6 +589,8 @@ const notificationsForbidden = [
   'emailChannel',
   'webPushChannel',
   'encryptWebPushPayload',
+  'telegramChannel',
+  'api.telegram.org',
   'MailProviderError',
   '@openprim/mail',
   'Content-Encoding',

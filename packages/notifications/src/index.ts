@@ -59,6 +59,8 @@ export type RenderedMessage = {
 export type ChannelError = {
   message: string
   retryable?: boolean
+  /** How long the provider asks you to wait before you try again. */
+  retryAfterMs?: number
   /** `in_progress`: another call is sending this event right now. Try again later: it is `deduped` once that has worked. */
   code?: string
 }
